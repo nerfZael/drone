@@ -54,13 +54,6 @@ function ItemIcon({ item }: { item: CanvasOtherItem }) {
   }
 }
 
-/** A long path as its last two folders, so the line under a card stays short; the full path is its title. */
-export function shortPath(text: string): string {
-  if (text.length <= 36 || !text.includes('/')) return text;
-  const parts = text.split('/').filter(Boolean);
-  return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : text;
-}
-
 /** What an item is, in a word, for its card's title. */
 export function itemKindLabel(item: CanvasOtherItem): string {
   switch (item.kind) {
@@ -113,8 +106,6 @@ export const CanvasItemCard = React.memo(function CanvasItemCard({
     settledRef: React.MutableRefObject<boolean>;
   } | null;
 }) {
-  const enters = item.kind === 'drone-group' || item.kind === 'chat-group' || item.kind === 'workspace' || (item.kind === 'file' && item.directory);
-  const opens = enters ? 'Double-click to go inside' : item.kind === 'file' ? 'Double-click to open it in the editor' : 'Double-click to show it in the Changes explorer';
   // A button would treat Space typed in the name field as a click on the card.
   const CardElement = (rename ? 'div' : 'button') as 'button';
   return (
@@ -133,13 +124,14 @@ export const CanvasItemCard = React.memo(function CanvasItemCard({
       onMouseEnter={() => actions.current.hoverCard(nodeId)}
       onMouseLeave={() => actions.current.hoverCard(null)}
       aria-pressed={selected}
-      title={`${itemKindLabel(item)}: ${label}${detail ? `\n${detail}` : ''}\n${opens}`}
-      className={`dh-canvas-work group/canvas-node absolute flex items-center gap-1.5 overflow-visible rounded-[9px] border bg-[var(--panel)] text-left text-[var(--fg)] transition-[border-color,color] duration-100 ${
+      aria-label={`${itemKindLabel(item)}: ${label}`}
+      className={`dh-canvas-work group/canvas-node absolute flex items-center gap-1 overflow-visible rounded-[9px] border bg-[var(--panel)] text-left text-[var(--fg)] transition-[border-color,color] duration-100 ${
         selected || dragging
           ? 'border-[var(--act)]'
           : `${item.kind === 'file' || item.kind === 'workspace' ? 'border-[var(--border)]' : 'border-dashed border-[var(--border)]'} hover:border-[color-mix(in_srgb,var(--act)_45%,var(--border))]`
       }`}
-      style={{ left: 0, top: 0, padding: '0.3125rem 0.5rem', width: nodeWidth, height: nodeHeight }}
+      // As a chat card's: its width is worked out for that padding and an 18px icon slot.
+      style={{ left: 0, top: 0, padding: '0.3125rem 0.5rem 0.3125rem 0.375rem', width: nodeWidth, height: nodeHeight }}
     >
       <span className="flex flex-shrink-0 text-[var(--muted)]" data-canvas-item-icon={item.kind}><ItemIcon item={item} /></span>
       {rename ? (
@@ -178,8 +170,8 @@ export const CanvasItemCard = React.memo(function CanvasItemCard({
           className={`pointer-events-none absolute left-1/2 top-full mt-[3px] max-w-[300px] -translate-x-1/2 whitespace-nowrap ${selected ? '' : 'invisible group-hover/canvas-node:visible'}`}
           data-canvas-card-repo
         >
-          <span className="inline-flex min-w-0 max-w-[260px] rounded-[4px] border border-[var(--border-subtle)] bg-[var(--panel-overlay)] px-1.5 py-[1px] text-9 font-mono text-[var(--muted-dim)]" title={detail}>
-            <span className="truncate">{shortPath(detail)}</span>
+          <span className="inline-flex min-w-0 max-w-[260px] rounded-[4px] border border-[var(--border-subtle)] bg-[var(--panel-overlay)] px-1.5 py-[1px] text-9 font-mono text-[var(--muted-dim)]">
+            <span className="truncate">{detail}</span>
           </span>
         </span>
       ) : null}

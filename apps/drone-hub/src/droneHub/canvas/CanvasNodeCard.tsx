@@ -71,6 +71,10 @@ type CanvasNodeCardProps = {
   nodeWidth: number;
   nodeHeight: number;
   repoLabel: string;
+  /** A chat shown without its drone's card says whose it is, before its repository. */
+  ownerLabel?: string;
+  /** The repository's full path, for the chip's title. */
+  repoTitle?: string;
   repoBranch: string;
   primaryLabel: string;
   showCanvasLastMessagePreviews: boolean;
@@ -105,6 +109,8 @@ export const CanvasNodeCard = React.memo(function CanvasNodeCard({
   nodeWidth,
   nodeHeight,
   repoLabel,
+  ownerLabel = '',
+  repoTitle,
   repoBranch,
   primaryLabel,
   showCanvasLastMessagePreviews,
@@ -216,16 +222,28 @@ export const CanvasNodeCard = React.memo(function CanvasNodeCard({
           Draft
         </span>
       ) : null}
-      {repoLabel || repoBranch || worktreeBranch ? (
+      {repoLabel || ownerLabel || repoBranch || worktreeBranch ? (
         // One row centred under the card: at least as wide as the card, and wider when the two
         // chips need it, so the repository and the branch spread apart instead of overlapping.
         <span
           className="pointer-events-none absolute left-1/2 top-full mt-[3px] flex min-w-[calc(100%-1rem)] -translate-x-1/2 justify-between gap-1.5 whitespace-nowrap"
           data-canvas-card-repo
         >
-          {repoLabel ? (
-            <span className={`${CANVAS_NODE_META_CHIP_CLASS} max-w-[260px] ${repoChipVisibility}`} title={repoLabel}>
-              <span className="truncate">{repoLabel}</span>
+          {repoLabel || ownerLabel ? (
+            // The drone by name, then its repository behind a folder: a repository can share a drone's name.
+            <span className={`${CANVAS_NODE_META_CHIP_CLASS} max-w-[260px] items-center gap-1 ${repoChipVisibility}`}
+              title={[ownerLabel ? `Drone: ${ownerLabel}` : '', repoLabel ? `Repository: ${repoTitle || repoLabel}` : ''].filter(Boolean).join('\n')}
+              data-canvas-card-owner={ownerLabel || undefined}>
+              {ownerLabel ? <span className="min-w-0 truncate font-sans text-[var(--muted)]">{ownerLabel}</span> : null}
+              {ownerLabel && repoLabel ? <span className="flex-shrink-0" aria-hidden="true">·</span> : null}
+              {repoLabel ? (
+                <>
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" className="h-2.5 w-2.5 flex-shrink-0" aria-label="Repository">
+                    <path d="M1.75 12.25v-8c0-.55.45-1 1-1h3.1l1.4 1.5h5c.55 0 1 .45 1 1v6.5c0 .55-.45 1-1 1H2.75c-.55 0-1-.45-1-1z" />
+                  </svg>
+                  <span className="min-w-0 truncate">{repoLabel}</span>
+                </>
+              ) : null}
             </span>
           ) : <span />}
           {worktreeBranch ? (

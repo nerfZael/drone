@@ -9,6 +9,7 @@ import { createCanvasChatNodeId, createCanvasDroneNodeId, parseCanvasChatNodeId,
 import type { DroneSummary } from '../types';
 import { changeCanvasTopics, createCanvasTopicId, useCanvasTopicsStore } from './canvas-topics-store';
 import { useDroneCanvasStore } from './use-drone-canvas-store';
+import { goToCanvasPlace } from './canvas-history';
 
 /**
  * Cards for topic items. Drones and chats keep the ids every board uses; the other kinds get their own prefix. Each
@@ -131,7 +132,7 @@ export function createTopic(input?: { name?: string; repoPath?: string; items?: 
     items: input?.items ?? [],
     createdAt: new Date().toISOString(),
   }]);
-  useDroneCanvasStore.getState().openTopic(id);
+  goToCanvasPlace({ scope: 'topic', topicId: id, groupKeys: [] });
   return id;
 }
 

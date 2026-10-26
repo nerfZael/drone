@@ -24,6 +24,11 @@ Living doc. ✅ marks a decision taken (2026-10-26). ~~Struck~~ text is an earli
 - Holding 2/3/4 can no longer get stuck when the key is let go in a text field.
 - The `add_to_canvas_topic` tool says where workspace ids come from (`list_workspaces`, or a drone's id for its container).
 
+✏️ **After trying it (2026-10-26):**
+- A chat shown without its drone's card names its drone in the chip under it, with a folder icon before the repository (a repository can share a drone's name).
+- File, workspace and worktree cards have no browser tooltip. Only short lines show under them on hover: a group's repository, or a chat group's or worktree's drone. File cards no longer cut their names short.
+- Back and forward (mouse side buttons, Backspace / Shift+Backspace, Alt+Left / Alt+Right) step through where the canvas has been in this window: into and out of groups, breadcrumb jumps, boards. On a topic, forward with nothing ahead no longer opens the drone's board.
+
 ## What changes underneath
 
 ✅ **A topic is a list of references to items**, not a list of drones. Today `CanvasTopic` (`apps/drone-hub/src/droneHub/canvas/use-drone-canvas-store.ts`) holds `droneIds`, and every chat of those drones shows. A reference can point to:

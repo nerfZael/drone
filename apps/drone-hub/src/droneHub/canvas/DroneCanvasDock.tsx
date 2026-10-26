@@ -116,6 +116,7 @@ import { buildTopicBoard, planTopicBoardRemoval, topicItemsFromDrag } from './to
 import { CanvasItemCard, type CanvasOtherItem } from './CanvasItemCard';
 import { canvasItemsFromDrop, hasCanvasItemDragData } from './canvas-drop-payloads';
 import { CanvasTopicBreadcrumbs } from './CanvasTopicBreadcrumbs';
+import { currentCanvasPlace, goBackToCanvasPlace, goToCanvasPlace, stepCanvasHistory, type CanvasPlace } from './canvas-history';
 import { copiedCanvasItems, copyCanvasItems } from './canvas-item-clipboard';
 import {
   baseName,
@@ -3005,41 +3006,46 @@ export function DroneCanvasDock({
     [activateCanvasNode, focusViewportElement, nodeOrder, selectedDroneIds, setSelectedDroneIds],
   );
 
-  // Like a browser's back and forward: back leaves this drone's board for the board it was
-  // opened from (the global one or a topic), forward returns.
+  // Like a browser's back and forward: each move between boards, into a group or along the breadcrumbs is
+  // remembered, and the mouse's side buttons (and Backspace, Shift+Backspace) step through them.
   const returnScopeRef = React.useRef<'global' | 'topic'>('global');
   const openDroneBoard = React.useCallback(() => {
     returnScopeRef.current = topicScope ? 'topic' : 'global';
-    setScope('drone');
-  }, [setScope, topicScope]);
+    goToCanvasPlace({ ...currentCanvasPlace(), scope: 'drone' });
+  }, [topicScope]);
   /** Goes inside a group, a workspace or a folder, as a page of the topic. */
   const enterGroup = React.useCallback((group: CanvasGroupRef) => {
-    const state = useDroneCanvasStore.getState();
-    state.setEnteredGroupKeys([...state.enteredGroupKeys, groupKeyOf(group)]);
+    const here = currentCanvasPlace();
+    goToCanvasPlace({ ...here, groupKeys: [...here.groupKeys, groupKeyOf(group)] });
   }, []);
   /** Back out to `depth` groups deep: 0 is the topic itself. */
   const leaveGroupsTo = React.useCallback((depth: number) => {
-    const state = useDroneCanvasStore.getState();
-    if (state.scope !== 'topic') state.setScope('topic');
-    state.setEnteredGroupKeys(state.enteredGroupKeys.slice(0, Math.max(0, depth)));
+    const here = currentCanvasPlace();
+    goToCanvasPlace({ ...here, scope: 'topic', groupKeys: here.groupKeys.slice(0, Math.max(0, depth)) });
   }, []);
+  /** A place to go back or forward to: not a topic deleted since. */
+  const isReachablePlace = React.useCallback((place: CanvasPlace) =>
+    place.scope !== 'topic' || useCanvasTopicsStore.getState().topics.some((topic) => topic.id === place.topicId), []);
   const canvasBack = React.useCallback((): boolean => {
-    // Inside a group of a topic, back goes up one level.
+    if (stepCanvasHistory('back', isReachablePlace)) return true;
+    // Nothing remembered (a fresh window): up one group, or from a drone's board to the board it came from.
+    const here = currentCanvasPlace();
     if (topicScope && enteredGroupKeys.length > 0) {
-      leaveGroupsTo(enteredGroupKeys.length - 1);
+      goBackToCanvasPlace({ ...here, groupKeys: here.groupKeys.slice(0, -1) });
       return true;
     }
     if (!droneScope) return false;
-    const state = useDroneCanvasStore.getState();
-    const topicOpen = returnScopeRef.current === 'topic' && useCanvasTopicsStore.getState().topics.some((topic) => topic.id === state.activeTopicId);
-    setScope(topicOpen ? 'topic' : 'global');
+    const topicOpen = returnScopeRef.current === 'topic' && isReachablePlace({ ...here, scope: 'topic' });
+    goBackToCanvasPlace({ ...here, scope: topicOpen ? 'topic' : 'global' });
     return true;
-  }, [droneScope, enteredGroupKeys.length, leaveGroupsTo, setScope, topicScope]);
+  }, [droneScope, enteredGroupKeys.length, isReachablePlace, topicScope]);
   const canvasForward = React.useCallback((): boolean => {
-    if (droneScope || !boardDrone) return false;
+    if (stepCanvasHistory('forward', isReachablePlace)) return true;
+    // With nothing ahead, the global board's forward still opens the drone's board; a topic's goes nowhere.
+    if (droneScope || topicScope || !boardDrone) return false;
     openDroneBoard();
     return true;
-  }, [boardDrone, droneScope, openDroneBoard]);
+  }, [boardDrone, droneScope, isReachablePlace, openDroneBoard, topicScope]);
   const onCanvasMouseUp = React.useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     // The mouse's back and forward side buttons; handled here so the app's window doesn't navigate.
     if (event.button !== 3 && event.button !== 4) return;
@@ -3903,12 +3909,12 @@ export function DroneCanvasDock({
         return item.repoPath ? repoPathLabel(item.repoPath) : '';
       case 'chat-group':
         return String(effectiveDroneNameById[item.droneId] ?? '').trim() || item.droneId;
+      // A file's or workspace's path is long and says little at a glance; the File Explorer shows it.
       case 'workspace':
-        return '';
       case 'file':
-        return parentOf(item.path);
+        return '';
       case 'worktree':
-        return `${String(effectiveDroneNameById[item.droneId] ?? '').trim() || item.droneId} · ${item.path}`;
+        return String(effectiveDroneNameById[item.droneId] ?? '').trim() || item.droneId;
     }
   };
   const cardById: Record<string, React.ReactElement> = {};
@@ -3967,6 +3973,8 @@ export function DroneCanvasDock({
     const canvasDroneLabel = canvasDroneId
       ? String(effectiveDroneNameById[canvasDroneId] ?? '').trim() || canvasDroneId
       : '';
+    // A chat away from its drone's card names its drone; a drone card is its own name.
+    const ownerLabel = chatRef && showRepo ? String(effectiveDroneNameById[chatRef.droneId] ?? '').trim() || chatRef.droneId : '';
     const primaryLabel = inlineEditing ? inlineRenameDraft : droneNode ? canvasDroneLabel : chatRef?.chatName ?? node.label;
     cardById[node.droneId] = <CanvasNodeCard
       nodeId={node.droneId}
@@ -3987,6 +3995,8 @@ export function DroneCanvasDock({
       nodeWidth={nodeWidth}
       nodeHeight={nodeHeight}
       repoLabel={repoLabel}
+      ownerLabel={ownerLabel}
+      repoTitle={showRepo ? String(droneById[nodeDroneId!]?.repoPath ?? '').trim() : undefined}
       repoBranch={repoBranch}
       primaryLabel={primaryLabel}
       showCanvasLastMessagePreviews={showCanvasLastMessagePreviews}
@@ -4170,7 +4180,7 @@ export function DroneCanvasDock({
             ) : null}
             <UiToolbarButton size="xsmall"
               pressed={!droneScope && !topicScope}
-              onClick={() => setScope('global')}
+              onClick={() => goToCanvasPlace({ ...currentCanvasPlace(), scope: 'global' })}
               title="One board shared across drones. Drag drones and chats in from the sidebar."
             >
               Global

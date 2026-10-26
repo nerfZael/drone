@@ -1683,6 +1683,8 @@ test('a topic shows what was added to it: Delete takes cards off, Shift+Delete d
     await act(async () => Simulate.click(dom.document.querySelector(`[data-canvas-topic-add="chat:alpha:plan"]`) as unknown as Element));
     await settle();
     expect(shown()).toEqual([alpha('plan')]);
+    // Without its drone's card, the chat names its drone.
+    expect(container.querySelector('[data-canvas-card-owner="Alpha"]')).not.toBeNull();
     expect(hubState.topics[0]!.items).toEqual([{ kind: 'chat', droneId: 'alpha', chatName: 'plan', chatId: null }]);
     const actions = getCanvasBoardActions(topicBoardKey(topicId));
     await act(async () => actions.setSelectedDroneIds([alpha('plan')]));

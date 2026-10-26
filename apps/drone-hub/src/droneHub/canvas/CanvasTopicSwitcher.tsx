@@ -8,6 +8,7 @@ import { IconChevron } from '../icons';
 import { useDroneCanvasStore } from './use-drone-canvas-store';
 import { useCanvasTopicsStore, type CanvasTopic, type CanvasTopicItem } from './canvas-topics-store';
 import { createTopic, deleteTopic, renameTopic } from './topic-items';
+import { goToCanvasPlace } from './canvas-history';
 
 const LISTED_DRONES_MAX = 6;
 const MENU_WIDTH_PX = 260;
@@ -153,7 +154,6 @@ export function CanvasTopicSwitcher({ defaultRepoPath, onOpened, droneNameById, 
     inputRef.current?.select();
   }, [renaming?.topicId]);
 
-  const store = useDroneCanvasStore.getState;
   const finishRename = (save: boolean) => {
     if (!renaming) return;
     if (save) renameTopic(renaming.topicId, renaming.name);
@@ -175,7 +175,7 @@ export function CanvasTopicSwitcher({ defaultRepoPath, onOpened, droneNameById, 
   const rows = [...shownTopics.map((topic) => ({ kind: 'topic' as const, topic })), ...adds.map((target) => ({ kind: 'add' as const, target }))];
   const take = (row: (typeof rows)[number] | undefined) => {
     if (!row) return;
-    if (row.kind === 'topic') choose(() => { store().openTopic(row.topic.id); onOpened?.(); });
+    if (row.kind === 'topic') choose(() => { goToCanvasPlace({ scope: 'topic', topicId: row.topic.id, groupKeys: [] }); onOpened?.(); });
     else choose(() => { onAddItem?.(row.target.item); onOpened?.(); });
   };
 
