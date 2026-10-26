@@ -70,6 +70,8 @@ export type DroneSummary = {
   chatIds?: Record<string, string>;
   /** Chat name -> the chat of this drone that created it through the DroneHub tools (an orchestrator's workers). */
   chatCreators?: Record<string, string>;
+  /** Chat name -> the worktree the chat said it works in (set_current_worktree). */
+  chatWorktrees?: Record<string, { path: string; branch: string | null }>;
   /** Chat name -> ISO creation time, where the hub recorded one. */
   chatCreatedAt?: Record<string, string>;
   unreadChats?: string[];

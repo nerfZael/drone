@@ -20,6 +20,7 @@ import { DroneFilesDock } from './DroneFilesDock';
 import type { ExplorerFileDictationActions } from './FileDictationExplorerMark';
 import type { DroneOpenedFileState } from './opened-file-types';
 import type { DroneFsEntry } from '../types';
+import { setWorkspaceDragData } from '../canvas/canvas-drop-payloads';
 
 /** What the explorer roots do with the drone's editor; paths are in the workspace the file routes name `droneId`. */
 export type ExplorerRootsEditor = {
@@ -218,8 +219,11 @@ export function ExplorerRootsColumn({ droneId, ownName, ownOpen, roots, editor, 
     dragging: dragged === id,
     dropAt: drop?.id === id ? drop.placement : null,
     onDragStart: (event) => {
-      event.dataTransfer.effectAllowed = 'move';
+      // Moved among the roots, or copied onto the canvas as the workspace's card.
+      event.dataTransfer.effectAllowed = 'copyMove';
       event.dataTransfer.setData(ROOT_DRAG_TYPE, id);
+      const root = roots.find((candidate) => candidate.workspace.id === id);
+      if (root) setWorkspaceDragData(event.dataTransfer, root.drone.id, root.workspace.name);
       setDragged(id);
     },
     onDragEnd: endDrag,

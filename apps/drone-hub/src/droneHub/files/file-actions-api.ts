@@ -5,14 +5,15 @@ export type DroneFsAction =
   | 'create-directory'
   | 'rename'
   | 'delete'
+  | 'trash'
   | 'move'
   | 'copy';
 
 export type DroneFsActionPayload =
   | { action: 'create-file' | 'create-directory'; targetDir: string; name: string }
   | { action: 'rename'; path: string; name: string }
-  | { action: 'delete'; paths: string[] }
-  | { action: 'move' | 'copy'; paths: string[]; targetDir: string };
+  | { action: 'delete' | 'trash'; paths: string[] }
+  | { action: 'move' | 'copy'; paths: string[]; targetDir: string; name?: string };
 
 export type DroneFsActionResponse =
   | {

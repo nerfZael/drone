@@ -205,6 +205,8 @@ type CanvasEdgesLayerProps = {
   forkSourceNodeIdByNodeId: Record<string, string>;
   /** Chats created by another chat of the board: a solid line, where a copy's is dashed. */
   createdSourceNodeIdByNodeId?: Record<string, string>;
+  /** Chats with a line to the worktree they work in, when it has a card here. */
+  worktreeNodeIdByChatNodeId?: Record<string, string>;
 };
 
 /** Lines between related cards. Follows positions itself, so moving cards does not render the dock. */
@@ -220,6 +222,7 @@ export function CanvasEdgesLayer({
   fleetAssignedIdsByDroneId,
   forkSourceNodeIdByNodeId,
   createdSourceNodeIdByNodeId,
+  worktreeNodeIdByChatNodeId,
 }: CanvasEdgesLayerProps) {
   const perfStart = canvasPerf.renderStart();
   React.useLayoutEffect(() => canvasPerf.renderEnd('edges', perfStart));
@@ -241,6 +244,7 @@ export function CanvasEdgesLayer({
     fleetAssignedIdsByDroneId,
     forkSourceNodeIdByNodeId,
     createdSourceNodeIdByNodeId,
+    worktreeNodeIdByChatNodeId,
   }), [
     chatNodesByDroneId,
     createdSourceNodeIdByNodeId,
@@ -250,6 +254,7 @@ export function CanvasEdgesLayer({
     forkSourceNodeIdByNodeId,
     preferredNodeByDroneId,
     viewBoundsById,
+    worktreeNodeIdByChatNodeId,
   ]);
   const paths = React.useMemo(() => edges.map((edge) => (
     <path
@@ -270,6 +275,8 @@ export function CanvasEdgesLayer({
       strokeDasharray={
         edge.variant === 'chat-owner'
           ? '2 5'
+          : edge.variant === 'chat-worktree'
+            ? '1 4'
           : edge.variant === 'assigned'
             ? '7 5'
             : edge.variant === 'chat-fork'

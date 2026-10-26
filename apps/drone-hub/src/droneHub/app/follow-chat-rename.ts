@@ -1,4 +1,4 @@
-import { getCanvasBoardActions, topicBoardKey, useDroneCanvasStore } from '../canvas/use-drone-canvas-store';
+import { getCanvasBoardActions, isSharedBoardKey, useDroneCanvasStore } from '../canvas/use-drone-canvas-store';
 import { renameChatInFolds } from '../canvas/organized-board-folds';
 import { createCanvasChatNodeId } from './app-config';
 import { useDesktopChatRequests } from './desktop-chat-requests';
@@ -19,10 +19,9 @@ export function moveChatBoardPlaces(droneId: string, oldName: string, newName: s
   if (!oldNodeId || !newNodeId || oldNodeId === newNodeId) return;
   getCanvasBoardActions(null).replaceNodeId(oldNodeId, newNodeId, newName);
   getCanvasBoardActions(droneId).replaceNodeId(oldNodeId, newNodeId, newName);
-  for (const topic of useDroneCanvasStore.getState().topics) {
-    if (topic.droneIds.includes(droneId)) {
-      getCanvasBoardActions(topicBoardKey(topic.id)).replaceNodeId(oldNodeId, newNodeId, newName);
-    }
+  // Topics and groups can show any drone's chats; their items on the Hub follow the chat by its ID.
+  for (const [key, board] of Object.entries(useDroneCanvasStore.getState().droneBoards)) {
+    if (isSharedBoardKey(key) && board.nodesByDroneId[oldNodeId]) getCanvasBoardActions(key).replaceNodeId(oldNodeId, newNodeId, newName);
   }
   // A folded chat stays folded, and a card keeps what was folded into it.
   const canvas = useDroneCanvasStore.getState();

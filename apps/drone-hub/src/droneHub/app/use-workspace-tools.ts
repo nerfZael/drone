@@ -92,3 +92,8 @@ const useWorkspaceToolsStore = create<WorkspaceToolsState>()(
     },
   ),
 );
+
+/** Opens a workspace tool from outside the workspace (the canvas opening a worktree in the Changes explorer). */
+export function requestWorkspaceToolTab(tab: RightPanelTab): void {
+  useWorkspaceToolsStore.getState().requestRightPanelTab(tab);
+}

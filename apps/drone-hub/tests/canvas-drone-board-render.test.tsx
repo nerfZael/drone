@@ -21,11 +21,15 @@ import { beginChatDeletion, markChatsDeleted, useChatDeletionStore } from '../sr
 import {
   EMPTY_CANVAS_BOARD,
   getCanvasBoardActions,
+  groupBoardKey,
   selectCanvasBoard,
   topicBoardKey,
   useDroneCanvasStore,
 } from '../src/droneHub/canvas/use-drone-canvas-store';
 import { leaveCanvasFullView, showCanvasChatPanel, useCanvasFullViewStore } from '../src/droneHub/canvas/canvas-full-view';
+import { applyCanvasTopicsChange, canvasGroupKey, type CanvasTopicsState } from '@drone/hub-model';
+import { resetCanvasTopicsForTests, useCanvasTopicsStore } from '../src/droneHub/canvas/canvas-topics-store';
+import { addItems } from '../src/droneHub/canvas/topic-items';
 import { DOUBLE_MIDDLE_CLICK_MS } from '../src/droneHub/canvas/use-canvas-edge-pan-lock';
 import { DETAILED_CARD_HEIGHT_PX, DETAILED_CARD_SPREAD, detailedCardWidthPx } from '../src/droneHub/canvas/detailed-card-model';
 import type { DroneSummary } from '../src/droneHub/types';
@@ -1612,21 +1616,33 @@ test('back and forward switch between the global and this drone boards, and a do
   }
 });
 
-test('a topic shows its drones with all of their chats; Delete takes a drone off it, Shift+Delete deletes it, and either deletes a chat', async () => {
+test('a topic shows what was added to it: Delete takes cards off, Shift+Delete deletes, and groups are gone into', async () => {
   const dom = new Window({ url: 'http://localhost' });
   const originals = new Map<string, PropertyDescriptor | undefined>();
+  // The Hub's topic routes in memory, and every other request answered empty.
+  let hubState: CanvasTopicsState = { topics: [], groupItems: {} };
+  const requests: Array<{ url: string; body: any }> = [];
   for (const [name, value] of Object.entries({
     window: dom, document: dom.document, Element: dom.Element, HTMLElement: dom.HTMLElement,
     HTMLTextAreaElement: dom.HTMLTextAreaElement, HTMLInputElement: dom.HTMLInputElement, Node: dom.Node, Event: dom.Event,
     CustomEvent: dom.CustomEvent,
     requestAnimationFrame: (run: FrameRequestCallback) => setTimeout(() => run(0), 0), cancelAnimationFrame: (id: number) => clearTimeout(id),
     IS_REACT_ACT_ENVIRONMENT: true, ...popoverGlobals(dom),
-    fetch: async () => Response.json({ ok: true, models: [], agent: { kind: 'builtin', id: 'codex' } }),
+    fetch: async (url: string, init?: RequestInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      requests.push({ url: String(url), body });
+      if (String(url).startsWith('/api/canvas/topics')) {
+        for (const change of body?.changes ?? []) hubState = applyCanvasTopicsChange(hubState, change);
+        return Response.json({ ok: true, ...hubState });
+      }
+      return Response.json({ ok: true, models: [], agent: { kind: 'builtin', id: 'codex' } });
+    },
   })) {
     originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
     Object.defineProperty(globalThis, name, { configurable: true, value });
   }
-  useDroneCanvasStore.setState({ ...EMPTY_CANVAS_BOARD, droneBoards: {}, scope: 'drone', organizedDroneBoard: false, topics: [], activeTopicId: null });
+  resetCanvasTopicsForTests();
+  useDroneCanvasStore.setState({ ...EMPTY_CANVAS_BOARD, droneBoards: {}, scope: 'drone', organizedDroneBoard: false, activeTopicId: null, enteredGroupKeys: [], legacyTopics: [] });
   const container = dom.document.createElement('div');
   dom.document.body.append(container);
   const root = createRoot(container as unknown as HTMLElement);
@@ -1635,8 +1651,10 @@ test('a topic shows its drones with all of their chats; Delete takes a drone off
   const viewport = () => container.querySelector('[data-drone-canvas-viewport]') as unknown as Element;
   const shown = () => [...container.querySelectorAll('[data-canvas-node]')].map((node) => node.getAttribute('data-drone-id')).sort();
   const droneCard = createCanvasDroneNodeId('alpha');
+  const drone = { ...makeDrone(['default', 'plan']), group: 'Team', repoPath: '' } as DroneSummary;
+  const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
   try {
-    await act(async () => root.render(<Dock drone={makeDrone(['default', 'plan'])}
+    await act(async () => root.render(<Dock drone={drone}
       onDeleteChats={async (targets) => {
         deletedChats.push(...targets.map((target) => target.chatName));
         return targets.map((target) => ({ ...target, ok: true }));
@@ -1652,53 +1670,93 @@ test('a topic shows its drones with all of their chats; Delete takes a drone off
     const nameInput = container.querySelector('[data-canvas-topic-rename]') as unknown as HTMLInputElement;
     await act(async () => Simulate.change(nameInput, { target: { value: 'Auth rework' } } as never));
     await act(async () => Simulate.keyDown(nameInput, { key: 'Enter' }));
+    await settle();
     const topicId = useDroneCanvasStore.getState().activeTopicId!;
     expect(useDroneCanvasStore.getState().scope).toBe('topic');
     expect(container.querySelector('[data-canvas-topic-switcher]')?.textContent).toContain('Auth rework');
+    expect(hubState.topics.map((topic) => topic.name)).toEqual(['Auth rework']);
     expect(shown()).toEqual([]);
 
-    // Adding the drone brings its card and every chat.
-    await act(async () => useDroneCanvasStore.getState().addDronesToTopic(topicId, ['alpha']));
-    expect(shown()).toEqual([alpha('default'), alpha('plan'), droneCard].sort());
+    // The menu's search finds a chat to add; it comes alone, without its drone.
+    await act(async () => Simulate.click(container.querySelector('[data-canvas-topic-switcher] button') as unknown as Element));
+    await act(async () => Simulate.change(dom.document.querySelector('[data-canvas-topic-search]') as unknown as Element, { target: { value: 'pla' } } as never));
+    await act(async () => Simulate.click(dom.document.querySelector(`[data-canvas-topic-add="chat:alpha:plan"]`) as unknown as Element));
+    await settle();
+    expect(shown()).toEqual([alpha('plan')]);
+    expect(hubState.topics[0]!.items).toEqual([{ kind: 'chat', droneId: 'alpha', chatName: 'plan', chatId: null }]);
     const actions = getCanvasBoardActions(topicBoardKey(topicId));
-
-    // Delete or Shift+Delete on a chat deletes it.
     await act(async () => actions.setSelectedDroneIds([alpha('plan')]));
     await act(async () => Simulate.keyDown(viewport(), { key: 'Delete' }));
+    await settle();
+    expect(shown()).toEqual([]);
+    expect(deletedChats).toEqual([]);
+
+    // A drone added with its chats brings its card and every chat.
+    await act(async () => { void addItems({ topicId }, [{ kind: 'drone', droneId: 'alpha', withChats: true }]); });
+    await settle();
+    expect(shown()).toEqual([alpha('default'), alpha('plan'), droneCard].sort());
+
+    // Delete on one of them takes it off: it becomes a square on its drone, and the other stays a card.
+    await act(async () => actions.setSelectedDroneIds([alpha('plan')]));
+    await act(async () => Simulate.keyDown(viewport(), { key: 'Delete' }));
+    await settle();
+    expect(shown()).toEqual([alpha('default'), droneCard].sort());
+    expect(container.querySelector('[data-canvas-side-chat-square="plan"]')).not.toBeNull();
+    expect(deletedChats).toEqual([]);
+
+    // Shift+Delete deletes: a chat, and a drone through the app's own confirmation.
     await act(async () => actions.setSelectedDroneIds([alpha('default')]));
     await act(async () => Simulate.keyDown(viewport(), { key: 'Delete', shiftKey: true }));
-    expect(deletedChats).toEqual(['plan', 'default']);
-
-    // Shift+Delete on a drone card asks the app to delete the drone; the topic waits for that.
+    await settle();
+    expect(deletedChats).toEqual(['default']);
     await act(async () => actions.setSelectedDroneIds([droneCard]));
     await act(async () => Simulate.keyDown(viewport(), { key: 'Delete', shiftKey: true }));
     expect(deletedDrones).toEqual([['alpha']]);
-    expect(useDroneCanvasStore.getState().topics[0].droneIds).toEqual(['alpha']);
 
-    // Delete takes the drone and its chats off the topic; nothing is deleted.
+    // Delete takes the drone off the topic; nothing is deleted.
     await act(async () => actions.setSelectedDroneIds([droneCard]));
     await act(async () => Simulate.keyDown(viewport(), { key: 'Delete' }));
-    expect(useDroneCanvasStore.getState().topics[0].droneIds).toEqual([]);
+    await settle();
+    expect(hubState.topics[0]!.items).toEqual([]);
     expect(deletedDrones).toHaveLength(1);
-    expect(deletedChats).toEqual(['plan', 'default']);
     expect(shown()).toEqual([]);
 
-    // Double-click makes a new drone draft here, as on the global board.
+    // A drone group's card is gone into with a double-click: its drones are inside, and breadcrumbs lead back.
+    const group = { kind: 'drone-group' as const, repoPath: '', path: 'Team', label: 'Team' };
+    await act(async () => { void addItems({ topicId }, [group]); });
+    await settle();
+    const groupCard = container.querySelector('[data-canvas-node-kind="drone-group"]') as unknown as Element;
+    expect(groupCard?.textContent).toContain('Team');
+    await act(async () => Simulate.doubleClick(groupCard, { button: 0 }));
+    await settle();
+    expect(shown()).toEqual([droneCard]);
+    expect(container.querySelector('[data-canvas-breadcrumbs]')?.textContent).toContain('Auth rework›Team');
+    // Delete on the group's own drone moves it out of the group, as dragging it out of the sidebar group would.
+    const inside = getCanvasBoardActions(groupBoardKey(canvasGroupKey(group)));
+    await act(async () => inside.setSelectedDroneIds([droneCard]));
+    await act(async () => Simulate.keyDown(viewport(), { key: 'Delete' }));
+    await settle();
+    expect(requests.find((request) => request.url === '/api/drones/group-set')?.body).toEqual({ droneIds: ['alpha'], group: null });
+    // Back (Backspace) goes up to the topic.
+    await act(async () => Simulate.keyDown(viewport(), { key: 'Backspace' }));
+    expect(useDroneCanvasStore.getState().enteredGroupKeys).toEqual([]);
+    expect(shown()).toEqual([groupCard.getAttribute('data-drone-id')]);
+
+    // Double-click on empty canvas makes a new drone draft here, as on the global board.
     await act(async () => Simulate.doubleClick(viewport(), { button: 0, clientX: 200, clientY: 200 }));
-    expect(shown()).toHaveLength(1);
-    expect(shown()[0]?.startsWith('draft:')).toBe(true);
-    expect(container.querySelector('[data-canvas-new-card-defaults]')).toBeNull();
+    expect(shown().filter((id) => id?.startsWith('draft:'))).toHaveLength(1);
 
     // Delete topic… asks first (the dialog itself is covered in canvas-topics.test.tsx); nothing goes yet.
     await act(async () => Simulate.click(container.querySelector('[data-canvas-topic-switcher] button') as unknown as Element));
     const deleteItem = [...dom.document.querySelectorAll('[role="menuitem"]')].find((entry) => entry.textContent === 'Delete topic…') as unknown as Element;
     await act(async () => Simulate.click(deleteItem));
-    expect(useDroneCanvasStore.getState().topics.map((topic) => topic.id)).toEqual([topicId]);
+    expect(useCanvasTopicsStore.getState().topics.map((topic) => topic.id)).toEqual([topicId]);
   } finally {
     await act(async () => root.unmount());
     // A closed popover hands focus back on a timer; let it run while this window is still the DOM.
     await new Promise((resolve) => setTimeout(resolve, 5));
-    useDroneCanvasStore.setState({ ...EMPTY_CANVAS_BOARD, droneBoards: {}, scope: 'drone', organizedDroneBoard: false, topics: [], activeTopicId: null });
+    resetCanvasTopicsForTests();
+    useDroneCanvasStore.setState({ ...EMPTY_CANVAS_BOARD, droneBoards: {}, scope: 'drone', organizedDroneBoard: false, activeTopicId: null, enteredGroupKeys: [] });
     for (const [name, descriptor] of originals) {
       if (descriptor) Object.defineProperty(globalThis, name, descriptor);
       else Reflect.deleteProperty(globalThis, name);

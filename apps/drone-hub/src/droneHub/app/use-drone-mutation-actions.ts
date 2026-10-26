@@ -5,6 +5,7 @@ import { isDroneContainerStopped, isDroneStartingOrSeeding } from './helpers';
 import { parseCanvasChatNodeId } from './app-config';
 import type { DroneDeleteMode } from './settings-types';
 import { useDroneCanvasStore } from '../canvas/use-drone-canvas-store';
+import { forgetInTopics } from '../canvas/topic-items';
 import { droneRenameErrorMessage, type DroneRenameTarget } from './drone-rename';
 import { alertDialog, confirmDialog, useAppConfirmDialog } from '../../ui/AppConfirmDialog';
 import {
@@ -231,6 +232,7 @@ export function useDroneMutationActions({
           canvasState.removeNodes(nodeIdsToRemove);
         }
         canvasState.removeDroneBoards([droneId]);
+        forgetInTopics({ droneIds: [droneId] });
         return true;
       } catch (e: any) {
         const msg = e?.message ?? String(e);

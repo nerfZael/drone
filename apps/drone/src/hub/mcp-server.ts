@@ -56,6 +56,7 @@ import { searchActiveChatMessages } from './transcript-store';
 import { registerWorkflowMcpTools } from './workflows/workflow-mcp-tools';
 import { registerAgentChatWorkspaceTools } from './mcp-workspace-tools';
 import { registerCurrentWorktreeTool } from './mcp-worktree-tools';
+import { registerCanvasTopicTools } from './mcp-canvas-topic-tools';
 import { CHANNEL_READ_ONLY_MCP_TOOL_NAMES, registerChannelMcpTools } from './channels/channel-mcp-tools';
 import type { WorkspaceToolDefinition } from './assistant/workspace-tool-definitions';
 import { isWorkflowChildDroneEntry } from './workflows/workflow-child-drone-metadata';
@@ -298,6 +299,15 @@ async function defaultCronTimeZone(): Promise<string> {
   }
   return localMachineTimeZone();
 }
+
+/**
+ * Read by agents when they connect (MCP server instructions). Kept to what agents forget without being told: the
+ * user's canvas and Changes explorer follow the worktree a chat reports, and nothing else tells them which one it is.
+ */
+const DRONE_HUB_MCP_INSTRUCTIONS = [
+  "Worktrees: whenever you create a git worktree, cd into one, or switch which worktree you work in, call set_current_worktree right away with its path or branch; call it with clear: true when you are back in the drone's main checkout. The user's canvas and Changes explorer show each chat's worktree from this report only.",
+  "Canvas topics are the user's boards for one piece of work; list_canvas_topics reads them and add_to_canvas_topic puts drones, chats, groups, workspaces, files or worktrees on one when the user asks.",
+].join('\n');
 
 function toolResult(data: Record<string, unknown>): any {
   return {
@@ -2650,6 +2660,7 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
   );
 
   registerWorkflowMcpTools(server, { requestJson, toolResult });
+  registerCanvasTopicTools(server, { requestJson, toolResult });
 
   // Built-in (blip) chats have these tools natively; other agent chats reach their workspaces through here.
   const workspaceChat = chatPrincipal(context);
@@ -4372,7 +4383,7 @@ export function createDroneHubMcpServer(
   };
   const server = new McpServer(
     { name: 'Drone Hub MCP Server', version: '0.1.0' },
-    { capabilities: { logging: {} } },
+    { capabilities: { logging: {} }, instructions: DRONE_HUB_MCP_INSTRUCTIONS },
   ) as DroneHubMcpServer;
   server.setPrincipal = (principal) => {
     context.principal = principal;

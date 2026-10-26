@@ -335,6 +335,7 @@ function groupedFolderDragData(args: {
   folderPath: string;
   groupKind: 'group' | 'repo';
   label: string;
+  repoPath?: string | null;
 }): {
   type: 'sidebar-folder';
   groupId?: string | null;
@@ -342,6 +343,7 @@ function groupedFolderDragData(args: {
   folderPath: string;
   groupKind: 'group' | 'repo';
   label: string;
+  repoPath: string | null;
 } {
   const folderNodeId = String(args.nodeId ?? '').trim();
   const folderPath = String(args.folderPath ?? '').trim();
@@ -354,6 +356,7 @@ function groupedFolderDragData(args: {
     folderPath,
     groupKind,
     label: label || sidebarGroupBaseName(folderPath) || folderPath,
+    repoPath: String(args.repoPath ?? '').trim() || null,
   };
 }
 
@@ -2143,8 +2146,10 @@ function GroupedSidebarFolderRow({ node }: { node: SidebarTreeFolderNode }) {
             droneIds: selectedDroneIds.length > 0 ? selectedDroneIds : folderDroneIds,
             groupOrderKey: null,
             label: node.label,
+            // A canvas topic takes the folder itself.
+            fromFolder: groupedFolderDragData({ groupId: node.groupId, nodeId: node.id, folderPath, groupKind: node.groupKind, label: node.label, repoPath }),
           }
-        : groupedFolderDragData({ groupId: node.groupId, nodeId: node.id, folderPath, groupKind: node.groupKind, label: node.label }),
+        : groupedFolderDragData({ groupId: node.groupId, nodeId: node.id, folderPath, groupKind: node.groupKind, label: node.label, repoPath }),
     disabled: !sidebarDndEnabled,
   });
   const folderDndDisabled = !sidebarDndEnabled;

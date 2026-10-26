@@ -82,6 +82,8 @@ type CanvasNodeCardProps = {
   inlineRenameInputRef: React.MutableRefObject<HTMLInputElement | null>;
   inlineRenameSettledRef: React.MutableRefObject<boolean>;
   sideChatSquares?: readonly CanvasSideChatSquare[];
+  /** The branch of the worktree the chat said it works in (set_current_worktree), shown on its edge. */
+  worktreeBranch?: string | null;
 };
 
 export const CanvasNodeCard = React.memo(function CanvasNodeCard({
@@ -114,6 +116,7 @@ export const CanvasNodeCard = React.memo(function CanvasNodeCard({
   inlineRenameInputRef,
   inlineRenameSettledRef,
   sideChatSquares,
+  worktreeBranch,
 }: CanvasNodeCardProps) {
   const perfStart = canvasPerf.renderStart();
   React.useLayoutEffect(() => canvasPerf.renderEnd('card', perfStart));
@@ -132,6 +135,8 @@ export const CanvasNodeCard = React.memo(function CanvasNodeCard({
   // As in the sidebar, a new reply is flagged once the chat is idle, not while it works on.
   const unread = detail.unread && detail.icon === 'idle';
   // The green frame says drone; the icon says where it runs.
+  // Detailed drone cards always say where they work; compact ones on hover, to keep the board clear.
+  const repoChipVisibility = (droneNode && detail) || draftNode || selected ? '' : 'invisible group-hover/canvas-node:visible';
   const runtimeIcon = droneNode ? (
     <span
       className="flex h-3.5 w-3.5 flex-shrink-0 text-[var(--canvas-chat-owner)]"
@@ -211,23 +216,32 @@ export const CanvasNodeCard = React.memo(function CanvasNodeCard({
           Draft
         </span>
       ) : null}
-      {repoLabel || repoBranch ? (
+      {repoLabel || repoBranch || worktreeBranch ? (
         // One row centred under the card: at least as wide as the card, and wider when the two
         // chips need it, so the repository and the branch spread apart instead of overlapping.
         <span
-          className={`pointer-events-none absolute left-1/2 top-full mt-[3px] flex min-w-[calc(100%-1rem)] -translate-x-1/2 justify-between gap-1.5 whitespace-nowrap ${
-            // Detailed drone cards always say where they work; compact ones on hover, to keep the board clear.
-            (droneNode && detail) || draftNode || selected ? '' : 'invisible group-hover/canvas-node:visible'
-          }`}
+          className="pointer-events-none absolute left-1/2 top-full mt-[3px] flex min-w-[calc(100%-1rem)] -translate-x-1/2 justify-between gap-1.5 whitespace-nowrap"
           data-canvas-card-repo
         >
           {repoLabel ? (
-            <span className={`${CANVAS_NODE_META_CHIP_CLASS} max-w-[260px]`} title={repoLabel}>
+            <span className={`${CANVAS_NODE_META_CHIP_CLASS} max-w-[260px] ${repoChipVisibility}`} title={repoLabel}>
               <span className="truncate">{repoLabel}</span>
             </span>
           ) : <span />}
-          {repoBranch ? (
-            <span className={`${CANVAS_NODE_META_CHIP_CLASS} max-w-[180px]`} title={repoBranch}>
+          {worktreeBranch ? (
+            // The worktree the chat said it works in: always shown, in place of the drone's own branch.
+            <span className={`${CANVAS_NODE_META_CHIP_CLASS} max-w-[200px] items-center gap-1 text-[var(--muted)]`}
+              title={`Works in the worktree on ${worktreeBranch}`} data-canvas-card-worktree={worktreeBranch}>
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" className="h-2.5 w-2.5 flex-shrink-0" aria-hidden="true">
+                <circle cx="4.5" cy="3.5" r="1.5" />
+                <circle cx="4.5" cy="12.5" r="1.5" />
+                <circle cx="11.5" cy="5.5" r="1.5" />
+                <path d="M4.5 5v6M11.5 7c0 2.5-2 3-5.5 4" />
+              </svg>
+              <span className="truncate">{worktreeBranch}</span>
+            </span>
+          ) : repoBranch ? (
+            <span className={`${CANVAS_NODE_META_CHIP_CLASS} max-w-[180px] ${repoChipVisibility}`} title={repoBranch}>
               <span className="truncate">{repoBranch}</span>
             </span>
           ) : null}

@@ -56,27 +56,28 @@ type DroneCanvasBoardActions = {
 
 /**
  * `drone` shows every chat of the open drone; `global` is the hand-curated board shared across drones;
- * `topic` shows every chat of the drones added to the active topic.
+ * `topic` shows what was added to the active topic (kept on the Hub, see canvas-topics-store.ts), or what is inside
+ * the group entered from it.
  */
 export type DroneCanvasScope = 'global' | 'drone' | 'topic';
 
-/**
- * A board for one piece of work: the drones added to it, from any repository, and all of their chats.
- * A drone can be in several topics. New drones made on it start in `repoPath`.
- */
-export type CanvasTopic = {
-  id: string;
-  name: string;
-  droneIds: string[];
-  repoPath: string;
-};
-
 const TOPIC_BOARD_KEY_PREFIX = 'topic:';
+const GROUP_BOARD_KEY_PREFIX = 'group:';
 const ORGANIZED_BOARD_KEY_PREFIX = 'organized:';
 
 /** A topic's board is kept with the drone boards, under this key. */
 export function topicBoardKey(topicId: string): string {
   return `${TOPIC_BOARD_KEY_PREFIX}${topicId}`;
+}
+
+/** The inside of a group: one board for the group, whichever topic it is entered from. */
+export function groupBoardKey(groupKey: string): string {
+  return `${GROUP_BOARD_KEY_PREFIX}${groupKey}`;
+}
+
+/** Boards that can hold a chat's card besides the global one and its drone's: topics and groups. */
+export function isSharedBoardKey(key: string): boolean {
+  return key.startsWith(TOPIC_BOARD_KEY_PREFIX) || key.startsWith(GROUP_BOARD_KEY_PREFIX);
 }
 
 /**
@@ -116,17 +117,19 @@ type DroneCanvasState = DroneCanvasBoard &
     dropOptimisticBoardMembers: (droneId: string, chatNames: string[]) => void;
     applyToBoard: (boardDroneId: string | null, reducer: BoardReducer) => void;
     removeDroneBoards: (droneIds: string[]) => void;
-    topics: CanvasTopic[];
     activeTopicId: string | null;
-    /** Makes a topic, opens it and returns its id. */
-    createTopic: (input?: { name?: string; repoPath?: string; droneIds?: string[] }) => string;
-    renameTopic: (topicId: string, name: string) => void;
-    /** Forgets the topic and its layout; its drones and chats are untouched. */
-    deleteTopic: (topicId: string) => void;
+    /** Groups entered from the active topic, outermost first, by group key. Empty: the topic itself. */
+    enteredGroupKeys: string[];
+    /** Opens the topic at its top level. */
     openTopic: (topicId: string) => void;
-    addDronesToTopic: (topicId: string, droneIds: string[]) => void;
-    removeDronesFromTopic: (topicId: string, droneIds: string[]) => void;
-    setTopicRepoPath: (topicId: string, repoPath: string) => void;
+    setEnteredGroupKeys: (groupKeys: string[]) => void;
+    /** A topic gone from the Hub: its layout goes, and the global board shows if it was open. */
+    forgetTopic: (topicId: string) => void;
+    /** Layouts of topics no longer on the Hub (deleted on another device) go, all but `keepTopicIds`'. */
+    pruneTopicBoards: (keepTopicIds: string[]) => void;
+    /** Topics kept on this device before topics moved to the Hub, until they have been sent there. */
+    legacyTopics: unknown[];
+    clearLegacyTopics: () => void;
     /** Null until the canvas first takes the app's defaults; after that only the canvas composer changes it. */
     newCardSettings: CanvasNewCardSettings | null;
     setNewCardSettings: (settings: CanvasNewCardSettings) => void;
@@ -142,8 +145,9 @@ type DroneCanvasPersistedBoard = Omit<DroneCanvasBoard, 'selectedDroneIds'>;
 type DroneCanvasPersistedState = DroneCanvasPersistedBoard & {
   droneBoards: Record<string, DroneCanvasPersistedBoard>;
   scope: DroneCanvasScope;
-  topics: CanvasTopic[];
   activeTopicId: string | null;
+  enteredGroupKeys: string[];
+  legacyTopics: unknown[];
   newCardSettings: CanvasNewCardSettings | null;
   organizedDroneBoard: boolean;
   chatFoldsByDrone: Record<string, DroneChatFolds>;
@@ -296,9 +300,8 @@ function normalizePersistedState(value: unknown): DroneCanvasPersistedState {
     const droneId = String(rawId ?? '').trim();
     if (droneId && !isOrganizedBoardKey(droneId)) droneBoards[droneId] = normalizePersistedBoard(rawBoard);
   }
-  const topics = normalizeTopics(raw.topics);
-  const storedActiveTopicId = String(raw.activeTopicId ?? '').trim();
-  const activeTopicId = topics.some((topic) => topic.id === storedActiveTopicId) ? storedActiveTopicId : null;
+  // The Hub has the topics; one this id no longer names is noticed once they load (see forgetTopic).
+  const activeTopicId = String(raw.activeTopicId ?? '').trim() || null;
   const scope: DroneCanvasScope = raw.scope === 'global'
     ? 'global'
     : raw.scope === 'topic' && activeTopicId ? 'topic' : 'drone';
@@ -306,8 +309,10 @@ function normalizePersistedState(value: unknown): DroneCanvasPersistedState {
     ...normalizePersistedBoard(raw),
     droneBoards,
     scope,
-    topics,
     activeTopicId,
+    enteredGroupKeys: activeTopicId ? uniqueIds(Array.isArray(raw.enteredGroupKeys) ? raw.enteredGroupKeys : []) : [],
+    // Topics from before they moved to the Hub, and ones not yet sent there.
+    legacyTopics: Array.isArray(raw.legacyTopics) ? raw.legacyTopics : Array.isArray(raw.topics) ? raw.topics : [],
     newCardSettings: normalizeCanvasNewCardSettings(raw.newCardSettings),
     organizedDroneBoard: raw.organizedDroneBoard !== false,
     chatFoldsByDrone: normalizeChatFoldsByDrone(raw.chatFoldsByDrone),
@@ -339,35 +344,6 @@ function uniqueIds(ids: readonly unknown[]): string[] {
     if (id && !out.includes(id)) out.push(id);
   }
   return out;
-}
-
-function normalizeTopics(value: unknown): CanvasTopic[] {
-  if (!Array.isArray(value)) return [];
-  const out: CanvasTopic[] = [];
-  for (const candidate of value) {
-    const item = candidate && typeof candidate === 'object' ? (candidate as Record<string, unknown>) : {};
-    const id = String(item.id ?? '').trim();
-    if (!id || out.some((topic) => topic.id === id)) continue;
-    out.push({
-      id,
-      name: String(item.name ?? '').trim() || 'Untitled topic',
-      droneIds: uniqueIds(Array.isArray(item.droneIds) ? item.droneIds : []),
-      repoPath: String(item.repoPath ?? '').trim(),
-    });
-  }
-  return out;
-}
-
-function createTopicId(): string {
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-}
-
-/** "Topic 3" for the third, skipping names already taken. */
-function nextTopicName(topics: CanvasTopic[]): string {
-  const taken = new Set(topics.map((topic) => topic.name));
-  for (let n = topics.length + 1; ; n += 1) {
-    if (!taken.has(`Topic ${n}`)) return `Topic ${n}`;
-  }
 }
 
 function areStringArraysEqual(a: string[], b: string[]): boolean {
@@ -479,8 +455,9 @@ function toPersistedState(state: DroneCanvasState): DroneCanvasPersistedState {
   return {
     ...toPersistedBoard(state),
     scope: state.scope,
-    topics: state.topics,
     activeTopicId: state.activeTopicId,
+    enteredGroupKeys: state.enteredGroupKeys,
+    legacyTopics: state.legacyTopics,
     newCardSettings: state.newCardSettings,
     organizedDroneBoard: state.organizedDroneBoard,
     chatFoldsByDrone: state.chatFoldsByDrone,
@@ -755,23 +732,14 @@ export const useDroneCanvasStore = create<DroneCanvasState>()(
           if (next === board) return state;
           return { ...state, droneBoards: { ...state.droneBoards, [boardDroneId]: pickBoard(next) } };
         });
-      const updateTopic = (topicId: string, update: (topic: CanvasTopic) => CanvasTopic) =>
-        set((state) => {
-          let changed = false;
-          const topics = state.topics.map((topic) => {
-            if (topic.id !== topicId) return topic;
-            const next = update(topic);
-            if (next !== topic) changed = true;
-            return next;
-          });
-          return changed ? { ...state, topics } : state;
-        });
       return {
         ...pickBoard(EMPTY_CANVAS_BOARD),
         droneBoards: {},
         scope: 'drone',
-        topics: [],
         activeTopicId: null,
+        enteredGroupKeys: [],
+        legacyTopics: [],
+        clearLegacyTopics: () => set((state) => (state.legacyTopics.length === 0 ? state : { ...state, legacyTopics: [] })),
         newCardSettings: null,
         setNewCardSettings: (settings) => set((state) => ({ ...state, newCardSettings: settings })),
         organizedDroneBoard: true,
@@ -783,64 +751,46 @@ export const useDroneCanvasStore = create<DroneCanvasState>()(
           else delete chatFoldsByDrone[droneId];
           return { ...state, chatFoldsByDrone };
         }),
-        createTopic: (input) => {
-          const id = createTopicId();
-          set((state) => ({
-            ...state,
-            topics: [...state.topics, {
-              id,
-              name: String(input?.name ?? '').trim() || nextTopicName(state.topics),
-              droneIds: uniqueIds(input?.droneIds ?? []),
-              repoPath: String(input?.repoPath ?? '').trim(),
-            }],
-            activeTopicId: id,
-            scope: 'topic',
-          }));
-          return id;
-        },
-        renameTopic: (topicId, name) => {
-          const nextName = String(name ?? '').trim();
-          if (!nextName) return;
-          updateTopic(topicId, (topic) => (topic.name === nextName ? topic : { ...topic, name: nextName }));
-        },
-        deleteTopic: (topicId) =>
+        openTopic: (topicId) =>
           set((state) => {
-            if (!state.topics.some((topic) => topic.id === topicId)) return state;
+            const id = String(topicId ?? '').trim();
+            if (!id) return state;
+            if (state.activeTopicId === id && state.scope === 'topic' && state.enteredGroupKeys.length === 0) return state;
+            return { ...state, activeTopicId: id, scope: 'topic', enteredGroupKeys: [] };
+          }),
+        pruneTopicBoards: (keepTopicIds) =>
+          set((state) => {
+            const keep = new Set(keepTopicIds.map(topicBoardKey));
+            const gone = Object.keys(state.droneBoards).filter((key) => key.startsWith(TOPIC_BOARD_KEY_PREFIX) && !keep.has(key));
+            if (gone.length === 0) return state;
+            const droneBoards = { ...state.droneBoards };
+            for (const key of gone) {
+              delete droneBoards[key];
+              boardActionsByDroneId.delete(key);
+            }
+            return { ...state, droneBoards };
+          }),
+        setEnteredGroupKeys: (groupKeys) =>
+          set((state) => {
+            const next = uniqueIds(groupKeys);
+            return areStringArraysEqual(next, state.enteredGroupKeys) ? state : { ...state, enteredGroupKeys: next };
+          }),
+        forgetTopic: (topicId) =>
+          set((state) => {
             const key = topicBoardKey(topicId);
+            const closing = state.activeTopicId === topicId;
+            if (!closing && !state.droneBoards[key]) return state;
             const droneBoards = { ...state.droneBoards };
             delete droneBoards[key];
             boardActionsByDroneId.delete(key);
-            const topics = state.topics.filter((topic) => topic.id !== topicId);
-            const closing = state.activeTopicId === topicId;
             return {
               ...state,
               droneBoards,
-              topics,
               activeTopicId: closing ? null : state.activeTopicId,
+              enteredGroupKeys: closing ? [] : state.enteredGroupKeys,
               scope: closing && state.scope === 'topic' ? 'global' : state.scope,
             };
           }),
-        openTopic: (topicId) =>
-          set((state) => {
-            if (!state.topics.some((topic) => topic.id === topicId)) return state;
-            if (state.activeTopicId === topicId && state.scope === 'topic') return state;
-            return { ...state, activeTopicId: topicId, scope: 'topic' };
-          }),
-        addDronesToTopic: (topicId, droneIds) =>
-          updateTopic(topicId, (topic) => {
-            const added = uniqueIds(droneIds).filter((id) => !topic.droneIds.includes(id));
-            return added.length === 0 ? topic : { ...topic, droneIds: [...topic.droneIds, ...added] };
-          }),
-        removeDronesFromTopic: (topicId, droneIds) =>
-          updateTopic(topicId, (topic) => {
-            const removed = new Set(uniqueIds(droneIds));
-            const kept = topic.droneIds.filter((id) => !removed.has(id));
-            return kept.length === topic.droneIds.length ? topic : { ...topic, droneIds: kept };
-          }),
-        setTopicRepoPath: (topicId, repoPath) => {
-          const next = String(repoPath ?? '').trim();
-          updateTopic(topicId, (topic) => (topic.repoPath === next ? topic : { ...topic, repoPath: next }));
-        },
         setScope: (scope) => set((state) => (state.scope === scope ? state : { ...state, scope })),
         optimisticMembersByDroneId: {},
         addOptimisticBoardMember: (droneId, member) =>
@@ -871,16 +821,13 @@ export const useDroneCanvasStore = create<DroneCanvasState>()(
         ...bindBoardActions(applyToBoard, null),
         removeDroneBoards: (droneIds) =>
           set((state) => {
-            // A deleted drone takes its board, its place in topics and any cards still waiting for a summary with it.
+            // A deleted drone takes its board and any cards still waiting for a summary with it. Topics, on the Hub,
+            // are told by whoever deleted it.
             const requested = Array.isArray(droneIds) ? droneIds : [];
-            const inTopics = state.topics.some((topic) => topic.droneIds.some((id) => requested.includes(id)));
-            const topics = inTopics
-              ? state.topics.map((topic) => {
-                const kept = topic.droneIds.filter((id) => !requested.includes(id));
-                return kept.length === topic.droneIds.length ? topic : { ...topic, droneIds: kept };
-              })
-              : state.topics;
-            const ids = requested.flatMap((id) => [id, organizedBoardKey(id)]).filter(
+            // Its chat groups' inside boards go too.
+            const chatGroupBoards = Object.keys(state.droneBoards).filter((key) =>
+              requested.some((droneId) => key.startsWith(groupBoardKey(`chat-group\0${droneId}\0`))));
+            const ids = [...requested.flatMap((id) => [id, organizedBoardKey(id)]), ...chatGroupBoards].filter(
               (id) => state.droneBoards[id] || state.optimisticMembersByDroneId[id],
             );
             // Its folds go too.
@@ -888,7 +835,7 @@ export const useDroneCanvasStore = create<DroneCanvasState>()(
             const chatFoldsByDrone = folded.length > 0
               ? Object.fromEntries(Object.entries(state.chatFoldsByDrone).filter(([id]) => !folded.includes(id)))
               : state.chatFoldsByDrone;
-            if (ids.length === 0) return inTopics || folded.length > 0 ? { ...state, topics, chatFoldsByDrone } : state;
+            if (ids.length === 0) return folded.length > 0 ? { ...state, chatFoldsByDrone } : state;
             const droneBoards = { ...state.droneBoards };
             const optimisticMembersByDroneId = { ...state.optimisticMembersByDroneId };
             for (const id of ids) {
@@ -896,7 +843,7 @@ export const useDroneCanvasStore = create<DroneCanvasState>()(
               delete optimisticMembersByDroneId[id];
               boardActionsByDroneId.delete(id);
             }
-            return { ...state, droneBoards, optimisticMembersByDroneId, topics, chatFoldsByDrone };
+            return { ...state, droneBoards, optimisticMembersByDroneId, chatFoldsByDrone };
           }),
       };
     },

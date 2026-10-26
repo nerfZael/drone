@@ -92,6 +92,18 @@ const ASSISTANT_TOOL_SUMMARY_DEFINITIONS: AssistantToolSummary[] = [
     description: 'List repository-scoped Drone Hub groups and immutable ids.',
   },
   {
+    name: 'list_canvas_topics',
+    label: 'List canvas topics',
+    category: 'drones',
+    description: "List the user's canvas topics and what is on each.",
+  },
+  {
+    name: 'add_to_canvas_topic',
+    label: 'Add to a canvas topic',
+    category: 'actions',
+    description: 'Put drones, chats, groups, workspaces, files or worktrees on a canvas topic.',
+  },
+  {
     name: 'web_search',
     label: 'Web search',
     category: 'context',
@@ -549,6 +561,8 @@ const DRONE_HUB_MCP_TOOL_NAMES = new Set([
   'list_repos',
   'list_agent_models',
   'list_groups',
+  'list_canvas_topics',
+  'add_to_canvas_topic',
   'create_group',
   'set_drone_group',
   'rename_drones',
@@ -629,6 +643,7 @@ export const ASSISTANT_WORKSPACE_TOOL_CAPABILITIES = {
 } as const;
 export const ASSISTANT_READ_ONLY_DENIED_TOOL_NAMES = new Set([
   'transfer_files',
+  'add_to_canvas_topic',
   'create_whiteboard',
   'update_whiteboard',
   'create_drone',

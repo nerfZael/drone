@@ -257,3 +257,29 @@ describe('set_current_worktree MCP tool', () => {
     }
   });
 });
+
+describe('making and removing worktrees from the canvas', () => {
+  test('branches off a worktree beside the checkout, and removing it takes its branch only when nothing is lost', async () => {
+    await withRepo(async ({ main, feature }) => {
+      const worktrees = new RepoWorktrees(hostGit());
+      const drone = { repoPath: main };
+      const made = await worktrees.create('d', drone, { base: feature, branch: 'feature copy' });
+      expect(made.branch).toBe('feature-copy');
+      expect(made.path).toBe(path.join(path.dirname(main), 'main-feature-copy'));
+      await expect(worktrees.create('d', drone, { branch: 'feature-copy' })).rejects.toThrow('already exists');
+
+      // A commit only this branch has, then an uncommitted file.
+      git(made.path, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'work');
+      fs.writeFileSync(path.join(made.path, 'notes.md'), 'draft');
+      const check = await worktrees.checkRemoval('d', drone, made.path);
+      expect(check).toMatchObject({ branch: 'feature-copy', uncommitted: 1, unsharedCommits: 1, checkedOutElsewhere: [] });
+      await expect(worktrees.remove('d', drone, { path: made.path, deleteBranch: true, force: false })).rejects.toThrow('uncommitted');
+      fs.rmSync(path.join(made.path, 'notes.md'));
+      await expect(worktrees.remove('d', drone, { path: made.path, deleteBranch: true, force: false })).rejects.toThrow('on no other branch');
+      await worktrees.remove('d', drone, { path: made.path, deleteBranch: true, force: true });
+      expect(fs.existsSync(made.path)).toBe(false);
+      expect(git(main, 'branch', '--list', 'feature-copy')).toBe('');
+      await expect(worktrees.remove('d', drone, { path: main, deleteBranch: true, force: true })).rejects.toThrow('cannot be removed');
+    });
+  });
+});

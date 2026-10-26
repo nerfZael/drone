@@ -232,11 +232,13 @@ export function forgetChatFolds(droneIdRaw: string, chatNameRaw: string): void {
 /**
  * Positions for a topic board's cards that have none yet. Each drone gets a card, and its chats
  * hang below it as on the drone's own board. A drone whose chat is already placed (a new drone's
- * first chat lands where it was asked for) gets its card just above that chat; any other lands at
- * the first free slot below `anchor`.
+ * first chat lands where it was asked for) gets its card just above that chat; any other drone,
+ * and every other card, lands at the first free slot below `anchor`.
  */
 export function planTopicBoardPlacements(args: {
   drones: Array<{ droneId: string; label: string; width: number; members: DroneBoardMember[] }>;
+  /** Cards that hang below no drone: chats shown without theirs, and groups, workspaces, files and worktrees. */
+  others?: Array<{ nodeId: string; label: string; width: number }>;
   nodesById: Record<string, { x: number; y: number; label: string } | undefined>;
   anchor: Point;
   /** Width of a card already on the board, by node id. */
@@ -269,6 +271,13 @@ export function planTopicBoardPlacements(args: {
     });
     for (const chat of chats) occupied.push(chat);
     planned.push(...chats);
+  }
+  for (const other of args.others ?? []) {
+    if (args.nodesById[other.nodeId]) continue;
+    const slot = firstFreeSlotBelow(args.anchor, other.width, occupied);
+    const card = { droneId: other.nodeId, label: other.label, x: slot.x, y: slot.y };
+    planned.push(card);
+    occupied.push({ ...card, width: other.width });
   }
   return planned;
 }

@@ -11,7 +11,7 @@ import {
 type ChatRef = { droneId: string; chatName: string };
 
 export type RepoWorktreeRouteDependencies = {
-  worktrees: Pick<RepoWorktrees, 'list' | 'find'>;
+  worktrees: Pick<RepoWorktrees, 'list' | 'find' | 'create' | 'checkRemoval' | 'remove' | 'renameBranch'>;
   /** The drone with a repository attached; throws an error with `status` otherwise. */
   resolveRepoDrone: (ref: string) => Promise<ResolvedDrone & { runtime: 'host' | 'container' }>;
   readChatWorktree: (chat: ChatRef) => Promise<unknown>;
@@ -56,6 +56,63 @@ export function registerRepoWorktreeRoutes(router: HubRouter, deps: RepoWorktree
         worktrees,
         chatWorktree: chatWorktreeIn(resolved.runtime, worktrees, stored),
       });
+    } catch (error: any) {
+      fail(statusOf(error), error?.message ?? String(error));
+    }
+  });
+
+  // POST /api/drones/:drone/repo/worktrees  { branch: string, base?: string, path?: string }
+  router.post('/api/drones/:drone/repo/worktrees', async ({ params, readJson, json, fail }) => {
+    try {
+      const body = (await readJson<{ branch?: unknown; base?: unknown; path?: unknown }>()) ?? {};
+      const resolved = await deps.resolveRepoDrone(params.drone);
+      const worktree = await deps.worktrees.create(resolved.id, resolved.drone, {
+        branch: typeof body.branch === 'string' ? body.branch : '',
+        ...(typeof body.base === 'string' ? { base: body.base } : {}),
+        ...(typeof body.path === 'string' ? { path: body.path } : {}),
+      });
+      json(200, { ok: true, worktree });
+    } catch (error: any) {
+      fail(statusOf(error), error?.message ?? String(error));
+    }
+  });
+
+  // POST /api/drones/:drone/repo/worktrees/branch  { path: string, branch: string }: renames the worktree's branch.
+  router.post('/api/drones/:drone/repo/worktrees/branch', async ({ params, readJson, json, fail }) => {
+    try {
+      const body = (await readJson<{ path?: unknown; branch?: unknown }>()) ?? {};
+      const resolved = await deps.resolveRepoDrone(params.drone);
+      const worktree = await deps.worktrees.renameBranch(resolved.id, resolved.drone, {
+        path: typeof body.path === 'string' ? body.path : '',
+        branch: typeof body.branch === 'string' ? body.branch : '',
+      });
+      json(200, { ok: true, worktree });
+    } catch (error: any) {
+      fail(statusOf(error), error?.message ?? String(error));
+    }
+  });
+
+  // GET /api/drones/:drone/repo/worktrees/check?path=<path>: what removing it would lose.
+  router.get('/api/drones/:drone/repo/worktrees/check', async ({ params, url, json, fail }) => {
+    try {
+      const resolved = await deps.resolveRepoDrone(params.drone);
+      json(200, { ok: true, check: await deps.worktrees.checkRemoval(resolved.id, resolved.drone, url.searchParams.get('path') ?? '') });
+    } catch (error: any) {
+      fail(statusOf(error), error?.message ?? String(error));
+    }
+  });
+
+  // POST /api/drones/:drone/repo/worktrees/remove  { path: string, deleteBranch?: boolean, force?: boolean }
+  router.post('/api/drones/:drone/repo/worktrees/remove', async ({ params, readJson, json, fail }) => {
+    try {
+      const body = (await readJson<{ path?: unknown; deleteBranch?: unknown; force?: unknown }>()) ?? {};
+      const resolved = await deps.resolveRepoDrone(params.drone);
+      const removed = await deps.worktrees.remove(resolved.id, resolved.drone, {
+        path: typeof body.path === 'string' ? body.path : '',
+        deleteBranch: body.deleteBranch === true,
+        force: body.force === true,
+      });
+      json(200, { ok: true, removed });
     } catch (error: any) {
       fail(statusOf(error), error?.message ?? String(error));
     }

@@ -54,6 +54,7 @@ import { newChatConfigurationForAgent } from '../app/new-chat-creation';
 import type { DroneDeleteMode } from '../app/settings-types';
 import {
   BUILTIN_AGENT_OPTIONS,
+  DRONE_CHAT_DND_MIME,
   createCanvasChatNodeId,
   createCanvasDroneNodeId,
   parseCanvasChatNodeId,
@@ -74,6 +75,7 @@ import { useDroneHubUiStore } from '../app/use-drone-hub-ui-store';
 import { CanvasMessageBar } from './CanvasMessageBar';
 import {
   collectUniqueChatTargets,
+  parseDraggedChatPayload,
   sortChatNodeIdsForDestructiveDelete,
 } from './chat-node-utils';
 import {
@@ -88,11 +90,65 @@ import {
   getCanvasBoardActions,
   isCanvasDraftNodeId,
   organizedBoardKey,
+  groupBoardKey,
   selectCanvasBoard,
   topicBoardKey,
   useCanvasBoardNodeMeta,
   useDroneCanvasStore,
 } from './use-drone-canvas-store';
+import { changeCanvasTopics, subscribeCanvasTopics, useCanvasTopicsStore, type CanvasTopic, type CanvasTopicItem } from './canvas-topics-store';
+import {
+  addItems,
+  canvasTopicItemKey,
+  groupKeyOf,
+  leaveMissingTopic,
+  migrateLegacyTopics,
+  parseGroupKey,
+  pruneMissingTopicBoards,
+  parseTopicItemNodeId,
+  removeItems,
+  setTopicRepoPath,
+  topicItemNodeId,
+  forgetInTopics,
+  type CanvasGroupRef,
+} from './topic-items';
+import { buildTopicBoard, planTopicBoardRemoval, topicItemsFromDrag } from './topic-board';
+import { CanvasItemCard, type CanvasOtherItem } from './CanvasItemCard';
+import { canvasItemsFromDrop, hasCanvasItemDragData } from './canvas-drop-payloads';
+import { CanvasTopicBreadcrumbs } from './CanvasTopicBreadcrumbs';
+import { copiedCanvasItems, copyCanvasItems } from './canvas-item-clipboard';
+import {
+  baseName,
+  checkWorktreeRemoval,
+  chatsOutOfGroupIntents,
+  createFile,
+  createWorktree,
+  deleteDroneGroup,
+  duplicateFile,
+  listFolder,
+  listWorktrees,
+  moveDroneGroupUp,
+  moveDronesToGroup,
+  openInWorkspace,
+  parentOf,
+  removeFiles,
+  removeWorktree,
+  renameFile,
+  renameWorktreeBranch,
+  revealInExplorer,
+  showWorktreeInChanges,
+  workspaceHasTrash,
+  workspaceOf,
+} from './canvas-item-actions';
+import { CanvasCreateDialog, CANVAS_CREATE_LABEL, type CanvasCreateKind, type CanvasCreateValues } from './CanvasCreateDialog';
+import { confirmDialog } from '../../ui/AppConfirmDialog';
+import { createWorkspace, removeWorkspace } from '../workspaces/workspaces-client';
+import { browsableWorkspacesForLinks, ownWorkspaceOf } from '../workspaces/workspace-links';
+import type { BrowsableWorkspace } from '../workspaces/workspaces-client';
+import { droneHomePath } from '../app/helpers';
+import { contextMenuItemBaseClass, contextMenuPanelBaseClass, contextMenuSeparatorClass } from '../../ui/dropdown';
+import { createPortal } from 'react-dom';
+import { sidebarGroupParentPath } from '@drone/hub-model/sidebar';
 import {
   layoutOrganizedBoard,
   organizedCardsWith,
@@ -248,6 +304,45 @@ function formatMessageTargetLabel(labels: string[]): string | null {
 }
 
 const EMPTY_ID_SET: ReadonlySet<string> = new Set();
+const NO_ITEMS: readonly CanvasTopicItem[] = Object.freeze([]);
+
+/** A card's name for an item that is not a drone or chat. */
+function parseTopicItemLabel(item: CanvasTopicItem): string {
+  switch (item.kind) {
+    case 'drone-group':
+      return item.label;
+    case 'chat-group':
+      return item.path.split('/').pop() || item.path;
+    case 'workspace':
+      return item.name;
+    case 'file':
+      return item.path.split('/').filter(Boolean).pop() || item.path;
+    case 'worktree':
+      return item.branch || item.path.split('/').filter(Boolean).pop() || item.path;
+    default:
+      return '';
+  }
+}
+
+/** A folder's entries while the canvas is inside it, listed on entering and again when the window comes back. */
+function useFolderEntries(folder: Extract<CanvasGroupRef, { kind: 'folder' }> | null, reload: number): Array<{ path: string; directory: boolean }> | null {
+  const [listed, setListed] = React.useState<{ key: string; entries: Array<{ path: string; directory: boolean }> } | null>(null);
+  const key = folder ? `${folder.browseId}\0${folder.path}` : '';
+  React.useEffect(() => {
+    if (!folder) return;
+    let cancelled = false;
+    const load = () => void listFolder(folder.browseId, folder.path)
+      .then((entries) => { if (!cancelled) setListed({ key, entries }); })
+      .catch(() => { if (!cancelled) setListed({ key, entries: [] }); });
+    load();
+    window.addEventListener('focus', load);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', load);
+    };
+  }, [key, reload]); // eslint-disable-line react-hooks/exhaustive-deps
+  return folder && listed?.key === key ? listed.entries : null;
+}
 
 function isEditableElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -387,11 +482,42 @@ export function DroneCanvasDock({
   const { scope, setScope } = useDroneCanvasStore(
     useShallow((s) => ({ scope: s.scope, setScope: s.setScope })),
   );
-  const activeTopic = useDroneCanvasStore((s) =>
-    s.scope === 'topic' ? s.topics.find((topic) => topic.id === s.activeTopicId) ?? null : null,
+  // Topics are on the Hub; this device keeps which one is open and the groups entered from it.
+  React.useEffect(() => subscribeCanvasTopics(), []);
+  const topicsLoaded = useCanvasTopicsStore((s) => s.loaded);
+  const topicsError = useCanvasTopicsStore((s) => s.error);
+  const openTopicId = useDroneCanvasStore((s) => (s.scope === 'topic' ? s.activeTopicId : null));
+  const enteredGroupKeys = useDroneCanvasStore((s) => s.enteredGroupKeys);
+  const hubTopic = useCanvasTopicsStore((s) => (openTopicId ? s.topics.find((topic) => topic.id === openTopicId) ?? null : null));
+  // The topic a drone's board was opened from, for the way back.
+  const storedTopicId = useDroneCanvasStore((s) => s.activeTopicId);
+  const hubTopicForCrumbs = useCanvasTopicsStore((s) => (storedTopicId ? s.topics.find((topic) => topic.id === storedTopicId) ?? null : null));
+  // Until the Hub's topics load, the open one shows empty rather than the global board in its place.
+  const activeTopic: CanvasTopic | null = React.useMemo(
+    () => hubTopic ?? (openTopicId && !topicsLoaded ? { id: openTopicId, name: '', repoPath: '', items: [], createdAt: '' } : null),
+    [hubTopic, openTopicId, topicsLoaded],
   );
+  React.useEffect(() => {
+    if (!topicsLoaded) return;
+    void migrateLegacyTopics();
+    leaveMissingTopic();
+  }, [hubTopic, topicsLoaded]);
+  const topicIdsKey = useCanvasTopicsStore((s) => s.topics.map((topic) => topic.id).join('\n'));
+  React.useEffect(() => {
+    if (topicsLoaded) pruneMissingTopicBoards();
+  }, [topicIdsKey, topicsLoaded]);
   const topicScope = Boolean(activeTopic);
   const activeTopicId = activeTopic?.id ?? null;
+  // The group entered from the topic, innermost; null at the topic's own level.
+  const enteredGroupKey = topicScope ? enteredGroupKeys[enteredGroupKeys.length - 1] ?? null : null;
+  const enteredGroup = React.useMemo(() => (enteredGroupKey ? parseGroupKey(enteredGroupKey) : null), [enteredGroupKey]);
+  const containerItems = useCanvasTopicsStore((s) =>
+    enteredGroupKey ? s.groupItems[enteredGroupKey] ?? NO_ITEMS : activeTopic?.items ?? NO_ITEMS);
+  /** Where items dropped or made here are added: the entered group, or the topic. */
+  const itemContainer = React.useMemo(
+    () => (!activeTopicId ? null : enteredGroupKey ? { groupKey: enteredGroupKey } : { topicId: activeTopicId }),
+    [activeTopicId, enteredGroupKey],
+  );
   const boardDroneId = scope === 'drone' ? String(boardDrone?.id ?? '').trim() || null : null;
   const droneScope = Boolean(boardDroneId);
   const organizedSetting = useDroneCanvasStore((s) => s.organizedDroneBoard);
@@ -401,12 +527,36 @@ export function DroneCanvasDock({
   // Where this board's cards are stored: a drone's board (or its organized one), the active topic's, or the global one.
   const boardKey = boardDroneId
     ? (organized ? organizedBoardKey(boardDroneId) : boardDroneId)
-    : (activeTopicId ? topicBoardKey(activeTopicId) : null);
-  // Members of a topic are every chat of its drones, each drone with its own card.
-  const topicDrones = React.useMemo(
-    () => (activeTopic ? activeTopic.droneIds.flatMap((droneId) => (droneById[droneId] ? [droneById[droneId]] : [])) : []),
-    [activeTopic, droneById],
-  );
+    : (activeTopicId ? (enteredGroupKey ? groupBoardKey(enteredGroupKey) : topicBoardKey(activeTopicId)) : null);
+  const optimisticMembersByDroneId = useDroneCanvasStore((s) => (topicScope ? s.optimisticMembersByDroneId : null));
+  const chatGroupLayout = useDroneHubUiStore(useShallow((s) => ({
+    sidebarChatGroupPathsByDrone: s.sidebarChatGroupPathsByDrone,
+    sidebarChatGroupByChat: s.sidebarChatGroupByChat,
+    sidebarChatNodeOrderByParent: s.sidebarChatNodeOrderByParent,
+  })));
+  // What is in an entered folder, listed when it is entered.
+  const [folderListing, reloadFolder] = React.useReducer((count: number) => count + 1, 0);
+  const folderEntries = useFolderEntries(enteredGroup?.kind === 'folder' ? enteredGroup : null, folderListing);
+  // What the topic or the entered group shows: its items, and a group's own members. Rebuilt with every summary,
+  // kept as the same object while what it shows is the same.
+  const rawTopicBoard = React.useMemo(() => (topicScope ? buildTopicBoard({
+    items: containerItems,
+    group: enteredGroup,
+    droneById,
+    optimisticMembersByDroneId,
+    chatLayout: chatGroupLayout,
+    folderEntries,
+  }) : null), [chatGroupLayout, containerItems, droneById, enteredGroup, folderEntries, optimisticMembersByDroneId, topicScope]);
+  const topicBoardSignature = rawTopicBoard ? JSON.stringify([rawTopicBoard.cards, rawTopicBoard.squaresByDroneNodeId, rawTopicBoard.chatMembers]) : '';
+  const topicBoard = React.useMemo(() => rawTopicBoard, [topicBoardSignature]); // eslint-disable-line react-hooks/exhaustive-deps
+  const topicBoardRef = React.useRef(topicBoard);
+  topicBoardRef.current = topicBoard;
+  /** Drones with a card or a chat on the topic board. */
+  const topicDrones = React.useMemo(() => {
+    if (!topicBoard) return [] as DroneSummary[];
+    const ids = new Set(topicBoard.cards.flatMap((card) => ('droneId' in card.item ? [card.item.droneId] : [])));
+    return [...ids].flatMap((droneId) => (droneById[droneId] ? [droneById[droneId]] : []));
+  }, [droneById, topicBoard]);
   const autoMembers = droneScope || topicScope;
   // Positions and zoom are left out: the layers that draw them follow them, and handlers read them
   // from the store when they run, so dragging, panning and zooming do not render the dock.
@@ -443,7 +593,6 @@ export function DroneCanvasDock({
   const optimisticMembers = useDroneCanvasStore((s) =>
     boardDroneId ? s.optimisticMembersByDroneId[boardDroneId] : undefined,
   );
-  const optimisticMembersByDroneId = useDroneCanvasStore((s) => (topicScope ? s.optimisticMembersByDroneId : null));
   const boardChats = boardDrone?.chats;
   const boardSideChats = boardDrone?.sideChats;
   const boardChatCloneSources = boardDrone?.chatCloneSources;
@@ -458,21 +607,13 @@ export function DroneCanvasDock({
             boardChatCloneSources ?? {},
             optimisticMembers ?? [],
           ])
-        : topicScope
-          ? JSON.stringify(topicDrones.map((drone) => [
-              drone.id,
-              drone.chats ?? [],
-              (drone.sideChats ?? []).map((chat) => [chat.name, chat.sourceChatName]),
-              drone.chatCloneSources ?? {},
-              optimisticMembersByDroneId?.[drone.id] ?? [],
-            ]))
-          : '',
-    [boardChatCloneSources, boardChats, boardSideChats, droneScope, optimisticMembers, optimisticMembersByDroneId, topicDrones, topicScope],
+        : topicBoardSignature,
+    [boardChatCloneSources, boardChats, boardSideChats, droneScope, optimisticMembers, topicBoardSignature],
   );
   const summaryBoardMembers = React.useMemo(
     () => droneScope
       ? buildDroneBoardMembers(boardDrone, optimisticMembers)
-      : topicDrones.flatMap((drone) => buildDroneBoardMembers(drone, optimisticMembersByDroneId?.[drone.id])),
+      : topicBoard?.chatMembers ?? [],
     // The summary is rebuilt on every refresh; only its chat list matters here.
     [boardKey, boardMemberKey],
   );
@@ -597,17 +738,26 @@ export function DroneCanvasDock({
   const boardMemberIds = React.useMemo(() => {
     if (!autoMembers) return null;
     const ids = new Set(cardMembers.map((member) => member.nodeId));
-    for (const drone of topicDrones) ids.add(createCanvasDroneNodeId(drone.id));
+    for (const card of topicBoard?.cards ?? []) ids.add(card.nodeId);
     return ids;
-  }, [autoMembers, cardMembers, topicDrones]);
-  // Side chats of each card's chat, by its node id; side chats of side chats go on the same card.
+  }, [autoMembers, cardMembers, topicBoard]);
+  // Side chats of each card's chat, by its node id; side chats of side chats go on the same card. On a topic, a drone
+  // shown without its chats carries them as squares.
   const sideChatSquaresByNodeId = React.useMemo(() => {
+    if (topicBoard) {
+      return Object.fromEntries(Object.entries(topicBoard.squaresByDroneNodeId).map(([droneNodeId, chatNames]) => {
+        const droneId = parseCanvasDroneNodeId(droneNodeId) ?? '';
+        return [droneNodeId, chatNames.map((chatName) => ({
+          chatName, kind: 'chat' as const, composer: false, nodeId: createCanvasChatNodeId(droneId, chatName),
+        }))];
+      })) as Record<string, Array<FoldSquare & { nodeId: string }>>;
+    }
     if (!resolvedFolds || !boardDroneId) return {} as Record<string, Array<FoldSquare & { nodeId: string }>>;
     return Object.fromEntries(Object.entries(resolvedFolds.squaresByHost).map(([chatName, squares]) => [
       createCanvasChatNodeId(boardDroneId, chatName),
       squares.map((square) => ({ ...square, nodeId: createCanvasChatNodeId(boardDroneId, square.chatName) })),
     ]));
-  }, [boardDroneId, resolvedFolds]);
+  }, [boardDroneId, resolvedFolds, topicBoard]);
   // A topic also holds drafts: double-click makes a new drone there, as on the global board.
   const isShownNode = React.useCallback(
     (nodeId: string) => !boardMemberIds || boardMemberIds.has(nodeId) || (topicScope && isCanvasDraftNodeId(nodeId)),
@@ -784,13 +934,16 @@ export function DroneCanvasDock({
         : canvasDroneId
           ? String(effectiveDroneNameById[canvasDroneId] ?? '').trim() || canvasDroneId
           : parseCanvasChatNodeId(node.droneId)?.chatName ?? node.label;
+      // A group, workspace, file or worktree has an icon where a chat has its state.
+      const otherItem = topicBoard?.cardByNodeId[node.droneId]?.item;
+      const itemCard = Boolean(otherItem && otherItem.kind !== 'drone' && otherItem.kind !== 'chat');
       out[node.droneId] = detailedCardWidthPx(nodeLabelWidthPx(label), {
-        runtimeIcon: Boolean(canvasDroneId),
-        stateSlot: !canvasDroneId || droneCardShowsState(canvasDroneId),
+        runtimeIcon: Boolean(canvasDroneId) || itemCard,
+        stateSlot: !itemCard && (!canvasDroneId || droneCardShowsState(canvasDroneId)),
       }) + sideChatSquaresWidthPx(sideChatSquaresByNodeId[node.droneId]?.length ?? 0);
     }
     return out;
-  }, [droneCardShowsState, effectiveDroneNameById, inlineRenameDraft, inlineRenamingDroneId, nodes, sideChatSquaresByNodeId]);
+  }, [droneCardShowsState, effectiveDroneNameById, inlineRenameDraft, inlineRenamingDroneId, nodes, sideChatSquaresByNodeId, topicBoard]);
   // What every chat on the canvas has cost, each counted once: a drone card stands for all its chats.
   const canvasCost = React.useMemo(() => {
     const chatIds = new Set<string>();
@@ -871,6 +1024,21 @@ export function DroneCanvasDock({
     }
     return out;
   }, [chatNodesByDroneId, droneById, droneScope, forkSourceNodeIdByNodeId]);
+  // A chat's line to the worktree it works in, when that worktree has a card here.
+  const worktreeNodeIdByChatNodeId = React.useMemo(() => {
+    const out: Record<string, string> = {};
+    if (!topicBoard) return out;
+    const worktreeCards = new Set(topicBoard.cards.filter((card) => card.item.kind === 'worktree').map((card) => card.nodeId));
+    if (worktreeCards.size === 0) return out;
+    for (const node of nodes) {
+      const chat = parseCanvasChatNodeId(node.droneId);
+      const worktree = chat ? droneById[chat.droneId]?.chatWorktrees?.[chat.chatName] : null;
+      if (!chat || !worktree) continue;
+      const worktreeNodeId = topicItemNodeId({ kind: 'worktree', droneId: chat.droneId, path: worktree.path, branch: worktree.branch });
+      if (worktreeCards.has(worktreeNodeId)) out[node.droneId] = worktreeNodeId;
+    }
+    return out;
+  }, [droneById, nodes, topicBoard]);
   const selectedDroneIdSet = React.useMemo(() => new Set(selectedDroneIds), [selectedDroneIds]);
   // The open chat's accent edge says which chat is in sight. In the full view the main chat shows only in its panel,
   // so with the panel closed no chat is open to show.
@@ -1127,7 +1295,7 @@ export function DroneCanvasDock({
   // A topic keeps its own repository for new drones; the global board uses the app's.
   const normalizedCreateRepoPath = String((activeTopic ? activeTopic.repoPath || createRepoPath : createRepoPath) ?? '').trim();
   const changeCreateRepoPath = React.useCallback((next: string) => {
-    if (activeTopicId) useDroneCanvasStore.getState().setTopicRepoPath(activeTopicId, next);
+    if (activeTopicId) setTopicRepoPath(activeTopicId, next);
     else onCreateRepoPathChange(next);
   }, [activeTopicId, onCreateRepoPathChange]);
   const normalizedCreateGroup = String(createGroup ?? '');
@@ -1220,12 +1388,12 @@ export function DroneCanvasDock({
           parentNodeId: member.sourceNodeId ?? createdSourceNodeIdByNodeId[member.nodeId] ?? null,
         };
       }),
-      // A latest reply shows above its card: rows make room for it.
-      rowGap: showCanvasLastMessagePreviews ? 62 : 12,
+      // A latest reply shows above its card, and a worktree's branch below it: rows make room for them.
+      rowGap: showCanvasLastMessagePreviews ? 62 : cardMembers.some((member) => boardDrone?.chatWorktrees?.[member.chatName]) ? 22 : 12,
       ...organizedViewportSize,
     });
   }, [boardChats, boardDroneId, cardMembers, createdSourceNodeIdByNodeId, organized, organizedViewportSize, showCanvasLastMessagePreviews,
-    sideChatSquaresByNodeId, sidebarChatOrder]);
+    sideChatSquaresByNodeId, sidebarChatOrder, boardDrone?.chatWorktrees]);
   const organizedLayout = React.useMemo((): OrganizedLayout | null => {
     if (!organizedLayoutInput) return null;
     const input = JSON.parse(organizedLayoutInput);
@@ -1308,6 +1476,10 @@ export function DroneCanvasDock({
   boardSideChatSourcesRef.current = new Map((boardSideChats ?? []).map((chat) => [chat.name, String(chat.sourceChatName ?? '').trim()]));
   const startSquareDrag = React.useCallback((hostId: string, square: CanvasSideChatSquare, event: React.MouseEvent) => {
     squareDragMovedRef.current = false;
+    if (topicBoardRef.current) {
+      startTopicSquareDrag(hostId, square, event);
+      return;
+    }
     const viewport = viewportRef.current;
     const { boardDroneId, squares } = organizedMoveRef.current;
     if (event.button !== 0 || !organizedLayoutRef.current || !viewport || !boardDroneId) return;
@@ -1370,6 +1542,52 @@ export function DroneCanvasDock({
     window.addEventListener('mouseup', onUp, true);
     window.addEventListener('blur', stop);
   }, [getView, setChatFolds]);
+  /**
+   * On a topic, a drone shown without its chats carries them as squares: one dragged off onto the board comes out as a
+   * card of its own (Shift: all of them), added to the topic where it is dropped.
+   */
+  const startTopicSquareDrag = React.useCallback((hostId: string, square: CanvasSideChatSquare, event: React.MouseEvent) => {
+    const viewport = viewportRef.current;
+    const droneId = parseCanvasDroneNodeId(hostId);
+    if (event.button !== 0 || !viewport || !droneId) return;
+    event.preventDefault();
+    const names = event.shiftKey ? (topicBoardRef.current?.squaresByDroneNodeId[hostId] ?? []) : [square.chatName];
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const onMove = (moveEvent: MouseEvent) => {
+      if (!squareDragMovedRef.current && Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < DRAG_MOVE_THRESHOLD_PX) return;
+      squareDragMovedRef.current = true;
+      const rect = viewport.getBoundingClientRect();
+      setSquareGhost({ x: moveEvent.clientX - rect.left, y: moveEvent.clientY - rect.top, count: names.length });
+    };
+    const stop = () => {
+      window.removeEventListener('mousemove', onMove, true);
+      window.removeEventListener('mouseup', onUp, true);
+      window.removeEventListener('blur', stop);
+      setSquareGhost(null);
+      if (squareDragMovedRef.current) setTimeout(() => { squareDragMovedRef.current = false; }, 0);
+    };
+    const onUp = (upEvent: MouseEvent) => {
+      stop();
+      if (!squareDragMovedRef.current) return;
+      const rect = viewport.getBoundingClientRect();
+      if (upEvent.clientX < rect.left || upEvent.clientX > rect.right || upEvent.clientY < rect.top || upEvent.clientY > rect.bottom) return;
+      const hit = upEvent.view?.document.elementFromPoint(upEvent.clientX, upEvent.clientY) as HTMLElement | null;
+      if (hit?.closest('[data-canvas-node="1"]')?.getAttribute('data-drone-id') === hostId) return;
+      const drone = droneByIdRef.current[droneId];
+      dropItemsOnTopicRef.current(names.map((chatName) => ({ kind: 'chat' as const, droneId, chatName, chatId: drone?.chatIds?.[chatName] ?? null })),
+        pastePointRef.current({ x: upEvent.clientX, y: upEvent.clientY }));
+    };
+    window.addEventListener('mousemove', onMove, true);
+    window.addEventListener('mouseup', onUp, true);
+    window.addEventListener('blur', stop);
+  }, []);
+  const droneByIdRef = React.useRef(droneById);
+  droneByIdRef.current = droneById;
+  // Defined further down; read when a square drag ends.
+  const dropItemsOnTopicRef = React.useRef<(items: CanvasTopicItem[], origin: { x: number; y: number }) => void>(() => {});
+  const pastePointRef = React.useRef<(at?: { x: number; y: number }) => { x: number; y: number }>(() => ({ x: 0, y: 0 }));
+
   React.useLayoutEffect(() => {
     if (!organizedLayout) return;
     const view = getView();
@@ -1428,6 +1646,17 @@ export function DroneCanvasDock({
     (droneIdRaw: string) => {
       const droneId = String(droneIdRaw ?? '').trim();
       if (!droneId) return;
+      // A file is renamed where it is; a worktree's branch is renamed, its folder stays.
+      const topicCard = topicBoardRef.current?.cardByNodeId[droneId];
+      if (topicCard && (topicCard.item.kind === 'file' || (topicCard.item.kind === 'worktree' && topicCard.item.branch))) {
+        setSelectedDroneIds([droneId]);
+        inlineRenameSettledRef.current = false;
+        setInlineRenameBusy(false);
+        setInlineRenamingDroneId(droneId);
+        setInlineRenameDraft(topicCard.item.kind === 'worktree' ? topicCard.item.branch ?? '' : topicCard.label);
+        setMessageError(null);
+        return;
+      }
       const canvasDroneId = parseCanvasDroneNodeId(droneId);
       if (canvasDroneId) {
         if (!onRenameDrone) return;
@@ -1454,6 +1683,37 @@ export function DroneCanvasDock({
     const droneId = String(inlineRenamingDroneId ?? '').trim();
     if (!droneId) return;
     const newName = String(inlineRenameDraft ?? '').trim();
+    const renamingCard = topicBoardRef.current?.cardByNodeId[droneId];
+    const renamingItem = renamingCard?.item;
+    if (renamingCard && (renamingItem?.kind === 'file' || renamingItem?.kind === 'worktree')) {
+      const current = renamingItem.kind === 'worktree' ? renamingItem.branch ?? '' : renamingCard.label;
+      if (!newName || newName === current) {
+        cancelInlineRename();
+        return;
+      }
+      setInlineRenameBusy(true);
+      try {
+        const next = renamingItem.kind === 'file' ? await renameFile(renamingItem, newName) : await renameWorktreeBranch(renamingItem, newName);
+        const nextNodeId = topicItemNodeId(next);
+        if (nextNodeId !== droneId) replaceNodeId(droneId, nextNodeId, parseTopicItemLabel(next));
+        else upsertNodes([{ droneId, label: parseTopicItemLabel(next), x: getView().nodesByDroneId[droneId]?.x ?? 0, y: getView().nodesByDroneId[droneId]?.y ?? 0 }]);
+        // An item of the topic or group follows; a folder's own entry is listed again.
+        if (renamingCard.via === 'item' && itemContainer) {
+          void changeCanvasTopics([
+            { type: 'remove-items', container: itemContainer, keys: [canvasTopicItemKey(renamingItem)] },
+            { type: 'add-items', container: itemContainer, items: [next] },
+          ]);
+        }
+        if (renamingCard.via === 'member') reloadFolder();
+        cancelInlineRename();
+      } catch (err: any) {
+        setMessageError(err?.message ?? String(err));
+        inlineRenameSettledRef.current = false;
+      } finally {
+        setInlineRenameBusy(false);
+      }
+      return;
+    }
     const renamingDroneId = parseCanvasDroneNodeId(droneId);
     const currentName = renamingDroneId
       ? String(effectiveDroneNameById[renamingDroneId] ?? '').trim() || renamingDroneId
@@ -1547,6 +1807,8 @@ export function DroneCanvasDock({
     onRenameDrone,
     setMessageError,
     upsertNodes,
+    itemContainer,
+    replaceNodeId,
   ]);
 
   /** Deletes the chats behind the selected cards, asking once for all of them. */
@@ -1585,6 +1847,9 @@ export function DroneCanvasDock({
             toRemove.add(createCanvasChatNodeId(result.droneId, result.chatName));
           }
         }
+        const deletedChats = results.filter((result) => result.ok && !result.deletedDrone)
+          .map((result) => ({ droneId: result.droneId, chatName: result.chatName, chatId: droneById[result.droneId]?.chatIds?.[result.chatName] ?? null }));
+        if (deletedChats.length > 0) forgetInTopics({ chats: deletedChats });
         if (toRemove.size > 0) {
           // Hidden before the cards go, so placement never sees a listed chat without a position.
           markChatsDeleted([...toRemove].flatMap((nodeId) => parseCanvasChatNodeId(nodeId) ?? []));
@@ -1594,32 +1859,175 @@ export function DroneCanvasDock({
         setMessageError(err?.message ?? String(err));
       }
     },
-    [nodeOrder, onDeleteChats, removeNodes],
+    [droneById, nodeOrder, onDeleteChats, removeNodes],
   );
 
-  /**
-   * Delete on a topic: a drone card leaves the topic with its chats (Shift deletes the drone);
-   * a chat is deleted either way, as on its drone's board.
-   */
-  const deleteTopicSelection = React.useCallback(
-    (nodeIds: readonly string[], deleteDrones: boolean) => {
-      if (!activeTopicId) return;
-      const droneIds = nodeIds.flatMap((nodeId) => parseCanvasDroneNodeId(nodeId) ?? []);
-      const leaving = new Set(droneIds);
-      const rest = nodeIds.filter((nodeId) =>
-        !parseCanvasDroneNodeId(nodeId) && !leaving.has(parseCanvasChatNodeId(nodeId)?.droneId ?? ''));
-      if (rest.length > 0) void deleteChatNodes(sortChatNodeIdsForDestructiveDelete([...rest]));
-      if (droneIds.length === 0) return;
-      if (deleteDrones) {
+  /** The entered group's own members, out of it to the level above: as dragging them out in the sidebar. */
+  const moveOutOfEnteredGroup = React.useCallback(async (items: CanvasTopicItem[]) => {
+    const group = enteredGroup;
+    if (!group) return;
+    try {
+      if (group.kind === 'drone-group') {
+        const droneIds = items.flatMap((item) => (item.kind === 'drone' ? [item.droneId] : []));
+        if (droneIds.length > 0) await moveDronesToGroup(droneIds, sidebarGroupParentPath(group.path));
+        for (const item of items) if (item.kind === 'drone-group') await moveDroneGroupUp(item);
+      } else if (group.kind === 'chat-group') {
+        if (!onMoveSidebar) throw new Error('Moving chats out of the group is unavailable here.');
+        // One move at a time, each worked out from the sidebar as the one before left it.
+        const moves = [
+          { chatNames: items.flatMap((item) => (item.kind === 'chat' ? [item.chatName] : [])), groupPaths: [] as string[] },
+          ...items.flatMap((item) => (item.kind === 'chat-group' ? [{ chatNames: [] as string[], groupPaths: [item.path] }] : [])),
+        ];
+        for (const move of moves) {
+          const [intent] = chatsOutOfGroupIntents({
+            droneId: group.droneId,
+            drone: droneById[group.droneId],
+            layout: useDroneHubUiStore.getState(),
+            path: group.path,
+            ...move,
+          });
+          if (intent) await onMoveSidebar(intent);
+        }
+      } else {
+        setMessageError('Files stay in their folder: Shift+Delete moves them to the trash.');
+      }
+    } catch (error: any) {
+      setMessageError(error?.message ?? String(error));
+    }
+  }, [droneById, enteredGroup, onMoveSidebar]);
+
+  /** Shift+Delete on a topic: deletes what the cards stand for, each kind behind its own question. */
+  const deleteTopicCardsForGood = React.useCallback(async (nodeIds: string[]) => {
+    const board = topicBoardRef.current;
+    if (!board) return;
+    const items = nodeIds.flatMap((nodeId) => (board.cardByNodeId[nodeId] ? [board.cardByNodeId[nodeId]!.item] : []));
+    const chatNodeIds = nodeIds.filter((nodeId) => board.cardByNodeId[nodeId]?.item.kind === 'chat');
+    const droneIds = items.flatMap((item) => (item.kind === 'drone' ? [item.droneId] : []));
+    // A drone's chats go with it.
+    const chats = chatNodeIds.filter((nodeId) => !droneIds.includes(parseCanvasChatNodeId(nodeId)?.droneId ?? ''));
+    setMessageError(null);
+    try {
+      if (chats.length > 0) await deleteChatNodes(sortChatNodeIdsForDestructiveDelete(chats));
+      if (droneIds.length > 0) {
         if (onDeleteDrones) onDeleteDrones(droneIds);
         else setMessageError('Drone deletion is unavailable.');
+      }
+      const files = items.filter((item): item is Extract<CanvasTopicItem, { kind: 'file' }> => item.kind === 'file');
+      if (files.length > 0) {
+        const trash = await Promise.all([...new Set(files.map((file) => file.browseId))].map(workspaceHasTrash));
+        const forGood = trash.some((has) => !has);
+        const names = files.map((file) => baseName(file.path));
+        const ok = await confirmDialog({
+          title: files.length === 1 ? `Delete “${names[0]}”?` : `Delete ${files.length} files and folders?`,
+          message: forGood
+            ? `${files.length === 1 ? 'It is' : 'Some are'} in a drone's container, which has no trash: ${files.length === 1 ? 'it is' : 'those are'} deleted for good. ${trash.some(Boolean) ? 'The rest go to the trash.' : ''}`
+            : `${files.length === 1 ? 'It goes' : 'They go'} to the trash, where the file manager can restore ${files.length === 1 ? 'it' : 'them'}.`,
+          confirmLabel: forGood ? 'Delete' : 'Move to trash',
+          destructive: true,
+        });
+        if (ok) {
+          await removeFiles(files);
+          if (itemContainer) void removeItems(itemContainer, files);
+          if (enteredGroup?.kind === 'folder') reloadFolder();
+        }
+      }
+      for (const item of items) {
+        if (item.kind !== 'worktree') continue;
+        const check = await checkWorktreeRemoval(item);
+        if (check.main) {
+          setMessageError(`${check.path} is the drone's own checkout: it cannot be removed.`);
+          continue;
+        }
+        const losses = [
+          check.uncommitted > 0 ? `${check.uncommitted} uncommitted change${check.uncommitted === 1 ? '' : 's'}` : '',
+          check.unsharedCommits > 0 ? `${check.unsharedCommits} commit${check.unsharedCommits === 1 ? '' : 's'} on no other branch or remote` : '',
+        ].filter(Boolean);
+        const branch = check.branch ? `the branch “${check.branch}”` : 'its detached checkout';
+        const keepsBranch = check.checkedOutElsewhere.length > 0;
+        const ok = await confirmDialog({
+          title: `Remove the worktree ${check.branch ?? baseName(check.path)}?`,
+          message: [
+            `Its folder ${check.path} goes${check.branch && !keepsBranch ? `, and ${branch} is deleted` : ''}.`,
+            keepsBranch ? `The branch stays: it is checked out in ${check.checkedOutElsewhere.join(', ')}.` : '',
+            losses.length > 0 ? `This loses ${losses.join(' and ')}.` : '',
+          ].filter(Boolean).join(' '),
+          confirmLabel: losses.length > 0 ? 'Remove anyway' : 'Remove',
+          destructive: true,
+        });
+        if (!ok) continue;
+        await removeWorktree(item, losses.length > 0);
+        if (itemContainer) void removeItems(itemContainer, [item]);
+      }
+      for (const item of items) {
+        if (item.kind === 'workspace') {
+          // Only workspaces added in Settings → Workspaces can be removed; repositories and drones are workspaces anyway.
+          const prefix = 'host:workspace-';
+          if (!item.browseId.startsWith(prefix)) {
+            setMessageError(`“${item.name}” is not a workspace you added, so it cannot be removed. Delete takes it off the topic.`);
+            continue;
+          }
+          const ok = await confirmDialog({
+            title: `Remove the workspace “${item.name}”?`,
+            message: 'It is taken off the Hub. Its folder and files stay where they are.',
+            confirmLabel: 'Remove workspace',
+            destructive: true,
+          });
+          if (ok) {
+            await removeWorkspace(item.browseId.slice(prefix.length));
+            if (itemContainer) void removeItems(itemContainer, [item]);
+          }
+        } else if (item.kind === 'drone-group') {
+          const ok = await confirmDialog({
+            title: `Delete the group “${item.label}”?`,
+            message: 'Its drones stay: they move to the group above, as when a group is deleted in the sidebar.',
+            confirmLabel: 'Delete group',
+            destructive: true,
+          });
+          if (ok) {
+            await deleteDroneGroup(item);
+            if (itemContainer) void removeItems(itemContainer, [item]);
+          }
+        } else if (item.kind === 'chat-group') {
+          const ok = await confirmDialog({
+            title: `Delete the chat group “${baseName(item.path)}”?`,
+            message: 'Its chats stay: they move to the group above.',
+            confirmLabel: 'Delete group',
+            destructive: true,
+          });
+          if (ok && onMoveSidebar) {
+            await onMoveSidebar({ kind: 'chat-group-delete', droneId: item.droneId, path: item.path });
+            if (itemContainer) void removeItems(itemContainer, [item]);
+          }
+        }
+      }
+    } catch (error: any) {
+      setMessageError(error?.message ?? String(error));
+    }
+  }, [deleteChatNodes, enteredGroup, itemContainer, onDeleteDrones, onMoveSidebar]);
+
+  /**
+   * Delete on a topic takes cards off it and deletes nothing: an added item leaves the topic (or the group it was added
+   * in), a chat that came with its drone becomes a square on it, and a group's own member moves out of the group to the
+   * level above. Shift+Delete deletes what the cards stand for, asking first.
+   */
+  const deleteTopicSelection = React.useCallback(
+    (nodeIds: readonly string[], deleteForGood: boolean) => {
+      const board = topicBoardRef.current;
+      if (!board || !itemContainer) return;
+      const drafts = nodeIds.filter(isCanvasDraftNodeId);
+      if (drafts.length > 0) removeNodes(drafts);
+      const cards = nodeIds.filter((nodeId) => !isCanvasDraftNodeId(nodeId));
+      if (cards.length === 0) return;
+      if (deleteForGood) {
+        void deleteTopicCardsForGood(cards);
         return;
       }
-      useDroneCanvasStore.getState().removeDronesFromTopic(activeTopicId, droneIds);
-      removeNodes(storedNodeOrder.filter((nodeId) =>
-        leaving.has(parseCanvasDroneNodeId(nodeId) ?? parseCanvasChatNodeId(nodeId)?.droneId ?? '')));
+      const plan = planTopicBoardRemoval(board, cards);
+      if (plan.remove.length > 0) void removeItems(itemContainer, plan.remove);
+      if (plan.add.length > 0) void addItems(itemContainer, plan.add);
+      if (plan.moveOut.length > 0) void moveOutOfEnteredGroup(plan.moveOut);
     },
-    [activeTopicId, deleteChatNodes, onDeleteDrones, removeNodes, storedNodeOrder],
+    [deleteTopicCardsForGood, itemContainer, moveOutOfEnteredGroup, removeNodes],
   );
 
   const getDraftPlacement = React.useCallback(
@@ -1769,31 +2177,43 @@ export function DroneCanvasDock({
   );
 
   React.useEffect(() => {
-    if (!topicScope) return;
+    if (!topicBoard) return;
     const viewport = viewportRef.current;
     const view = getView();
     const rect = viewport?.getBoundingClientRect();
-    // A drone added without a drop point lands where the user is looking.
+    // A card added without a drop point lands where the user is looking.
     const anchor = rect
       ? screenToStorePoint(rect.left + rect.width / 2, rect.top + rect.height / 2, rect, view.panX, view.panY, view.scale)
       : { x: 0, y: 0 };
+    const droneCards = topicBoard.cards.filter((card) => card.item.kind === 'drone');
+    const droneIds = new Set(droneCards.map((card) => (card.item as { droneId: string }).droneId));
     const planned = planTopicBoardPlacements({
-      drones: topicDrones.map((drone) => {
-        const label = String(effectiveDroneNameById[drone.id] ?? '').trim() || drone.id;
+      drones: droneCards.map((card) => {
+        const droneId = (card.item as { droneId: string }).droneId;
+        const label = String(effectiveDroneNameById[droneId] ?? '').trim() || droneId;
         return {
-          droneId: drone.id,
+          droneId,
           label,
           width: getNodeWidthPx(label, DRONE_NODE_CHROME_WIDTH_PX),
-          members: boardMembers.filter((member) => parseCanvasChatNodeId(member.nodeId)?.droneId === drone.id),
+          members: boardMembers.filter((member) => parseCanvasChatNodeId(member.nodeId)?.droneId === droneId),
         };
       }),
+      // Chats whose drone has no card here, groups, workspaces, files and worktrees.
+      others: [
+        ...boardMembers.filter((member) => !droneIds.has(parseCanvasChatNodeId(member.nodeId)?.droneId ?? '')).map((member) => ({
+          nodeId: member.nodeId, label: member.chatName, width: getNodeWidthPx(member.chatName),
+        })),
+        ...topicBoard.cards.filter((card) => card.item.kind !== 'drone' && card.item.kind !== 'chat').map((card) => ({
+          nodeId: card.nodeId, label: card.label, width: getNodeWidthPx(card.label, DRONE_NODE_CHROME_WIDTH_PX),
+        })),
+      ],
       // Positions as they are now; the effect reruns when cards come or go, not when they move.
       nodesById: getView().nodesByDroneId,
       anchor: { x: anchor.x - NODE_MIN_WIDTH_PX / 2, y: anchor.y - CHAT_NODE_HEIGHT_PX / 2 },
-      widthOf: (nodeId, label) => getNodeWidthPx(label, parseCanvasDroneNodeId(nodeId) ? DRONE_NODE_CHROME_WIDTH_PX : 0),
+      widthOf: (nodeId, label) => getNodeWidthPx(label, parseCanvasChatNodeId(nodeId) ? 0 : DRONE_NODE_CHROME_WIDTH_PX),
     });
     if (planned.length > 0) upsertNodes(planned);
-  }, [boardMembers, effectiveDroneNameById, getView, nodeMetaById, topicDrones, topicScope, upsertNodes]);
+  }, [boardMembers, effectiveDroneNameById, getView, nodeMetaById, topicBoard, upsertNodes]); // eslint-disable-line react-hooks/exhaustive-deps
 
   React.useEffect(() => {
     // The organized board places its cards itself; the drone's own board takes new chats once it is shown again.
@@ -1826,12 +2246,17 @@ export function DroneCanvasDock({
     setMessageError(null);
   }, [selectedDroneIds.length]);
 
+  // A change the Hub refused to a topic: what was shown went back, and why is said here.
   React.useEffect(() => {
+    if (topicsError) setMessageError(topicsError);
+  }, [topicsError]);
+
+  React.useEffect(() => {
+    // Cards from before chat cards had their own ids; topic items (groups, files, worktrees) have theirs.
     const legacyNodeIds = nodeOrder.filter(
       (nodeId) =>
         !isCanvasDraftNodeId(nodeId) &&
-        !parseCanvasChatNodeId(nodeId) &&
-        !parseCanvasDroneNodeId(nodeId),
+        !parseTopicItemNodeId(nodeId),
     );
     if (legacyNodeIds.length === 0) return;
     for (const legacyNodeId of legacyNodeIds) {
@@ -2139,6 +2564,13 @@ export function DroneCanvasDock({
       setDraggingNodeId(null);
       setMovingNodeIds(EMPTY_ID_SET);
 
+      const panDrag = panDragRef.current;
+      if (panDrag && event.button === 2 && Math.hypot(event.clientX - panDrag.startClientX, event.clientY - panDrag.startClientY) < DRAG_MOVE_THRESHOLD_PX) {
+        // The shield over the cards is gone again: hit-test now for the card under the pointer.
+        const hit = event.view?.document.elementFromPoint(event.clientX, event.clientY) as HTMLElement | null;
+        const nodeId = hit?.closest('[data-canvas-node="1"]')?.getAttribute('data-drone-id') ?? null;
+        openContextMenuRef.current(event.clientX, event.clientY, nodeId);
+      }
       panDragRef.current = null;
       setPanning(false);
 
@@ -2330,8 +2762,9 @@ export function DroneCanvasDock({
                     // Only what the agent takes: other access or approvals would be refused.
                     permissionMode: newCardConfiguration.agentPermissionMode,
                     approvalPolicy: newCardConfiguration.approvalPolicy ?? 'ask',
-                    repoPath: normalizedCreateRepoPath,
-                    group: normalizedCreateGroup,
+                    // Inside a drone group, the new drone is made in that group (and its repository).
+                    repoPath: enteredGroup?.kind === 'drone-group' && enteredGroup.repoPath ? enteredGroup.repoPath : normalizedCreateRepoPath,
+                    group: enteredGroup?.kind === 'drone-group' ? enteredGroup.path : normalizedCreateGroup,
                   },
                 });
                 if (result.ok && String(result.droneId ?? '').trim()) {
@@ -2355,9 +2788,11 @@ export function DroneCanvasDock({
                 errors.push(String(result.error ?? '').trim() || fallback);
               }
 
-              // A drone made on a topic joins it; its card is laid out above its first chat.
-              if (activeTopicId && created.length > 0) {
-                useDroneCanvasStore.getState().addDronesToTopic(activeTopicId, created.map((item) => item.droneId));
+              // A drone made on a topic joins it (or the group entered from it), with its chats; its card is laid out
+              // above its first chat.
+              // Inside a drone group it shows as the group's own member.
+              if (itemContainer && created.length > 0 && enteredGroup?.kind !== 'drone-group') {
+                void addItems(itemContainer, created.map((item) => ({ kind: 'drone' as const, droneId: item.droneId, withChats: true })));
               }
               if (created.length === 0) {
                 // Restore the prompt if creation failed and the draft still exists.
@@ -2478,7 +2913,8 @@ export function DroneCanvasDock({
     getView,
     normalizedCreateGroup,
     normalizedCreateRepoPath,
-    activeTopicId,
+    itemContainer,
+    enteredGroup,
     newCardConfiguration,
     newCardSettings,
     onCreateCanvasDroneFromDraft,
@@ -2576,13 +3012,29 @@ export function DroneCanvasDock({
     returnScopeRef.current = topicScope ? 'topic' : 'global';
     setScope('drone');
   }, [setScope, topicScope]);
+  /** Goes inside a group, a workspace or a folder, as a page of the topic. */
+  const enterGroup = React.useCallback((group: CanvasGroupRef) => {
+    const state = useDroneCanvasStore.getState();
+    state.setEnteredGroupKeys([...state.enteredGroupKeys, groupKeyOf(group)]);
+  }, []);
+  /** Back out to `depth` groups deep: 0 is the topic itself. */
+  const leaveGroupsTo = React.useCallback((depth: number) => {
+    const state = useDroneCanvasStore.getState();
+    if (state.scope !== 'topic') state.setScope('topic');
+    state.setEnteredGroupKeys(state.enteredGroupKeys.slice(0, Math.max(0, depth)));
+  }, []);
   const canvasBack = React.useCallback((): boolean => {
+    // Inside a group of a topic, back goes up one level.
+    if (topicScope && enteredGroupKeys.length > 0) {
+      leaveGroupsTo(enteredGroupKeys.length - 1);
+      return true;
+    }
     if (!droneScope) return false;
     const state = useDroneCanvasStore.getState();
-    const topicOpen = returnScopeRef.current === 'topic' && state.topics.some((topic) => topic.id === state.activeTopicId);
+    const topicOpen = returnScopeRef.current === 'topic' && useCanvasTopicsStore.getState().topics.some((topic) => topic.id === state.activeTopicId);
     setScope(topicOpen ? 'topic' : 'global');
     return true;
-  }, [droneScope, setScope]);
+  }, [droneScope, enteredGroupKeys.length, leaveGroupsTo, setScope, topicScope]);
   const canvasForward = React.useCallback((): boolean => {
     if (droneScope || !boardDrone) return false;
     openDroneBoard();
@@ -2597,17 +3049,49 @@ export function DroneCanvasDock({
     else canvasForward();
   }, [canvasBack, canvasForward]);
 
+  const openTopicItem = React.useCallback(async (item: CanvasTopicItem) => {
+    try {
+      if (item.kind === 'drone-group' || item.kind === 'chat-group') enterGroup(item);
+      else if (item.kind === 'workspace') {
+        const found = await workspaceOf(item.browseId, droneById);
+        if (!found) throw new Error(`“${item.name}” is not on this device any more.`);
+        enterGroup({ kind: 'folder', browseId: item.browseId, path: found.root, name: item.name });
+      } else if (item.kind === 'file') {
+        if (item.directory) enterGroup({ kind: 'folder', browseId: item.browseId, path: item.path, name: baseName(item.path) });
+        else await openInWorkspace(item.browseId, item.path, droneById);
+      } else if (item.kind === 'worktree') {
+        // The Changes explorer shows the open drone: open this one first, at a chat working in the worktree if any.
+        if (boardDrone?.id !== item.droneId) {
+          const worktrees = droneById[item.droneId]?.chatWorktrees ?? {};
+          const chatName = Object.keys(worktrees).find((name) => worktrees[name]?.path === item.path) ?? 'default';
+          onActivateChat?.(item.droneId, chatName);
+        }
+        showWorktreeInChanges(item);
+      }
+    } catch (error: any) {
+      setMessageError(error?.message ?? String(error));
+    }
+  }, [boardDrone?.id, droneById, enterGroup, onActivateChat]);
+
   const onNodeDoubleClick = React.useCallback(
     (droneId: string, event: React.MouseEvent<HTMLButtonElement>) => {
       event.preventDefault();
       event.stopPropagation();
       if (droneScope || isCanvasDraftNodeId(droneId)) return;
+      // Double-click opens what a card stands for: a group, workspace or folder is gone into, a file opens in the
+      // editor, a worktree in the Changes explorer.
+      const item = topicBoardRef.current?.cardByNodeId[droneId]?.item ?? null;
+      if (item && item.kind !== 'drone' && item.kind !== 'chat') {
+        void openTopicItem(item);
+        return;
+      }
       // Select the card's chat (a drone card: its default chat), then show that drone's board.
       activateCanvasNode(droneId);
       openDroneBoard();
     },
-    [activateCanvasNode, droneScope, openDroneBoard],
+    [activateCanvasNode, droneScope, openDroneBoard, openTopicItem],
   );
+
 
   const openSquare = React.useCallback((nodeId: string) => {
     if (squareDragMovedRef.current) {
@@ -2690,6 +3174,30 @@ export function DroneCanvasDock({
     [edgePan.lock, getView, organized, selectedDroneIds, setSelectedDroneIds],
   );
 
+  // Making a file, worktree or workspace: from the canvas menu, or a double-click with 2, 3 or 4 held.
+  const [createRequest, setCreateRequest] = React.useState<{ kind: CanvasCreateKind; at: { x: number; y: number } } | null>(null);
+  const heldCreateKindRef = React.useRef<CanvasCreateKind | null>(null);
+  React.useEffect(() => {
+    const kindOf: Record<string, CanvasCreateKind> = { '2': 'file', '3': 'worktree', '4': 'workspace' };
+    const onKey = (event: KeyboardEvent) => {
+      const kind = kindOf[event.key];
+      if (!kind) return;
+      // Typed into a field it is not held for the canvas; let go anywhere, it is let go.
+      if (event.type === 'keydown') {
+        if (!isEditableElement(event.target)) heldCreateKindRef.current = kind;
+      } else if (heldCreateKindRef.current === kind) heldCreateKindRef.current = null;
+    };
+    const clear = () => { heldCreateKindRef.current = null; };
+    window.addEventListener('keydown', onKey, true);
+    window.addEventListener('keyup', onKey, true);
+    window.addEventListener('blur', clear);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('keyup', onKey, true);
+      window.removeEventListener('blur', clear);
+    };
+  }, []);
+
   const onCanvasDoubleClick = React.useCallback(
     (event: React.MouseEvent<HTMLDivElement>) => {
       if (event.button !== 0) return;
@@ -2715,6 +3223,13 @@ export function DroneCanvasDock({
       if (!viewport) return;
       const rect = viewport.getBoundingClientRect();
       const worldPoint = screenToStorePoint(event.clientX, event.clientY, rect, panX, panY, scale);
+      // 2, 3 or 4 held: a file, a worktree or a workspace instead of a chat.
+      // Inside a folder, a double-click makes a file there.
+      const held = heldCreateKindRef.current ?? (enteredGroup?.kind === 'folder' ? 'file' : null);
+      if (held && itemContainer) {
+        setCreateRequest({ kind: held, at: worldPoint });
+        return;
+      }
       canvasPerf.action('create');
       // The new draft is selected and the keyboard stays on the canvas: Q records into it, S or Tab sends,
       // Enter starts typing.
@@ -2725,7 +3240,7 @@ export function DroneCanvasDock({
       }
       createDraftAtWorldPoint(worldPoint.x, worldPoint.y, { avoidCollisions: false, focus: 'canvas' });
     },
-    [createChatAtWorldPoint, createDraftAtWorldPoint, droneScope, focusViewport, inlineRenamingDroneId, getView],
+    [createChatAtWorldPoint, createDraftAtWorldPoint, droneScope, enteredGroup, focusViewport, inlineRenamingDroneId, getView, itemContainer],
   );
 
   // Zooming moves cards under the pointer: the steps panel waits until the pointer rests again.
@@ -2752,15 +3267,70 @@ export function DroneCanvasDock({
         !droneScope &&
         (activeData?.type === 'sidebar-drone' ||
           activeData?.type === 'sidebar-pinned-drone' ||
-          activeData?.type === 'sidebar-chat');
+          activeData?.type === 'sidebar-chat' ||
+          // Groups only go on topics: the global board keeps its drones and chats.
+          (topicScope && (activeData?.type === 'sidebar-folder' || activeData?.type === 'sidebar-chat-folder')));
       setDragOverCanvas(Boolean(acceptsCanvasDrop && overType === 'canvas-drop'));
     },
-    [droneScope],
+    [droneScope, topicScope],
   );
+
+  // Alt held while a drag ends picks the other option: a drone without its chats, a chat with its drone.
+  const altHeldRef = React.useRef(false);
+  React.useEffect(() => {
+    const track = (event: KeyboardEvent | MouseEvent) => {
+      altHeldRef.current = event.altKey;
+      // Alt alone would focus a window menu once released; not while something is being dragged.
+      if (event.type === 'keydown' && (event as KeyboardEvent).key === 'Alt' && activeDragRef.current) event.preventDefault();
+    };
+    window.addEventListener('keydown', track, true);
+    window.addEventListener('keyup', track, true);
+    window.addEventListener('pointermove', track, true);
+    window.addEventListener('dragover', track, true);
+    return () => {
+      window.removeEventListener('keydown', track, true);
+      window.removeEventListener('keyup', track, true);
+      window.removeEventListener('pointermove', track, true);
+      window.removeEventListener('dragover', track, true);
+    };
+  }, []);
+  const activeDragRef = React.useRef(activeDroneHubDrag);
+  activeDragRef.current = activeDroneHubDrag;
+
+  /** Items a sidebar drag adds to a topic: Alt brings a drone without its chats, or a chat with its drone. */
+  const topicItemsFromSidebarDrag = React.useCallback((data: ReturnType<typeof parseDroneHubDragData>, alt: boolean) =>
+    topicItemsFromDrag(data, alt, droneById, (droneId) => Boolean(topicBoardRef.current?.cardByNodeId[createCanvasDroneNodeId(droneId)])),
+  [droneById]);
 
   React.useEffect(() => {
     if (!activeDroneHubDrag) setDragOverCanvas(false);
   }, [activeDroneHubDrag]);
+
+  /**
+   * Adds items to the topic (or the group entered from it) with their cards at `origin`, stacked, and selects them.
+   * Items already there keep their place; a chat that came with its drone stays where it is.
+   */
+  const dropItemsOnTopic = React.useCallback((items: CanvasTopicItem[], origin: { x: number; y: number }) => {
+    if (!itemContainer || items.length === 0) return;
+    const shown = topicBoardRef.current?.cardByNodeId ?? {};
+    const nodeIds = items.map((item) => topicItemNodeId(item, droneById));
+    const placed = getView().nodesByDroneId;
+    upsertNodes(items.flatMap((item, index) => {
+      const nodeId = nodeIds[index]!;
+      if (shown[nodeId] && placed[nodeId]) return [];
+      const label = item.kind === 'drone'
+        ? String(effectiveDroneNameById[item.droneId] ?? '').trim() || item.droneId
+        : item.kind === 'chat' ? item.chatName : parseTopicItemLabel(item);
+      const width = getNodeWidthPx(label, item.kind === 'chat' ? 0 : DRONE_NODE_CHROME_WIDTH_PX);
+      return [{ droneId: nodeId, label, x: origin.x - width / 2, y: origin.y - NODE_HEIGHT_PX / 2 + index * DROP_STACK_SPACING_Y_PX }];
+    }));
+    // Something already in the entered group (a file dropped into its own folder) is not added again.
+    const added = items.filter((_, index) => shown[nodeIds[index]!]?.via !== 'member');
+    if (added.length > 0) void addItems(itemContainer, added);
+    setSelectedDroneIds(nodeIds);
+    focusViewportElement();
+  }, [droneById, effectiveDroneNameById, focusViewportElement, getView, itemContainer, setSelectedDroneIds, upsertNodes]);
+  dropItemsOnTopicRef.current = dropItemsOnTopic;
 
   const placeSidebarDragOnCanvas = React.useCallback(
     (event: DragEndEvent) => {
@@ -2772,8 +3342,6 @@ export function DroneCanvasDock({
       // The composer turns drops on it into references.
       const activator = event.activatorEvent as PointerEvent | null;
       if (activator && isOverMessageComposer(activator.clientX + event.delta.x, activator.clientY + event.delta.y)) return;
-      const ids = draggedCanvasNodeIdsFromData(activeData);
-      if (ids.length === 0) return;
       const viewport = viewportRef.current;
       if (!viewport) return;
       const rect = viewport.getBoundingClientRect();
@@ -2782,26 +3350,12 @@ export function DroneCanvasDock({
       const clientX = activeRect.left + activeRect.width / 2;
       const clientY = activeRect.top + activeRect.height / 2;
       const origin = screenToStorePoint(clientX, clientY, rect, panX, panY, scale);
-      if (activeTopicId) {
-        // A drone or chat dropped on a topic adds its drone, which brings every chat with it.
-        const droneIds = [...new Set(ids.map((nodeId) => parseCanvasChatNodeId(nodeId)?.droneId ?? parseCanvasDroneNodeId(nodeId) ?? ''))]
-          .filter(Boolean);
-        if (droneIds.length === 0) return;
-        const unplaced = droneIds.filter((droneId) => !nodeMetaById[createCanvasDroneNodeId(droneId)]);
-        upsertNodes(unplaced.map((droneId, idx) => {
-          const label = String(effectiveDroneNameById[droneId] ?? '').trim() || droneId;
-          const width = getNodeWidthPx(label, DRONE_NODE_CHROME_WIDTH_PX);
-          return {
-            droneId: createCanvasDroneNodeId(droneId),
-            label,
-            x: origin.x - width / 2,
-            y: origin.y - NODE_HEIGHT_PX / 2 + idx * DROP_STACK_SPACING_Y_PX,
-          };
-        }));
-        useDroneCanvasStore.getState().addDronesToTopic(activeTopicId, droneIds);
-        setSelectedDroneIds(droneIds.map((droneId) => createCanvasDroneNodeId(droneId)));
+      if (itemContainer) {
+        dropItemsOnTopic(topicItemsFromSidebarDrag(activeData, altHeldRef.current), origin);
         return;
       }
+      const ids = draggedCanvasNodeIdsFromData(activeData);
+      if (ids.length === 0) return;
       upsertNodes(
         ids.map((nodeId, idx) => {
           const chatRef = parseCanvasChatNodeId(nodeId);
@@ -2823,8 +3377,73 @@ export function DroneCanvasDock({
       );
       setSelectedDroneIds(ids);
     },
-    [activeTopicId, droneScope, effectiveDroneNameById, isOverMessageComposer, getView, nodeMetaById, setSelectedDroneIds, upsertNodes],
+    [droneScope, dropItemsOnTopic, effectiveDroneNameById, isOverMessageComposer, getView, itemContainer, setSelectedDroneIds, topicItemsFromSidebarDrag, upsertNodes],
   );
+
+
+
+  /** Where a paste lands: under the cursor, or mid-view when the cursor is elsewhere. */
+  const pastePoint = React.useCallback((at?: { x: number; y: number }) => {
+    const viewport = viewportRef.current;
+    const view = getView();
+    if (!viewport) return { x: 0, y: 0 };
+    const rect = viewport.getBoundingClientRect();
+    const cursor = at ?? cursorClientPointRef.current;
+    return screenToStorePoint(cursor?.x ?? rect.left + rect.width / 2, cursor?.y ?? rect.top + rect.height / 2, rect, view.panX, view.panY, view.scale);
+  }, [getView, screenToStorePoint]);
+  pastePointRef.current = pastePoint;
+
+  // A chat added before the Hub listed it (a paste) is kept by name until its ID is known, so it follows later renames.
+  React.useEffect(() => {
+    if (!itemContainer) return;
+    const unnamed = containerItems.flatMap((item) => {
+      const chatId = item.kind === 'chat' && !item.chatId ? droneById[item.droneId]?.chatIds?.[item.chatName] : null;
+      return chatId && item.kind === 'chat' ? [{ item, chatId }] : [];
+    });
+    if (unnamed.length === 0) return;
+    void changeCanvasTopics([
+      { type: 'remove-items', container: itemContainer, keys: unnamed.map(({ item }) => canvasTopicItemKey(item)) },
+      { type: 'add-items', container: itemContainer, items: unnamed.map(({ item, chatId }) => ({ ...item, chatId })) },
+    ]);
+  }, [containerItems, droneById, itemContainer]);
+
+  // Native drops: files and folders from the File Explorer, workspaces from its roots, worktrees from the Changes
+  // explorer (topics only), and chats from the Chats window.
+  const [nativeDragOver, setNativeDragOver] = React.useState(false);
+  const acceptsNativeDrop = React.useCallback((types: readonly string[]) =>
+    (Boolean(itemContainer) && hasCanvasItemDragData(types)) || (!droneScope && types.includes(DRONE_CHAT_DND_MIME)), [droneScope, itemContainer]);
+  const onViewportDragOver = React.useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    if (!acceptsNativeDrop(Array.from(event.dataTransfer.types))) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    if (!nativeDragOver) setNativeDragOver(true);
+  }, [acceptsNativeDrop, nativeDragOver]);
+  const onViewportDragLeave = React.useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+    setNativeDragOver(false);
+  }, []);
+  const onViewportDrop = React.useCallback((event: React.DragEvent<HTMLDivElement>) => {
+    setNativeDragOver(false);
+    if (!acceptsNativeDrop(Array.from(event.dataTransfer.types))) return;
+    event.preventDefault();
+    const origin = pastePoint({ x: event.clientX, y: event.clientY });
+    const chatNodeIds = parseDraggedChatPayload(event.dataTransfer.getData(DRONE_CHAT_DND_MIME));
+    if (itemContainer) {
+      const chats = chatNodeIds.flatMap((nodeId): CanvasTopicItem[] => {
+        const ref = parseCanvasChatNodeId(nodeId);
+        return ref ? [{ kind: 'chat', droneId: ref.droneId, chatName: ref.chatName, chatId: droneById[ref.droneId]?.chatIds?.[ref.chatName] ?? null }] : [];
+      });
+      dropItemsOnTopic([...chats, ...canvasItemsFromDrop(event.dataTransfer)], origin);
+      return;
+    }
+    if (chatNodeIds.length === 0) return;
+    upsertNodes(chatNodeIds.map((nodeId, index) => {
+      const label = parseCanvasChatNodeId(nodeId)?.chatName ?? 'chat';
+      const width = getNodeWidthPx(label);
+      return { droneId: nodeId, label, x: origin.x - width / 2, y: origin.y - NODE_HEIGHT_PX / 2 + index * DROP_STACK_SPACING_Y_PX };
+    }));
+    setSelectedDroneIds(chatNodeIds);
+  }, [acceptsNativeDrop, droneById, dropItemsOnTopic, itemContainer, pastePoint, setSelectedDroneIds, upsertNodes]);
 
   useDndMonitor({
     onDragMove: updateCanvasDragState,
@@ -2871,16 +3490,56 @@ export function DroneCanvasDock({
     const drones = collectCloneableDroneIdsFromCanvasSelection(nodeIds)
       .map((droneId) => ({ droneId, nodeId: sourceNodeIdByDroneId[droneId] ?? '' }));
     const chats = collectCloneableChatsFromCanvasSelection(nodeIds);
-    if (drones.length + chats.length > 0) {
+    // Files and worktrees on a topic are copied too: a paste duplicates a file and branches off a worktree.
+    const items = nodeIds.flatMap((nodeId) => {
+      const item = topicBoardRef.current?.cardByNodeId[nodeId]?.item;
+      return item && (item.kind === 'file' || item.kind === 'worktree') ? [item] : [];
+    });
+    const copyChats = () => {
       const droneNames: Record<string, string> = {};
       for (const { droneId } of [...drones, ...chats]) {
         const name = String(effectiveDroneNameById[droneId] ?? '').trim();
         if (name) droneNames[droneId] = name;
       }
       useChatClipboardStore.getState().copy({ chats, drones, droneNames, view: viewportRef.current?.ownerDocument.defaultView });
-    }
-    return drones.length + chats.length;
+    };
+    if (items.length > 0) copyCanvasItems(items, drones.length + chats.length > 0 ? copyChats : null, viewportRef.current?.ownerDocument.defaultView);
+    else if (drones.length + chats.length > 0) copyChats();
+    return drones.length + chats.length + items.length;
   }, [effectiveDroneNameById, selectedDroneIds]);
+
+  /** Pastes copied files as copies beside them, and worktrees as new branches off them, at the cursor. */
+  const pasteCopiedItems = React.useCallback(async (anchor: { x: number; y: number }) => {
+    const items = copiedCanvasItems();
+    if (items.length === 0 || !itemContainer) return;
+    setMessageError(null);
+    const made: CanvasTopicItem[] = [];
+    for (const item of items) {
+      try {
+        if (item.kind === 'file') {
+          // Inside a folder of the same workspace, the copy goes there; anywhere else, beside the original.
+          const into = enteredGroup?.kind === 'folder' && enteredGroup.browseId === item.browseId ? enteredGroup.path : undefined;
+          made.push(await duplicateFile(item, into));
+          if (into) reloadFolder();
+        }
+        else if (item.kind === 'worktree') {
+          const base = item.branch ?? baseName(item.path);
+          let created: CanvasTopicItem | null = null;
+          for (let attempt = 1; !created && attempt <= 20; attempt += 1) {
+            try {
+              created = await createWorktree(item.droneId, { base: item.path, branch: `${base}-copy${attempt > 1 ? `-${attempt}` : ''}` });
+            } catch (error: any) {
+              if (!/already exists/i.test(String(error?.message ?? ''))) throw error;
+            }
+          }
+          if (created) made.push(created);
+        }
+      } catch (error: any) {
+        setMessageError(error?.message ?? String(error));
+      }
+    }
+    dropItemsOnTopic(made, anchor);
+  }, [dropItemsOnTopic, enteredGroup, itemContainer]);
 
   /** Clones what was copied here or in the Chats window. `at` is a client point, e.g. where a menu opened. */
   const pasteCopiedCanvasNodesAsClones = React.useCallback((at?: { x: number; y: number }) => {
@@ -2956,7 +3615,7 @@ export function DroneCanvasDock({
           const label = String(result.droneName ?? '').trim() || cloneDroneId;
           if (result.droneName) setOptimisticDroneNameById((prev) => ({ ...prev, [cloneDroneId]: label }));
           upsertNodes([{ droneId: nodeId, label, ...position }]);
-          if (activeTopicId) useDroneCanvasStore.getState().addDronesToTopic(activeTopicId, [cloneDroneId]);
+          if (itemContainer) void addItems(itemContainer, [{ kind: 'drone', droneId: cloneDroneId, withChats: true }]);
           pastedNodeIds.push(nodeId);
           showPasted(nodeId);
         }
@@ -2978,8 +3637,8 @@ export function DroneCanvasDock({
               const placedNodeId = createCanvasChatNodeId(source.droneId, chatName);
               if (!placedNodeId) return;
               if (!ownBoard) upsertNodes([{ droneId: placedNodeId, label: chatName, ...position }]);
-              // A chat cloned into a topic brings its drone along.
-              if (activeTopicId) useDroneCanvasStore.getState().addDronesToTopic(activeTopicId, [source.droneId]);
+              // A chat cloned on a topic joins it; its ID is filled in once the Hub lists it.
+              if (itemContainer) void addItems(itemContainer, [{ kind: 'chat', droneId: source.droneId, chatName, chatId: null }]);
               placedNodeIds.push(placedNodeId);
               pendingClonesRef.current.set(placedNodeId, settled);
               showPasted(placedNodeId);
@@ -2994,6 +3653,12 @@ export function DroneCanvasDock({
           const abandoned = placedNodeIds.filter((placedNodeId) => placedNodeId !== nodeId);
           if (abandoned.length) {
             if (!ownBoard) removeNodes(abandoned);
+            if (itemContainer) {
+              void removeItems(itemContainer, abandoned.flatMap((id) => {
+                const ref = parseCanvasChatNodeId(id);
+                return ref ? [{ kind: 'chat' as const, droneId: ref.droneId, chatName: ref.chatName, chatId: null }] : [];
+              }));
+            }
             for (const id of abandoned) {
               const index = shownNodeIds.indexOf(id);
               if (index >= 0) shownNodeIds.splice(index, 1);
@@ -3008,7 +3673,7 @@ export function DroneCanvasDock({
       await Promise.all([cloneDrones(), cloneChats()]);
     })();
   }, [
-    activeTopicId,
+    itemContainer,
     boardDroneId,
     droneById,
     readCompactNodeBounds,
@@ -3019,6 +3684,27 @@ export function DroneCanvasDock({
     setSelectedDroneIds,
     upsertNodes,
   ]);
+
+
+  /**
+   * Delete and Shift+Delete. On a topic Delete takes cards off it and Shift+Delete deletes what they stand for. On the
+   * global board Delete only takes cards off the board; Shift+Delete deletes the chats themselves. A drone board has no
+   * cards to remove, so Delete deletes there too.
+   */
+  const deleteSelection = React.useCallback((nodeIds: string[], forGood: boolean) => {
+    cancelActivePointerInteractions();
+    setMessageError(null);
+    setMessageDraft('');
+    if (topicScope) {
+      deleteTopicSelection(nodeIds, forGood);
+      return;
+    }
+    if (droneScope || forGood) {
+      void deleteChatNodes(sortChatNodeIdsForDestructiveDelete(nodeIds));
+      return;
+    }
+    removeNodes(nodeIds);
+  }, [cancelActivePointerInteractions, deleteChatNodes, deleteTopicSelection, droneScope, removeNodes, topicScope]);
 
   const onViewportKeyDown = React.useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -3089,6 +3775,12 @@ export function DroneCanvasDock({
       }
 
       if (!event.repeat && isPrimaryMod && !event.altKey && !event.shiftKey && key === 'v') {
+        const items = itemContainer ? copiedCanvasItems() : [];
+        if (items.length > 0) {
+          event.preventDefault();
+          event.stopPropagation();
+          void pasteCopiedItems(pastePoint());
+        }
         if (chatClipboardHasContent(useChatClipboardStore.getState(), boardDroneId)) {
           event.preventDefault();
           event.stopPropagation();
@@ -3148,20 +3840,7 @@ export function DroneCanvasDock({
         event.preventDefault();
         event.stopPropagation();
         canvasPerf.action('delete');
-        cancelActivePointerInteractions();
-        setMessageError(null);
-        setMessageDraft('');
-        if (topicScope) {
-          deleteTopicSelection(selectedDroneIds, event.shiftKey);
-          return;
-        }
-        // On the global board Delete only takes cards off the board; Shift+Delete deletes the
-        // chats themselves. A drone board has no cards to remove, so Delete deletes there too.
-        if (droneScope || event.shiftKey) {
-          void deleteChatNodes(sortChatNodeIdsForDestructiveDelete(selectedDroneIds));
-          return;
-        }
-        removeNodes(selectedDroneIds);
+        deleteSelection(selectedDroneIds, event.shiftKey);
       }
     },
     [
@@ -3176,13 +3855,12 @@ export function DroneCanvasDock({
       droneScope,
       nodeOrder,
       openMessageBar,
-      cancelActivePointerInteractions,
-      deleteChatNodes,
-      deleteTopicSelection,
-      topicScope,
+      deleteSelection,
       createDraftNearViewportCenter,
       focusPrimaryChatInputShortcutBinding,
       pasteCopiedCanvasNodesAsClones,
+      pasteCopiedItems,
+      itemContainer,
       removeNodes,
       selectedDroneIds,
       setSelectedDroneIds,
@@ -3213,6 +3891,26 @@ export function DroneCanvasDock({
     return out;
   }, [detailByNodeId, openChatShown, sideChatSquaresByNodeId, sidebarSelectedChatNodeId]);
 
+  /** The branch of the worktree a chat said it works in, when it is not the drone's own checkout. */
+  const worktreeBranchOf = (droneId: string, chatName: string): string | null => {
+    const worktree = droneById[droneId]?.chatWorktrees?.[chatName];
+    return worktree ? worktree.branch ?? baseName(worktree.path) : null;
+  };
+  /** The line under an item's card: where it is. */
+  const itemCardDetail = (item: CanvasOtherItem): string => {
+    switch (item.kind) {
+      case 'drone-group':
+        return item.repoPath ? repoPathLabel(item.repoPath) : '';
+      case 'chat-group':
+        return String(effectiveDroneNameById[item.droneId] ?? '').trim() || item.droneId;
+      case 'workspace':
+        return '';
+      case 'file':
+        return parentOf(item.path);
+      case 'worktree':
+        return `${String(effectiveDroneNameById[item.droneId] ?? '').trim() || item.droneId} · ${item.path}`;
+    }
+  };
   const cardById: Record<string, React.ReactElement> = {};
   for (const node of nodes) {
     const draftNode = isCanvasDraftNodeId(node.droneId);
@@ -3231,6 +3929,25 @@ export function DroneCanvasDock({
         ? chatNodeStateById[createCanvasChatNodeId(canvasDroneId, 'default')] ?? null
         : chatNodeStateById[node.droneId] ?? null;
     const deleting = Boolean(deletingChatNodeById[node.droneId]);
+    const topicItem = topicBoard?.cardByNodeId[node.droneId]?.item;
+    if (topicItem && topicItem.kind !== 'drone' && topicItem.kind !== 'chat') {
+      cardById[node.droneId] = <CanvasItemCard
+        nodeId={node.droneId}
+        item={topicItem}
+        label={topicBoard!.cardByNodeId[node.droneId]!.label}
+        detail={itemCardDetail(topicItem)}
+        selected={selected}
+        dragging={dragging}
+        nodeWidth={detailedWidthByNodeId[node.droneId] ?? DETAILED_CARD_WIDTH_PX}
+        nodeHeight={DETAILED_CARD_HEIGHT_PX}
+        actions={nodeActionsRef}
+        nodeElementByDroneIdRef={nodeElementByDroneIdRef}
+        rename={inlineRenamingDroneId === node.droneId
+          ? { draft: inlineRenameDraft, busy: inlineRenameBusy, inputRef: inlineRenameInputRef, settledRef: inlineRenameSettledRef }
+          : null}
+      />;
+      continue;
+    }
     const detail = detailByNodeId[node.droneId];
     if (!detail) continue;
     const nodeWidth = detailedWidthByNodeId[node.droneId] ?? DETAILED_CARD_WIDTH_PX;
@@ -3281,8 +3998,136 @@ export function DroneCanvasDock({
       inlineRenameInputRef={inlineRenameInputRef}
       inlineRenameSettledRef={inlineRenameSettledRef}
       sideChatSquares={squaresByNodeId[node.droneId]}
+      worktreeBranch={chatRef ? worktreeBranchOf(chatRef.droneId, chatRef.chatName) : null}
     />;
   }
+
+  /** What the topic menu's search can add: drones, chats and workspaces. */
+  const topicSearchTargets = React.useCallback(() => {
+    const out: Array<{ key: string; label: string; detail: string; item: CanvasTopicItem }> = [];
+    for (const drone of Object.values(droneById)) {
+      const droneName = String(effectiveDroneNameById[drone.id] ?? '').trim() || drone.id;
+      out.push({ key: `drone:${drone.id}`, label: droneName, detail: drone.repoPath ? `drone · ${repoPathLabel(drone.repoPath)}` : 'drone', item: { kind: 'drone', droneId: drone.id, withChats: true } });
+      for (const chatName of drone.chats ?? []) {
+        out.push({ key: `chat:${drone.id}:${chatName}`, label: chatName, detail: `chat · ${droneName}`, item: { kind: 'chat', droneId: drone.id, chatName, chatId: drone.chatIds?.[chatName] ?? null } });
+      }
+    }
+    for (const workspace of searchWorkspacesRef.current) {
+      out.push({ key: `ws:${workspace.browseId}`, label: workspace.name, detail: `workspace · ${workspace.category}`, item: { kind: 'workspace', browseId: workspace.browseId, name: workspace.name } });
+    }
+    return out;
+  }, [droneById, effectiveDroneNameById]);
+  const searchWorkspacesRef = React.useRef<Array<{ browseId: string; name: string; category: string }>>([]);
+  React.useEffect(() => {
+    if (!topicScope) return;
+    void browsableWorkspacesForLinks().then((workspaces) => { searchWorkspacesRef.current = Array.isArray(workspaces) ? workspaces : []; }).catch(() => {});
+  }, [topicScope]);
+  const addSearchedItem = React.useCallback((item: CanvasTopicItem) => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const rect = viewport.getBoundingClientRect();
+    const view = getView();
+    dropItemsOnTopic([item], screenToStorePoint(rect.left + rect.width / 2, rect.top + rect.height / 2, rect, view.panX, view.panY, view.scale));
+  }, [dropItemsOnTopic, getView, screenToStorePoint]);
+  // Where the canvas is in the topic: the topic, each group gone into, and a drone's board opened from there.
+  const breadcrumbs = React.useMemo(() => {
+    const topic = activeTopic ?? (droneScope && returnScopeRef.current === 'topic' ? hubTopicForCrumbs : null);
+    if (!topic) return [];
+    const crumbs: Array<{ key: string; label: string; title?: string }> = [{ key: `topic:${topic.id}`, label: topic.name || 'Topic' }];
+    for (const key of enteredGroupKeys) {
+      const group = parseGroupKey(key);
+      if (!group) continue;
+      const label = group.kind === 'drone-group' ? group.label : group.kind === 'folder' ? group.name : baseName(group.path);
+      const title = group.kind === 'chat-group' ? `${label} (${String(effectiveDroneNameById[group.droneId] ?? '').trim() || group.droneId})` : group.kind === 'folder' ? group.path : label;
+      crumbs.push({ key, label, title });
+    }
+    if (droneScope && boardDrone) crumbs.push({ key: `drone:${boardDrone.id}`, label: String(effectiveDroneNameById[boardDrone.id] ?? '').trim() || boardDrone.id });
+    return crumbs;
+  }, [activeTopic, boardDrone, droneScope, effectiveDroneNameById, enteredGroupKeys, hubTopicForCrumbs]);
+  const openBreadcrumb = React.useCallback((index: number) => leaveGroupsTo(index), [leaveGroupsTo]);
+
+  // The canvas's own menu: a right-click that does not move. On empty canvas it makes things; on a card it opens,
+  // copies, takes off or deletes, as the keys do.
+  const [contextMenu, setContextMenu] = React.useState<{ x: number; y: number; nodeId: string | null; at: { x: number; y: number } } | null>(null);
+  const openContextMenuRef = React.useRef<(clientX: number, clientY: number, nodeId: string | null) => void>(() => {});
+  openContextMenuRef.current = (clientX, clientY, nodeId) => {
+    if (nodeId && !selectedDroneIds.includes(nodeId)) setSelectedDroneIds([nodeId]);
+    setContextMenu({ x: clientX, y: clientY, nodeId, at: pastePoint({ x: clientX, y: clientY }) });
+  };
+  React.useEffect(() => {
+    if (!contextMenu) return;
+    const view = panelRef.current?.ownerDocument.defaultView ?? window;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopPropagation();
+      setContextMenu(null);
+    };
+    view.addEventListener('keydown', onKey, true);
+    return () => view.removeEventListener('keydown', onKey, true);
+  }, [contextMenu]);
+  React.useEffect(() => setContextMenu(null), [boardKey]);
+  const menuNodeIds = contextMenu?.nodeId ? (selectedDroneIds.includes(contextMenu.nodeId) ? selectedDroneIds : [contextMenu.nodeId]) : [];
+  const menuItem = contextMenu?.nodeId ? topicBoard?.cardByNodeId[contextMenu.nodeId]?.item ?? null : null;
+  const menuCard = contextMenu?.nodeId ? topicBoard?.cardByNodeId[contextMenu.nodeId] ?? null : null;
+  const runMenu = (action: () => void) => {
+    setContextMenu(null);
+    action();
+    focusViewportElement();
+  };
+
+  // What the create dialog offers, loaded when it opens.
+  const [createWorkspaces, setCreateWorkspaces] = React.useState<Array<{ browseId: string; name: string; kind: 'folder' | 'drone'; path?: string; droneId?: string }>>([]);
+  React.useEffect(() => {
+    if (createRequest?.kind !== 'file') return;
+    void browsableWorkspacesForLinks().then(setCreateWorkspaces).catch((error: any) => setMessageError(error?.message ?? String(error)));
+  }, [createRequest?.kind]);
+  // The open drone's own files first: where a new file most likely belongs.
+  const createWorkspaceOptions = React.useMemo(() => {
+    const own = boardDrone ? ownWorkspaceOf(boardDrone, createWorkspaces as BrowsableWorkspace[]) : null;
+    return [...createWorkspaces]
+      .sort((a, b) => Number(b.browseId === own?.browseId) - Number(a.browseId === own?.browseId))
+      .map((workspace) => ({ value: workspace.browseId, label: workspace.name, detail: workspace.path }));
+  }, [boardDrone, createWorkspaces]);
+  const createFolderOf = React.useCallback((browseId: string) => {
+    const workspace = createWorkspaces.find((candidate) => candidate.browseId === browseId);
+    if (!workspace) return '/';
+    if (workspace.kind === 'folder') return workspace.path ?? '/';
+    const drone = workspace.droneId ? droneById[workspace.droneId] : undefined;
+    return drone ? droneHomePath(drone) : '/';
+  }, [createWorkspaces, droneById]);
+  const createBranchesOf = React.useCallback(async (droneId: string) => (await listWorktrees(droneId)).map((worktree) => ({
+    value: worktree.path,
+    label: `${worktree.branch ?? baseName(worktree.path)}${worktree.main ? ' (checkout)' : ''}`,
+    detail: worktree.path,
+  })), []);
+  const createInitial = React.useMemo(() => {
+    if (!createRequest) return undefined;
+    const selectedItem = selectedDroneIds.length === 1 ? topicBoard?.cardByNodeId[selectedDroneIds[0]!]?.item : undefined;
+    if (enteredGroup?.kind === 'folder') return { browseId: enteredGroup.browseId, folder: enteredGroup.path };
+    if (selectedItem?.kind === 'file') return { browseId: selectedItem.browseId, folder: selectedItem.directory ? selectedItem.path : parentOf(selectedItem.path) };
+    if (selectedItem && 'droneId' in selectedItem) return { droneId: selectedItem.droneId, ...(selectedItem.kind === 'worktree' ? { base: selectedItem.path } : {}) };
+    return undefined;
+  }, [createRequest]); // eslint-disable-line react-hooks/exhaustive-deps
+  const repoDroneOptions = React.useMemo(() => {
+    const onTopic = new Set(topicDrones.map((drone) => drone.id));
+    return Object.values(droneById)
+      .filter((drone) => String(drone.repoPath ?? '').trim())
+      .sort((a, b) => Number(onTopic.has(b.id)) - Number(onTopic.has(a.id)))
+      .map((drone) => ({ value: drone.id, label: String(effectiveDroneNameById[drone.id] ?? '').trim() || drone.id, detail: repoPathLabel(drone.repoPath) }));
+  }, [droneById, effectiveDroneNameById, topicDrones]);
+  const createFromDialog = React.useCallback(async (values: CanvasCreateValues) => {
+    const at = createRequest?.at ?? pastePoint();
+    let item: CanvasTopicItem;
+    if (values.kind === 'file') item = await createFile(values.browseId, values.folder, values.name, values.directory);
+    else if (values.kind === 'worktree') item = await createWorktree(values.droneId, { branch: values.branch, base: values.base || undefined });
+    else {
+      const workspace = await createWorkspace(values.name);
+      item = { kind: 'workspace', browseId: `host:workspace-${workspace.id}`, name: workspace.name };
+    }
+    setCreateRequest(null);
+    dropItemsOnTopic([item], at);
+  }, [createRequest, dropItemsOnTopic, pastePoint]);
 
   const cursorClassName = panning
     ? 'cursor-grabbing'
@@ -3331,7 +4176,8 @@ export function DroneCanvasDock({
               Global
             </UiToolbarButton>
             <CanvasTopicSwitcher defaultRepoPath={String(createRepoPath ?? '').trim()} onOpened={focusViewportElement}
-              droneNameById={existingDroneNameById} deleteMode={droneDeleteMode} onDeleteDrones={onDeleteDronesConfirmed} />
+              droneNameById={existingDroneNameById} deleteMode={droneDeleteMode} onDeleteDrones={onDeleteDronesConfirmed}
+              searchTargets={topicSearchTargets} onAddItem={addSearchedItem} />
           </div>
           {droneScope ? null : (
             <UiToolbarIconButton size="xsmall"
@@ -3344,7 +4190,8 @@ export function DroneCanvasDock({
               aria-expanded={canvasControlsExpanded}
             />
           )}
-          <div className="flex min-w-0 flex-1 items-center gap-1">
+          {/* Clipped rather than run under the controls on the right when the pane is narrow. */}
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
             <UiToolbarButton size="xsmall"
               pressed={showCanvasLastMessagePreviews}
               onClick={() =>
@@ -3384,6 +4231,11 @@ export function DroneCanvasDock({
             </div>
           )}
         </UiPanelToolbar>
+        {breadcrumbs.length > 1 ? (
+          <UiPanelToolbar aria-label="Where you are in the topic" className="min-h-0 px-2 py-0.5">
+            <CanvasTopicBreadcrumbs crumbs={breadcrumbs} onOpen={openBreadcrumb} />
+          </UiPanelToolbar>
+        ) : null}
         {canvasControlsExpanded && !droneScope ? (
           <UiPanelToolbar
             aria-label="Canvas creation defaults"
@@ -3457,7 +4309,10 @@ export function DroneCanvasDock({
           cursorClientPointRef.current = null;
         }}
         onDoubleClick={onCanvasDoubleClick}
-        // Right-drag pans the canvas, so right-click opens no menu.
+        onDragOver={onViewportDragOver}
+        onDragLeave={onViewportDragLeave}
+        onDrop={onViewportDrop}
+        // Right-drag pans the canvas; a right-click that does not move opens the canvas's own menu instead.
         onContextMenu={(event) => event.preventDefault()}
       >
         <CanvasWorldLayer boardDroneId={boardKey}>
@@ -3473,6 +4328,7 @@ export function DroneCanvasDock({
             fleetAssignedIdsByDroneId={fleetAssignedIdsByDroneId}
             forkSourceNodeIdByNodeId={edgeForkSourceNodeIdByNodeId}
             createdSourceNodeIdByNodeId={createdSourceNodeIdByNodeId}
+            worktreeNodeIdByChatNodeId={worktreeNodeIdByChatNodeId}
           />
           <CanvasCardsLayer
             boardKey={boardKey}
@@ -3572,14 +4428,108 @@ export function DroneCanvasDock({
         />
 
         {nodes.length === 0 ? (
-          <CanvasEmptyState droneScope={droneScope} topicName={activeTopic?.name ?? null} />
+          <CanvasEmptyState droneScope={droneScope} topicName={activeTopic ? activeTopic.name || 'Topic' : null}
+            groupName={enteredGroup ? (enteredGroup.kind === 'drone-group' ? enteredGroup.label : enteredGroup.kind === 'folder' ? enteredGroup.name : baseName(enteredGroup.path)) : null} />
         ) : null}
 
-        {dragOverCanvas ? (
+        {dragOverCanvas || nativeDragOver ? (
           <div className="absolute inset-0 pointer-events-none border-2 border-dashed border-[var(--accent-muted)] bg-[var(--accent-subtle)]" />
         ) : null}
       </UiPanelBody>
       <CanvasEdgePanOverlay lock={edgePan} />
+      {contextMenu && panelRef.current ? createPortal(
+        <>
+          <div className="fixed inset-0 z-[60]" aria-hidden="true" onMouseDown={() => setContextMenu(null)} onContextMenu={(event) => { event.preventDefault(); setContextMenu(null); }} />
+          {/* Portaled, but React still bubbles its events to the canvas: keys and clicks stay here. */}
+          <div role="menu" aria-label="Canvas" data-canvas-context-menu=""
+            onKeyDown={(event) => { event.stopPropagation(); if (event.key === 'Escape') setContextMenu(null); }}
+            onMouseDown={(event) => event.stopPropagation()}
+            onWheel={(event) => event.stopPropagation()}
+            style={{ left: Math.min(contextMenu.x, (panelRef.current.ownerDocument.defaultView?.innerWidth ?? 9999) - 280), top: contextMenu.y }}
+            className={`${contextMenuPanelBaseClass} fixed z-[61] w-[270px] [&_button>span:last-child]:whitespace-nowrap`}>
+            {contextMenu.nodeId ? (
+              <>
+                {menuItem && menuItem.kind !== 'drone' && menuItem.kind !== 'chat' ? (
+                  <button type="button" role="menuitem" className={contextMenuItemBaseClass} onClick={() => runMenu(() => void openTopicItem(menuItem))}>
+                    {menuItem.kind === 'worktree' ? 'Show in Changes' : menuItem.kind === 'file' && !menuItem.directory ? 'Open in editor' : 'Go inside'}
+                  </button>
+                ) : (
+                  <button type="button" role="menuitem" className={contextMenuItemBaseClass}
+                    onClick={() => runMenu(() => { activateCanvasNode(contextMenu.nodeId!); if (!droneScope) openDroneBoard(); })}>
+                    {droneScope ? 'Open chat' : 'Open drone board'}
+                  </button>
+                )}
+                {menuItem?.kind === 'file' ? (
+                  <button type="button" role="menuitem" className={contextMenuItemBaseClass}
+                    onClick={() => runMenu(() => void revealInExplorer(menuItem, droneById).catch((error: any) => setMessageError(error?.message ?? String(error))))}>
+                    Show in File Explorer
+                  </button>
+                ) : null}
+                <button type="button" role="menuitem" className={contextMenuItemBaseClass} onClick={() => runMenu(() => { copyCanvasNodesForClone(menuNodeIds); })}>
+                  Copy
+                  <span className="ml-auto pl-3 text-[11px] text-[var(--muted)]">Ctrl+C</span>
+                </button>
+                <div className={contextMenuSeparatorClass} />
+                {/* A folder's own files only leave it by being deleted. */}
+                {!droneScope && !(menuCard?.via === 'member' && enteredGroup?.kind === 'folder') ? (
+                  <button type="button" role="menuitem" className={contextMenuItemBaseClass} onClick={() => runMenu(() => deleteSelection(menuNodeIds, false))}>
+                    {menuCard?.via === 'member' ? 'Move out of the group' : topicScope ? 'Take off the topic' : 'Take off the board'}
+                    <span className="ml-auto pl-3 text-[11px] text-[var(--muted)]">Del</span>
+                  </button>
+                ) : null}
+                <button type="button" role="menuitem" className={`${contextMenuItemBaseClass} text-[var(--red)]`} onClick={() => runMenu(() => deleteSelection(menuNodeIds, true))}>
+                  {menuItem?.kind === 'file' ? 'Delete file…' : menuItem?.kind === 'worktree' ? 'Remove worktree and branch…' : menuItem?.kind === 'drone-group' || menuItem?.kind === 'chat-group' ? 'Delete group…' : 'Delete…'}
+                  <span className="ml-auto pl-3 text-[11px] text-[var(--muted)]">Shift+Del</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button type="button" role="menuitem" className={contextMenuItemBaseClass}
+                  onClick={() => runMenu(() => {
+                    if (droneScope) createChatAtWorldPoint(contextMenu.at.x, contextMenu.at.y);
+                    else createDraftAtWorldPoint(contextMenu.at.x, contextMenu.at.y, { avoidCollisions: false, focus: 'canvas' });
+                  })}>
+                  {droneScope ? 'New chat' : 'New drone'}
+                  <span className="ml-auto pl-3 text-[11px] text-[var(--muted)]">Double-click</span>
+                </button>
+                {itemContainer ? (['file', 'worktree', 'workspace'] as const).map((kind, index) => (
+                  <button key={kind} type="button" role="menuitem" className={contextMenuItemBaseClass} data-canvas-create={kind}
+                    onClick={() => runMenu(() => setCreateRequest({ kind, at: contextMenu.at }))}>
+                    {CANVAS_CREATE_LABEL[kind]}…
+                    <span className="ml-auto pl-3 text-[11px] text-[var(--muted)]" title={`Hold ${index + 2} and double-click`}>{index + 2} + double-click</span>
+                  </button>
+                )) : null}
+                {chatClipboardHasContent(useChatClipboardStore.getState(), boardDroneId) || (itemContainer && copiedCanvasItems().length > 0) ? (
+                  <>
+                    <div className={contextMenuSeparatorClass} />
+                    <button type="button" role="menuitem" className={contextMenuItemBaseClass}
+                      onClick={() => runMenu(() => {
+                        if (itemContainer && copiedCanvasItems().length > 0) void pasteCopiedItems(contextMenu.at);
+                        if (chatClipboardHasContent(useChatClipboardStore.getState(), boardDroneId)) pasteCopiedCanvasNodesAsClones({ x: contextMenu.x, y: contextMenu.y });
+                      })}>
+                      Paste
+                      <span className="ml-auto pl-3 text-[11px] text-[var(--muted)]">Ctrl+V</span>
+                    </button>
+                  </>
+                ) : null}
+              </>
+            )}
+          </div>
+        </>,
+        panelRef.current.ownerDocument.body,
+      ) : null}
+      {createRequest ? (
+        <CanvasCreateDialog
+          kind={createRequest.kind}
+          workspaces={createWorkspaceOptions}
+          folderOf={createFolderOf}
+          drones={repoDroneOptions}
+          branchesOf={createBranchesOf}
+          initial={createInitial}
+          onCancel={() => { setCreateRequest(null); focusViewportElement(); }}
+          onCreate={createFromDialog}
+        />
+      ) : null}
     </UiPanel>
   );
 }

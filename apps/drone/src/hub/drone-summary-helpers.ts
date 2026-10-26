@@ -28,6 +28,19 @@ export function resolveChatIds(chats: unknown): Record<string, string> {
   return out;
 }
 
+/** Chat name -> the worktree the chat said it works in (set_current_worktree), for chats that reported one. */
+export function resolveChatWorktrees(chats: unknown): Record<string, { path: string; branch: string | null }> {
+  const out: Record<string, { path: string; branch: string | null }> = {};
+  if (!chats || typeof chats !== 'object') return out;
+  for (const [chatName, entry] of Object.entries(chats as Record<string, any>)) {
+    const path = String(entry?.currentWorktree?.path ?? '').trim();
+    if (!path) continue;
+    const branch = String(entry?.currentWorktree?.branch ?? '').trim();
+    out[chatName] = { path, branch: branch || null };
+  }
+  return out;
+}
+
 /**
  * Chat name -> the chat it was cloned from. The stored source ID wins over the
  * stored name so a renamed source keeps its clones; a deleted source drops out.

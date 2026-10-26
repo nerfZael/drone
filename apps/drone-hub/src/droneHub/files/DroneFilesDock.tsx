@@ -19,6 +19,7 @@ import { requestJson } from '../http';
 import { IconChevron, IconSpinner } from '../icons';
 import type { DroneFsEntry, DroneFsListPayload, DroneFsUploadPayload } from '../types';
 import { runDroneFsAction } from './file-actions-api';
+import { setFsEntriesDragData } from '../canvas/canvas-drop-payloads';
 import type { DroneOpenedFileState } from './opened-file-types';
 import { FileTypeIcon } from './FileTypeIcon';
 import {
@@ -1160,6 +1161,16 @@ export function DroneFilesDock({
     [openContextMenu, selectedPaths],
   );
 
+  // Files and folders dragged out of the explorer (onto the canvas): the selection when the entry is in it.
+  const startEntryDrag = (entry: DroneFsEntry, event: React.DragEvent<HTMLElement>) => {
+    const dragged = selectedPaths.has(entry.path)
+      ? visibleEntries.filter((candidate) => selectedPaths.has(candidate.path))
+      : [entry];
+    event.dataTransfer.effectAllowed = 'copyLink';
+    setFsEntriesDragData(event.dataTransfer, droneId, dragged.map((candidate) => ({ path: candidate.path, directory: candidate.kind === 'directory' })));
+    event.dataTransfer.setData('text/plain', dragged.map((candidate) => candidate.path).join('\n'));
+  };
+
   const inlineNameMode =
     actionMode === 'create-file' || actionMode === 'create-directory' || actionMode === 'rename'
       ? actionMode
@@ -1251,6 +1262,8 @@ export function DroneFilesDock({
                   aria-expanded={open}
                   aria-selected={selected}
                   disabled={busy}
+                  draggable
+                  onDragStart={(event) => startEntryDrag(node.entry, event)}
                   onClick={(event) => activateEntry(node.entry, event)}
                   onContextMenu={(event) => openEntryContextMenu(node.entry, event)}
                   className={`relative flex w-full items-center gap-1 pr-1 text-left transition-colors disabled:opacity-60 ${
@@ -1343,6 +1356,8 @@ export function DroneFilesDock({
               role="treeitem"
               aria-selected={selected}
               disabled={busy}
+              draggable
+              onDragStart={(event) => startEntryDrag(entry, event)}
               onClick={(event) => activateEntry(entry, event)}
               onContextMenu={(event) => openEntryContextMenu(entry, event)}
               className={`relative flex w-full items-center gap-1 pr-1 text-left transition-colors disabled:opacity-60 ${

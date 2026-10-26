@@ -130,6 +130,123 @@ export class RepoWorktrees {
     }
     return match;
   }
+
+  /**
+   * A new worktree with a new branch made from `base` (a branch, a commit, or another worktree's path, which means its
+   * HEAD). It goes beside the drone's checkout unless `path` says where.
+   */
+  async create(droneId: string, drone: any, input: { base?: string; branch: string; path?: string }): Promise<RepoWorktree> {
+    const git = this.gitFor(drone);
+    const mainPath = await git.mainPath();
+    const branch = cleanBranchName(input.branch);
+    if (!branch) throw statusError('give the new branch a name', 400);
+    const exists = await git.run(mainPath, ['show-ref', '--verify', '--quiet', `refs/heads/${branch}`]);
+    if (exists.code === 0) throw statusError(`a branch named "${branch}" already exists`, 409);
+    let base = String(input.base ?? '').trim();
+    const worktrees = await this.list(droneId, drone);
+    const baseWorktree = base ? worktrees.find((worktree) => worktree.path === normalizeWorktreePath(git.runtime, base)) : undefined;
+    if (baseWorktree) base = baseWorktree.head ?? baseWorktree.branch ?? '';
+    if (!base) base = 'HEAD';
+    const join = git.runtime === 'host' ? path.join : path.posix.join;
+    const dirname = git.runtime === 'host' ? path.dirname : path.posix.dirname;
+    const basename = git.runtime === 'host' ? path.basename : path.posix.basename;
+    let target = String(input.path ?? '').trim();
+    if (!target) {
+      const main = normalizeWorktreePath(git.runtime, mainPath);
+      target = join(dirname(main), `${basename(main)}-${branch.replace(/\//g, '-')}`);
+    }
+    target = normalizeWorktreePath(git.runtime, target);
+    const added = await git.run(mainPath, ['worktree', 'add', '-b', branch, target, base]);
+    if (added.code !== 0) throw gitError(added, 'git worktree add failed');
+    this.cache.invalidate();
+    return await this.require(droneId, drone, target);
+  }
+
+  /** Renames the branch checked out in a worktree; its folder stays where it is. */
+  async renameBranch(droneId: string, drone: any, input: { path: string; branch: string }): Promise<RepoWorktree> {
+    const git = this.gitFor(drone);
+    const worktree = await this.require(droneId, drone, input.path);
+    if (!worktree.branch) throw statusError('the worktree has no branch checked out', 400);
+    const branch = cleanBranchName(input.branch);
+    if (!branch) throw statusError('give the branch a name', 400);
+    if (branch === worktree.branch) return worktree;
+    const renamed = await git.run(worktree.path, ['branch', '-m', worktree.branch, branch]);
+    if (renamed.code !== 0) throw gitError(renamed, 'git branch -m failed');
+    this.cache.invalidate();
+    return await this.require(droneId, drone, worktree.path);
+  }
+
+  async checkRemoval(droneId: string, drone: any, worktreePath: string): Promise<WorktreeRemovalCheck> {
+    const git = this.gitFor(drone);
+    this.cache.invalidate();
+    const worktree = await this.require(droneId, drone, worktreePath);
+    const mainPath = await git.mainPath();
+    const status = await git.run(worktree.path, ['status', '--porcelain']);
+    const uncommitted = status.code === 0 ? status.stdout.split('\n').filter((line) => line.trim()).length : 0;
+    let unsharedCommits = 0;
+    if (worktree.branch) {
+      const counted = await git.run(mainPath, [
+        'rev-list', '--count', `refs/heads/${worktree.branch}`, '--not', `--exclude=${worktree.branch}`, '--branches', '--remotes',
+      ]);
+      unsharedCommits = counted.code === 0 ? Number.parseInt(counted.stdout.trim(), 10) || 0 : 0;
+    }
+    const others = worktree.branch
+      ? (await this.list(droneId, drone)).filter((other) => other.path !== worktree.path && other.branch === worktree.branch).map((other) => other.path)
+      : [];
+    return { path: worktree.path, branch: worktree.branch, main: worktree.main, uncommitted, unsharedCommits, checkedOutElsewhere: others };
+  }
+
+  /**
+   * Removes a worktree and, with `deleteBranch`, its branch. Refuses to lose work unless `force`: uncommitted files, or
+   * commits only this branch has. The main checkout is never removed.
+   */
+  async remove(droneId: string, drone: any, input: { path: string; deleteBranch: boolean; force: boolean }): Promise<WorktreeRemovalCheck> {
+    const git = this.gitFor(drone);
+    const check = await this.checkRemoval(droneId, drone, input.path);
+    if (check.main) throw statusError("the drone's own checkout cannot be removed", 400);
+    if (!input.force && check.uncommitted > 0) throw statusError(`${check.uncommitted} uncommitted change${check.uncommitted === 1 ? '' : 's'} would be lost`, 409);
+    if (input.deleteBranch && check.branch && !input.force && check.unsharedCommits > 0) {
+      throw statusError(`${check.unsharedCommits} commit${check.unsharedCommits === 1 ? '' : 's'} on "${check.branch}" ${check.unsharedCommits === 1 ? 'is' : 'are'} on no other branch or remote`, 409);
+    }
+    const mainPath = await git.mainPath();
+    const removed = await git.run(mainPath, ['worktree', 'remove', ...(input.force ? ['--force'] : []), check.path]);
+    if (removed.code !== 0) throw gitError(removed, 'git worktree remove failed');
+    this.cache.invalidate();
+    if (input.deleteBranch && check.branch && check.checkedOutElsewhere.length === 0) {
+      const deleted = await git.run(mainPath, ['branch', '-D', check.branch]);
+      if (deleted.code !== 0) throw gitError(deleted, `the worktree is gone, but its branch "${check.branch}" was not deleted`);
+    }
+    return check;
+  }
+}
+
+/** What removing a worktree would lose, for the confirmation that comes before it. */
+export type WorktreeRemovalCheck = {
+  path: string;
+  branch: string | null;
+  main: boolean;
+  /** Files changed and not committed, as `git status --porcelain` lists them. */
+  uncommitted: number;
+  /** Commits on the branch that no other branch or remote has. */
+  unsharedCommits: number;
+  /** Other worktrees with the same branch checked out: the branch cannot be deleted then. */
+  checkedOutElsewhere: string[];
+};
+
+function gitError(result: GitResult, fallback: string): Error & { status: number } {
+  return statusError(String(result.stderr || result.stdout || fallback).trim(), 409);
+}
+
+/** A branch name git accepts, from what the user typed. */
+export function cleanBranchName(raw: string): string {
+  return String(raw ?? '')
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/[~^:?*[\\\x00-\x1f\x7f]+/g, '-')
+    .replace(/\.{2,}/g, '.')
+    .replace(/\/{2,}/g, '/')
+    .replace(/^[-./]+|[./]+$/g, '')
+    .replace(/\.lock$/i, '');
 }
 
 /** The drone entry as the repository routes should see it when they read the given worktree. */

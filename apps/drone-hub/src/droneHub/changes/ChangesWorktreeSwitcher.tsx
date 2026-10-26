@@ -8,6 +8,7 @@ import {
   type ChatWorktree,
   type RepoWorktree,
 } from './changes-worktree';
+import { setWorktreeDragData } from '../canvas/canvas-drop-payloads';
 
 function BranchIcon() {
   return (
@@ -107,6 +108,12 @@ export function ChangesWorktreeSwitcher({
             type="button"
             title={title}
             aria-label={`Worktree: ${label}`}
+            draggable={Boolean(shown)}
+            onDragStart={(event) => {
+              if (!shown) return;
+              event.dataTransfer.effectAllowed = 'copy';
+              setWorktreeDragData(event.dataTransfer, droneId, shown.path, shown.branch);
+            }}
             className={`inline-flex h-6 min-w-0 max-w-[14rem] items-center gap-1 rounded-[var(--radius-medium)] px-1.5 text-ui transition-colors hover:bg-[var(--hover)] ${
               source === 'main' ? 'text-[var(--fg-secondary)]' : 'text-[var(--accent)]'
             }`}
@@ -133,6 +140,12 @@ export function ChangesWorktreeSwitcher({
                     type="button"
                     role="option"
                     aria-selected={selected}
+                    // Dragged onto the canvas, it becomes the worktree's card.
+                    draggable
+                    onDragStart={(event) => {
+                      event.dataTransfer.effectAllowed = 'copy';
+                      setWorktreeDragData(event.dataTransfer, droneId, worktree.path, worktree.branch);
+                    }}
                     onClick={() => choose(worktree)}
                     className={`flex w-full min-w-0 items-center gap-2 rounded-[var(--radius-medium)] px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--hover)] ${
                       selected ? 'bg-[var(--accent-subtle)] text-[var(--fg)]' : 'text-[var(--fg-secondary)]'

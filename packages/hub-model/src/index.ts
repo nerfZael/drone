@@ -10,3 +10,4 @@ export { diagnosticOperation, normalizeRequestDiagnostic, type RequestDiagnostic
 
 export * from './desktop-recordings';
 export * from './speech-clips';
+export * from './canvas-topics';

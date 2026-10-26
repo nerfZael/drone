@@ -558,6 +558,7 @@ export function createFilesystemRuntime(dependencies: FilesystemRuntimeDependenc
     | 'create-directory'
     | 'rename'
     | 'delete'
+    | 'trash'
     | 'move'
     | 'copy';
 
@@ -729,7 +730,7 @@ export function createFilesystemRuntime(dependencies: FilesystemRuntimeDependenc
       return { action, path: sourcePath, targetPath };
     }
 
-    if (action === 'delete') {
+    if (action === 'delete' || action === 'trash') {
       const paths = normalizeFsMutationPathsForRuntime(drone, body?.paths ?? body?.path);
       if (paths.length === 0) throw fsMutationError(400, 'missing paths');
       assertIndependentMutationPaths(runtime, paths);
@@ -739,7 +740,8 @@ export function createFilesystemRuntime(dependencies: FilesystemRuntimeDependenc
         await assertHostPathExists(sourcePath);
       }
       for (const sourcePath of paths) {
-        await fs.rm(sourcePath, { recursive: true, force: false });
+        if (action === 'trash') await moveToHostTrash(sourcePath);
+        else await fs.rm(sourcePath, { recursive: true, force: false });
       }
       return { action, paths };
     }
@@ -758,7 +760,10 @@ export function createFilesystemRuntime(dependencies: FilesystemRuntimeDependenc
       for (const sourcePath of paths) {
         if (!sourcePath || sourcePath === path.parse(sourcePath).root)
           throw fsMutationError(400, 'invalid source path');
-        const name = fsPathBaseNameForRuntime(runtime, sourcePath);
+        // One copy may be given its own name: a duplicate beside the original.
+        const name = action === 'copy' && paths.length === 1 && body?.name
+          ? normalizeFsChildName(body.name)
+          : fsPathBaseNameForRuntime(runtime, sourcePath);
         assertValidFsChildName(name);
         const targetPath = fsJoinChildForRuntime(runtime, targetDir, name);
         if (fsPathStartsWithOrEqualsForRuntime(runtime, sourcePath, targetPath)) {
@@ -790,6 +795,57 @@ export function createFilesystemRuntime(dependencies: FilesystemRuntimeDependenc
     }
 
     throw fsMutationError(400, 'unsupported filesystem action');
+  }
+
+  /**
+   * Moves a host file or folder to the desktop's trash, where the file manager can restore it: ~/.Trash on macOS, the
+   * freedesktop.org trash elsewhere (with the info file that records where it came from).
+   */
+  async function moveToHostTrash(sourcePath: string): Promise<void> {
+    const home = os.homedir();
+    const mac = process.platform === 'darwin';
+    const dataHome = String(process.env.XDG_DATA_HOME ?? '').trim() || path.join(home, '.local', 'share');
+    const filesDir = mac ? path.join(home, '.Trash') : path.join(dataHome, 'Trash', 'files');
+    const infoDir = mac ? null : path.join(dataHome, 'Trash', 'info');
+    await fs.mkdir(filesDir, { recursive: true });
+    if (infoDir) await fs.mkdir(infoDir, { recursive: true });
+    const parsed = path.parse(sourcePath);
+    let name = parsed.base;
+    for (let n = 2; ; n += 1) {
+      const taken = await fs.lstat(path.join(filesDir, name)).then(() => true, () => false)
+        || (infoDir ? await fs.lstat(path.join(infoDir, `${name}.trashinfo`)).then(() => true, () => false) : false);
+      if (!taken) break;
+      name = `${parsed.name} ${n}${parsed.ext}`;
+    }
+    const infoFile = infoDir ? path.join(infoDir, `${name}.trashinfo`) : null;
+    if (infoFile) {
+      // The spec's date is local time, without a zone.
+      const now = new Date();
+      const pad = (value: number) => String(value).padStart(2, '0');
+      const deletedAt = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}T${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+      const encoded = sourcePath.split('/').map((part) => encodeURIComponent(part)).join('/');
+      await fs.writeFile(infoFile, `[Trash Info]\nPath=${encoded}\nDeletionDate=${deletedAt}\n`, { flag: 'wx' });
+    }
+    const target = path.join(filesDir, name);
+    try {
+      try {
+        await fs.rename(sourcePath, target);
+      } catch (error: any) {
+        if (error?.code !== 'EXDEV') throw error;
+        // Another filesystem: copy, then remove the original once the copy is complete.
+        try {
+          await fs.cp(sourcePath, target, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true });
+        } catch (copyError) {
+          await fs.rm(target, { recursive: true, force: true }).catch(() => undefined);
+          throw copyError;
+        }
+        await fs.rm(sourcePath, { recursive: true, force: true });
+      }
+    } catch (error) {
+      // Not moved: an info file without its file would show a ghost in the trash.
+      if (infoFile) await fs.rm(infoFile, { force: true }).catch(() => undefined);
+      throw error;
+    }
   }
 
   function containerFsMutationScript(
@@ -849,6 +905,8 @@ export function createFilesystemRuntime(dependencies: FilesystemRuntimeDependenc
       return { script: lines.join('\n'), result: { action, path: sourcePath, targetPath } };
     }
 
+    if (action === 'trash') throw fsMutationError(400, 'a container has no trash: delete the files instead');
+
     if (action === 'delete') {
       const paths = normalizeFsMutationPathsForRuntime(drone, body?.paths ?? body?.path);
       if (paths.length === 0) throw fsMutationError(400, 'missing paths');
@@ -881,7 +939,9 @@ export function createFilesystemRuntime(dependencies: FilesystemRuntimeDependenc
       );
       for (const sourcePath of paths) {
         if (!sourcePath || sourcePath === '/') throw fsMutationError(400, 'invalid source path');
-        const name = fsPathBaseNameForRuntime(runtime, sourcePath);
+        const name = action === 'copy' && paths.length === 1 && body?.name
+          ? normalizeFsChildName(body.name)
+          : fsPathBaseNameForRuntime(runtime, sourcePath);
         assertValidFsChildName(name);
         const targetPath = fsJoinChildForRuntime(runtime, targetDir, name);
         if (targetPaths.has(targetPath)) {
@@ -973,6 +1033,7 @@ export function createFilesystemRuntime(dependencies: FilesystemRuntimeDependenc
       'create-directory',
       'rename',
       'delete',
+      'trash',
       'move',
       'copy',
     ];

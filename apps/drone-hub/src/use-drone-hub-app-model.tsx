@@ -60,6 +60,7 @@ import {
   selectCanvasBoard,
   useDroneCanvasStore,
 } from './droneHub/canvas/use-drone-canvas-store';
+import { forgetInTopics } from './droneHub/canvas/topic-items';
 import { placeNewChatLastInSidebar } from './droneHub/app/sidebar-new-chat-place';
 import { closeGoneChatHomes } from './droneHub/workspaces/chat-home-cleanup';
 import { forgetChatFolds, forgetStaleChatCard, placeClonedChatOnDroneBoard, removeClonedChatFromDroneBoard } from './droneHub/canvas/drone-board';
@@ -861,6 +862,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
       });
       if (nodeIdsToRemove.length > 0) canvasState.removeNodes(nodeIdsToRemove);
       canvasState.removeDroneBoards(droneIds);
+      forgetInTopics({ droneIds });
     },
     [setSidebarChatOrderByDrone, setSidebarDroneOrderByGroup, setSidebarNodeOrderByParent],
   );

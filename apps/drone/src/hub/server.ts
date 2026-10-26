@@ -335,6 +335,8 @@ import { registerChatWorkspaceRoutes } from './routes/chat-workspace-routes';
 import { registerRepoWorktreeRoutes } from './routes/repo-worktree-routes';
 import { RepoWorktrees, type DroneRepoGit } from './repo-worktrees';
 import { registerUserWorkspaceRoutes } from './routes/user-workspace-routes';
+import { registerCanvasTopicRoutes } from './routes/canvas-topic-routes';
+import { canvasTopics } from './canvas-topics';
 import { userWorkspaces } from './user-workspaces';
 import { chatHomes } from './chat-homes';
 import { registerFolderWorkspace, resolveFolderWorkspace } from './folder-workspaces';
@@ -613,6 +615,7 @@ import {
   resolveChatCreators,
   resolveChatCreatedAt,
   resolveChatIds,
+  resolveChatWorktrees,
   summarizeDroneActivity,
 } from './drone-summary-helpers';
 import { mergeNativeBusyChatNames } from './native-drone-summary';
@@ -5391,6 +5394,7 @@ async function startDroneHubApiServerWithLifecycle(
       chatCreators: resolveChatCreators(d.chats, droneId),
       chatCreatedAt: resolveChatCreatedAt(d.chats),
       chatIds: resolveChatIds(d.chats),
+      chatWorktrees: resolveChatWorktrees(d.chats),
       unreadChats,
       chatReadStates,
       draftChats,
@@ -5756,6 +5760,7 @@ async function startDroneHubApiServerWithLifecycle(
   registerEntityRoutes(apiRouter, { createWorkspaceService: store => new CompanionWorkspaceService(assistantService, deviceMesh, store) });
   // Workspaces the user adds (Settings → Workspaces), and every local workspace the explorer can switch to.
   registerUserWorkspaceRoutes(apiRouter, { workspaces: userWorkspaces(), inventory: () => assistantService.workspaceInventory() });
+  registerCanvasTopicRoutes(apiRouter, { topics: canvasTopics() });
   // Agent chats choose their workspaces with the same service; the selection lives on the chat entry.
   registerChatWorkspaceRoutes(
     apiRouter,

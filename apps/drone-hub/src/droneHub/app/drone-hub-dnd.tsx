@@ -24,6 +24,8 @@ export type SidebarFolderDragData = {
   folderPath: string;
   groupKind: SidebarGroupOrderKind;
   label: string;
+  /** The repository the folder's drones are of, when the sidebar shows one. */
+  repoPath?: string | null;
 };
 
 export type SidebarDragGroupRef = {
@@ -45,6 +47,8 @@ export type SidebarDroneDragData = {
   droneIds: string[];
   groupOrderKey: string | null;
   label: string;
+  /** Dragged by its folder's header (the folder holds the open drone, so it moves its drones). */
+  fromFolder?: SidebarFolderDragData;
 };
 
 export type SidebarPinnedDroneDragData = {
@@ -121,7 +125,8 @@ export function parseDroneHubDragData(value: unknown): DroneHubDragData | null {
     const label = String((value as SidebarFolderDragData).label ?? '').trim();
     if (!folderNodeId || !folderPath || !label) return null;
     if (groupKind !== 'group' && groupKind !== 'repo') return null;
-    return { type: 'sidebar-folder', groupId, folderNodeId, folderPath, groupKind, label };
+    const repoPath = String((value as SidebarFolderDragData).repoPath ?? '').trim();
+    return { type: 'sidebar-folder', groupId, folderNodeId, folderPath, groupKind, label, ...(repoPath ? { repoPath } : {}) };
   }
   if (type === 'sidebar-group') {
     const groupRef = (value as SidebarGroupDragData).groupRef;
@@ -146,7 +151,11 @@ export function parseDroneHubDragData(value: unknown): DroneHubDragData | null {
     const groupOrderKey =
       typeof groupOrderKeyRaw === 'string' && groupOrderKeyRaw.trim() ? groupOrderKeyRaw.trim() : null;
     if (!droneId || droneIds.length === 0 || !label) return null;
-    return { type: 'sidebar-drone', droneId, droneIds, groupOrderKey, label };
+    const fromFolder = parseDroneHubDragData((value as SidebarDroneDragData).fromFolder);
+    return {
+      type: 'sidebar-drone', droneId, droneIds, groupOrderKey, label,
+      ...(fromFolder?.type === 'sidebar-folder' ? { fromFolder } : {}),
+    };
   }
   if (type === 'sidebar-pinned-drone') {
     const droneId = String((value as SidebarPinnedDroneDragData).droneId ?? '').trim();

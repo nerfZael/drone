@@ -7,7 +7,7 @@ import {
 export type CanvasRelationshipEdge = {
   key: string;
   path: string;
-  variant: 'lineage' | 'assigned' | 'chat-owner' | 'chat-fork' | 'chat-created';
+  variant: 'lineage' | 'assigned' | 'chat-owner' | 'chat-fork' | 'chat-created' | 'chat-worktree';
 };
 
 type RelationshipCanvasNode = {
@@ -26,6 +26,8 @@ type BuildCanvasRelationshipEdgesParams = {
   forkSourceNodeIdByNodeId?: Record<string, string>;
   /** Canvas node id of a chat -> canvas node id of the chat that created it through the DroneHub tools. */
   createdSourceNodeIdByNodeId?: Record<string, string>;
+  /** Canvas node id of a chat -> canvas node id of the worktree it said it works in, when that worktree has a card. */
+  worktreeNodeIdByChatNodeId?: Record<string, string>;
 };
 
 export function buildCanvasRelationshipEdges({
@@ -38,6 +40,7 @@ export function buildCanvasRelationshipEdges({
   fleetAssignedIdsByDroneId,
   forkSourceNodeIdByNodeId = {},
   createdSourceNodeIdByNodeId = {},
+  worktreeNodeIdByChatNodeId = {},
 }: BuildCanvasRelationshipEdgesParams): CanvasRelationshipEdge[] {
   const edges: CanvasRelationshipEdge[] = [];
 
@@ -113,6 +116,18 @@ export function buildCanvasRelationshipEdges({
       key: `${creatorNodeId}*>${createdNodeId}`,
       path: buildLineagePath(startX, startY, endX, endY),
       variant: 'chat-created',
+    });
+  }
+
+  for (const [chatNodeId, worktreeNodeId] of Object.entries(worktreeNodeIdByChatNodeId)) {
+    const source = renderedNodeBoundsById[chatNodeId] ?? fallbackNodeBoundsById[chatNodeId];
+    const target = renderedNodeBoundsById[worktreeNodeId] ?? fallbackNodeBoundsById[worktreeNodeId];
+    if (!source || !target) continue;
+    const { startX, startY, endX, endY } = resolveLineageEndpoint(source, target);
+    edges.push({
+      key: `${chatNodeId}#>${worktreeNodeId}`,
+      path: buildLineagePath(startX, startY, endX, endY),
+      variant: 'chat-worktree',
     });
   }
 
