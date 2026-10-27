@@ -30,7 +30,8 @@ export type DroneCanvasBoard = {
   nodeOrder: string[];
   selectedDroneIds: string[];
   draftPromptByNodeId: Record<string, string>;
-  draftRepoLabelByNodeId: Record<string, string>;
+  /** The drone each draft's chat goes to; a draft without one makes a new drone. */
+  draftDroneByNodeId: Record<string, string>;
   panX: number;
   panY: number;
   scale: number;
@@ -43,7 +44,7 @@ type DroneCanvasBoardActions = {
   removeNodes: (droneIds: string[]) => void;
   replaceNodeId: (oldDroneId: string, newDroneId: string, label?: string | null) => void;
   setDraftPromptForNode: (droneId: string, prompt: string) => void;
-  setDraftRepoLabelForNode: (droneId: string, repoLabel: string) => void;
+  setDraftDroneForNode: (droneId: string, targetDroneId: string) => void;
   syncNodeLabels: (droneNameById: Record<string, string>) => void;
   setSelectedDroneIds: (droneIds: Updater<string[]>) => void;
   toggleSelectedDroneId: (droneId: string) => void;
@@ -133,6 +134,9 @@ type DroneCanvasState = DroneCanvasBoard &
     /** Null until the canvas first takes the app's defaults; after that only the canvas composer changes it. */
     newCardSettings: CanvasNewCardSettings | null;
     setNewCardSettings: (settings: CanvasNewCardSettings) => void;
+    /** The drone new chats on the global board go to; '' makes new drones. (A topic keeps its own on the Hub.) */
+    globalChatDroneId: string;
+    setGlobalChatDroneId: (droneId: string) => void;
     /** Drone boards lay their chats out themselves instead of keeping them where they were put. One setting for all. */
     organizedDroneBoard: boolean;
     setOrganizedDroneBoard: (organized: boolean) => void;
@@ -149,6 +153,7 @@ type DroneCanvasPersistedState = DroneCanvasPersistedBoard & {
   enteredGroupKeys: string[];
   legacyTopics: unknown[];
   newCardSettings: CanvasNewCardSettings | null;
+  globalChatDroneId: string;
   organizedDroneBoard: boolean;
   chatFoldsByDrone: Record<string, DroneChatFolds>;
 };
@@ -158,7 +163,7 @@ const BOARD_KEYS = [
   'nodeOrder',
   'selectedDroneIds',
   'draftPromptByNodeId',
-  'draftRepoLabelByNodeId',
+  'draftDroneByNodeId',
   'panX',
   'panY',
   'scale',
@@ -169,7 +174,7 @@ export const EMPTY_CANVAS_BOARD: DroneCanvasBoard = Object.freeze({
   nodeOrder: [],
   selectedDroneIds: [],
   draftPromptByNodeId: {},
-  draftRepoLabelByNodeId: {},
+  draftDroneByNodeId: {},
   panX: 32,
   panY: 32,
   scale: 1,
@@ -264,25 +269,25 @@ function normalizePersistedBoard(value: unknown): DroneCanvasPersistedBoard {
     if (!prompt) continue;
     draftPromptByNodeId[id] = prompt;
   }
-  const rawDraftRepoLabelByNodeId =
-    raw.draftRepoLabelByNodeId &&
-    typeof raw.draftRepoLabelByNodeId === 'object' &&
-    !Array.isArray(raw.draftRepoLabelByNodeId)
-      ? (raw.draftRepoLabelByNodeId as Record<string, unknown>)
+  const rawDraftDroneByNodeId =
+    raw.draftDroneByNodeId &&
+    typeof raw.draftDroneByNodeId === 'object' &&
+    !Array.isArray(raw.draftDroneByNodeId)
+      ? (raw.draftDroneByNodeId as Record<string, unknown>)
       : {};
-  const draftRepoLabelByNodeId: Record<string, string> = {};
-  for (const [rawId, rawLabel] of Object.entries(rawDraftRepoLabelByNodeId)) {
+  const draftDroneByNodeId: Record<string, string> = {};
+  for (const [rawId, rawTarget] of Object.entries(rawDraftDroneByNodeId)) {
     const id = String(rawId ?? '').trim();
     if (!id || !nodesByDroneId[id] || !isCanvasDraftNodeId(id)) continue;
-    const repoLabel = String(rawLabel ?? '').trim();
-    if (!repoLabel) continue;
-    draftRepoLabelByNodeId[id] = repoLabel;
+    const target = String(rawTarget ?? '').trim();
+    if (!target) continue;
+    draftDroneByNodeId[id] = target;
   }
   return {
     nodesByDroneId,
     nodeOrder: normalizeNodeOrder(raw.nodeOrder, nodesByDroneId),
     draftPromptByNodeId,
-    draftRepoLabelByNodeId,
+    draftDroneByNodeId,
     panX: roundCoord(Number(raw.panX ?? 32)),
     panY: roundCoord(Number(raw.panY ?? 32)),
     scale: clampCanvasScale(Number(raw.scale ?? 1)),
@@ -314,6 +319,7 @@ function normalizePersistedState(value: unknown): DroneCanvasPersistedState {
     // Topics from before they moved to the Hub, and ones not yet sent there.
     legacyTopics: Array.isArray(raw.legacyTopics) ? raw.legacyTopics : Array.isArray(raw.topics) ? raw.topics : [],
     newCardSettings: normalizeCanvasNewCardSettings(raw.newCardSettings),
+    globalChatDroneId: typeof raw.globalChatDroneId === 'string' ? raw.globalChatDroneId.trim() : '',
     organizedDroneBoard: raw.organizedDroneBoard !== false,
     chatFoldsByDrone: normalizeChatFoldsByDrone(raw.chatFoldsByDrone),
   };
@@ -459,6 +465,7 @@ function toPersistedState(state: DroneCanvasState): DroneCanvasPersistedState {
     enteredGroupKeys: state.enteredGroupKeys,
     legacyTopics: state.legacyTopics,
     newCardSettings: state.newCardSettings,
+    globalChatDroneId: state.globalChatDroneId,
     organizedDroneBoard: state.organizedDroneBoard,
     chatFoldsByDrone: state.chatFoldsByDrone,
     droneBoards: Object.fromEntries(
@@ -537,18 +544,18 @@ const boardReducers: BoardReducers = {
     if (removeSet.size === 0) return state;
     const nextById: Record<string, DroneCanvasNode> = { ...state.nodesByDroneId };
     const nextDraftPromptByNodeId = { ...state.draftPromptByNodeId };
-    const nextDraftRepoLabelByNodeId = { ...state.draftRepoLabelByNodeId };
+    const nextDraftDroneByNodeId = { ...state.draftDroneByNodeId };
     let draftPromptChanged = false;
-    let draftRepoLabelChanged = false;
+    let draftDroneChanged = false;
     for (const droneId of removeSet) {
       delete nextById[droneId];
       if (Object.prototype.hasOwnProperty.call(nextDraftPromptByNodeId, droneId)) {
         delete nextDraftPromptByNodeId[droneId];
         draftPromptChanged = true;
       }
-      if (Object.prototype.hasOwnProperty.call(nextDraftRepoLabelByNodeId, droneId)) {
-        delete nextDraftRepoLabelByNodeId[droneId];
-        draftRepoLabelChanged = true;
+      if (Object.prototype.hasOwnProperty.call(nextDraftDroneByNodeId, droneId)) {
+        delete nextDraftDroneByNodeId[droneId];
+        draftDroneChanged = true;
       }
     }
     const nextOrder = state.nodeOrder.filter((droneId) => !removeSet.has(droneId));
@@ -559,9 +566,9 @@ const boardReducers: BoardReducers = {
       nodeOrder: nextOrder,
       selectedDroneIds: nextSelected,
       draftPromptByNodeId: draftPromptChanged ? nextDraftPromptByNodeId : state.draftPromptByNodeId,
-      draftRepoLabelByNodeId: draftRepoLabelChanged
-        ? nextDraftRepoLabelByNodeId
-        : state.draftRepoLabelByNodeId,
+      draftDroneByNodeId: draftDroneChanged
+        ? nextDraftDroneByNodeId
+        : state.draftDroneByNodeId,
     };
   },
   replaceNodeId: (oldDroneId, newDroneId, label) => (state) => {
@@ -585,16 +592,16 @@ const boardReducers: BoardReducers = {
     const rawSelected = state.selectedDroneIds.map((id) => (id === oldId ? nextId : id));
     const nextSelected = normalizeSelection(rawSelected, nextById);
     const nextDraftPromptByNodeId = { ...state.draftPromptByNodeId };
-    const nextDraftRepoLabelByNodeId = { ...state.draftRepoLabelByNodeId };
+    const nextDraftDroneByNodeId = { ...state.draftDroneByNodeId };
     delete nextDraftPromptByNodeId[oldId];
-    delete nextDraftRepoLabelByNodeId[oldId];
+    delete nextDraftDroneByNodeId[oldId];
     return {
       ...state,
       nodesByDroneId: nextById,
       nodeOrder: nextOrder,
       selectedDroneIds: nextSelected,
       draftPromptByNodeId: nextDraftPromptByNodeId,
-      draftRepoLabelByNodeId: nextDraftRepoLabelByNodeId,
+      draftDroneByNodeId: nextDraftDroneByNodeId,
     };
   },
   setDraftPromptForNode: (droneId, prompt) => (state) => {
@@ -611,18 +618,18 @@ const boardReducers: BoardReducers = {
       draftPromptByNodeId: nextDraftPromptByNodeId,
     };
   },
-  setDraftRepoLabelForNode: (droneId, repoLabel) => (state) => {
+  setDraftDroneForNode: (droneId, targetDroneId) => (state) => {
     const id = String(droneId ?? '').trim();
     if (!id || !state.nodesByDroneId[id] || !isCanvasDraftNodeId(id)) return state;
-    const nextRepoLabel = String(repoLabel ?? '').trim();
-    const prevRepoLabel = String(state.draftRepoLabelByNodeId[id] ?? '');
-    if (prevRepoLabel === nextRepoLabel) return state;
-    const nextDraftRepoLabelByNodeId = { ...state.draftRepoLabelByNodeId };
-    if (nextRepoLabel) nextDraftRepoLabelByNodeId[id] = nextRepoLabel;
-    else delete nextDraftRepoLabelByNodeId[id];
+    const nextDroneId = String(targetDroneId ?? '').trim();
+    const prevDroneId = String(state.draftDroneByNodeId[id] ?? '');
+    if (prevDroneId === nextDroneId) return state;
+    const nextDraftDroneByNodeId = { ...state.draftDroneByNodeId };
+    if (nextDroneId) nextDraftDroneByNodeId[id] = nextDroneId;
+    else delete nextDraftDroneByNodeId[id];
     return {
       ...state,
-      draftRepoLabelByNodeId: nextDraftRepoLabelByNodeId,
+      draftDroneByNodeId: nextDraftDroneByNodeId,
     };
   },
   syncNodeLabels: (droneNameById) => (state) => {
@@ -742,6 +749,8 @@ export const useDroneCanvasStore = create<DroneCanvasState>()(
         clearLegacyTopics: () => set((state) => (state.legacyTopics.length === 0 ? state : { ...state, legacyTopics: [] })),
         newCardSettings: null,
         setNewCardSettings: (settings) => set((state) => ({ ...state, newCardSettings: settings })),
+        globalChatDroneId: '',
+        setGlobalChatDroneId: (droneId) => set((state) => (state.globalChatDroneId === droneId ? state : { ...state, globalChatDroneId: droneId })),
         organizedDroneBoard: true,
         setOrganizedDroneBoard: (organized) => set((state) => ({ ...state, organizedDroneBoard: organized })),
         chatFoldsByDrone: {},

@@ -95,6 +95,7 @@ function Dock({
   onActivateChat,
   onSendCanvasPrompt,
   onCreateCanvasDroneFromDraft,
+  onStartDraftChat,
   chatNodeStateById = {},
   droneRepoById = {},
   onRenameDrone,
@@ -110,6 +111,7 @@ function Dock({
   onActivateChat?: DockProps['onActivateChat'];
   onSendCanvasPrompt?: DockProps['onSendCanvasPrompt'];
   onCreateCanvasDroneFromDraft?: DockProps['onCreateCanvasDroneFromDraft'];
+  onStartDraftChat?: DockProps['onStartDraftChat'];
   chatNodeStateById?: DockProps['chatNodeStateById'];
   droneRepoById?: DockProps['droneRepoById'];
   onRenameDrone?: DockProps['onRenameDrone'];
@@ -136,6 +138,7 @@ function Dock({
         onActivateChat={onActivateChat}
         onSendCanvasPrompt={onSendCanvasPrompt}
         onCreateCanvasDroneFromDraft={onCreateCanvasDroneFromDraft}
+        onStartDraftChat={onStartDraftChat}
         spawnAgentMenuEntries={[{ value: 'builtin:codex', label: 'Codex' }, { value: 'builtin:claude', label: 'Claude Code' }]}
         spawnAgentKey=""
         onOpenCustomAgentModal={noop}
@@ -1756,6 +1759,113 @@ test('a topic shows what was added to it: Delete takes cards off, Shift+Delete d
   } finally {
     await act(async () => root.unmount());
     // A closed popover hands focus back on a timer; let it run while this window is still the DOM.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    resetCanvasTopicsForTests();
+    useDroneCanvasStore.setState({ ...EMPTY_CANVAS_BOARD, droneBoards: {}, scope: 'drone', organizedDroneBoard: false, activeTopicId: null, enteredGroupKeys: [] });
+    for (const [name, descriptor] of originals) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+    await dom.happyDOM.close();
+  }
+});
+
+test('a draft on a topic can be a new chat in a drone there is: from a card\'s menu, or picked on the draft, which the topic remembers', async () => {
+  const dom = new Window({ url: 'http://localhost' });
+  const originals = new Map<string, PropertyDescriptor | undefined>();
+  let hubState: CanvasTopicsState = {
+    topics: [{ id: 't1', name: 'Auth rework', repoPath: '/repo/app', items: [{ kind: 'chat', droneId: 'alpha', chatName: 'plan', chatId: null }], createdAt: '' }],
+    groupItems: {},
+  };
+  for (const [name, value] of Object.entries({
+    window: dom, document: dom.document, Element: dom.Element, HTMLElement: dom.HTMLElement,
+    HTMLTextAreaElement: dom.HTMLTextAreaElement, HTMLInputElement: dom.HTMLInputElement, Node: dom.Node, Event: dom.Event,
+    CustomEvent: dom.CustomEvent,
+    requestAnimationFrame: (run: FrameRequestCallback) => setTimeout(() => run(0), 0), cancelAnimationFrame: (id: number) => clearTimeout(id),
+    IS_REACT_ACT_ENVIRONMENT: true, ...popoverGlobals(dom),
+    fetch: async (url: string, init?: RequestInit) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      if (String(url).startsWith('/api/canvas/topics')) {
+        for (const change of body?.changes ?? []) hubState = applyCanvasTopicsChange(hubState, change);
+        return Response.json({ ok: true, ...hubState });
+      }
+      return Response.json({ ok: true, models: [], agent: { kind: 'builtin', id: 'codex' } });
+    },
+  })) {
+    originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+  }
+  resetCanvasTopicsForTests(hubState);
+  useDroneCanvasStore.setState({ ...EMPTY_CANVAS_BOARD, droneBoards: {}, scope: 'topic', organizedDroneBoard: false, activeTopicId: 't1', enteredGroupKeys: [], legacyTopics: [] });
+  const container = dom.document.createElement('div');
+  dom.document.body.append(container);
+  const root = createRoot(container as unknown as HTMLElement);
+  const viewport = () => container.querySelector('[data-drone-canvas-viewport]') as unknown as Element;
+  const drafts = () => [...container.querySelectorAll('[data-canvas-node-kind="draft"]')] as unknown as Element[];
+  const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const started: string[] = [];
+  const sends: Array<{ targets: unknown; prompt: string }> = [];
+  const pick = async (label: string) => {
+    await act(async () => Simulate.click(container.querySelector('[data-canvas-draft-controls] button') as unknown as Element));
+    const option = [...dom.document.querySelectorAll('[role="option"]')].find((entry) => entry.textContent?.startsWith(label)) as unknown as Element;
+    await act(async () => Simulate.click(option));
+    await settle();
+  };
+  try {
+    await act(async () => root.render(<Dock drone={{ ...makeDrone(['default', 'plan']), repoPath: '/repo/app' } as DroneSummary}
+      droneRepoById={{ alpha: 'app' }}
+      onStartDraftChat={async (droneId) => {
+        started.push(droneId);
+        return { chatName: `Untitled ${started.length}`, chatId: `new-${started.length}` };
+      }}
+      onSendCanvasPrompt={async (targets, payload) => {
+        sends.push({ targets, prompt: payload.prompt });
+        return { ok: true };
+      }}
+      onCreateCanvasDroneFromDraft={async () => ({ ok: false, error: 'No new drones here.' })} />));
+    await settle();
+    const planCard = container.querySelector(`[data-drone-id="${alpha('plan')}"]`) as unknown as Element;
+    expect(planCard).not.toBeNull();
+
+    // A right-click that does not move, on a chat card: New chat makes a draft below it that goes to the chat's drone.
+    Object.defineProperty(dom.document, 'elementFromPoint', { configurable: true, value: () => planCard });
+    await act(async () => {
+      Simulate.mouseDown(viewport(), { button: 2, clientX: 40, clientY: 40 });
+      dom.dispatchEvent(new dom.MouseEvent('mouseup', { button: 2, clientX: 40, clientY: 40, view: dom } as never));
+    });
+    await act(async () => Simulate.click(dom.document.querySelector('[data-canvas-new-chat-in="alpha"]') as unknown as Element));
+    expect(drafts()).toHaveLength(1);
+    expect(drafts()[0]!.querySelector('[data-canvas-card-owner="Alpha"]')).not.toBeNull();
+    expect(container.querySelector('[data-canvas-draft-controls] button')?.textContent).toContain('New chat in Alpha');
+    // That choice is the draft's own: the topic still makes new drones.
+    expect(hubState.topics[0]!.chatDroneId).toBeUndefined();
+
+    // Sent, the chat is made in the drone, the message goes to it, and it joins the topic as a chat of its own.
+    await openComposer(container);
+    await act(async () => Simulate.change(container.querySelector('[data-canvas-message-bar] textarea') as unknown as Element, { target: { value: 'Fix the login' } } as never));
+    await act(async () => { Simulate.keyDown(container.querySelector('[data-canvas-message-bar] textarea') as unknown as Element, { key: 'Enter' }); await new Promise((resolve) => setTimeout(resolve, 15)); });
+    await settle();
+    expect(started).toEqual(['alpha']);
+    expect(sends).toEqual([{ targets: [{ droneId: 'alpha', chatName: 'Untitled 1' }], prompt: 'Fix the login' }]);
+    expect(hubState.topics[0]!.items).toContainEqual({ kind: 'chat', droneId: 'alpha', chatName: 'Untitled 1', chatId: 'new-1' });
+    expect(useDroneCanvasStore.getState().droneBoards[topicBoardKey('t1')]?.nodesByDroneId[alpha('Untitled 1')]).toBeDefined();
+    expect(drafts()).toHaveLength(0);
+
+    // A double-click draft makes a new drone in the topic's repository, until the draft is pointed at a drone:
+    // the topic then sends its new chats there.
+    await act(async () => Simulate.doubleClick(viewport(), { button: 0, clientX: 300, clientY: 300 }));
+    expect(container.querySelector('[data-canvas-draft-controls] button')?.textContent).toBe('New drone in app');
+    expect(drafts()[0]!.querySelector('[data-canvas-card-owner]')).toBeNull();
+    await pick('New chat in Alpha');
+    expect(hubState.topics[0]!.chatDroneId).toBe('alpha');
+    expect(drafts()[0]!.querySelector('[data-canvas-card-owner="Alpha"]')).not.toBeNull();
+    await act(async () => Simulate.doubleClick(viewport(), { button: 0, clientX: 600, clientY: 600 }));
+    expect(drafts().filter((draft) => draft.querySelector('[data-canvas-card-owner="Alpha"]'))).toHaveLength(2);
+    // And back to new drones.
+    await pick('New drone in app');
+    expect(hubState.topics[0]!.chatDroneId).toBeUndefined();
+  } finally {
+    await act(async () => root.unmount());
     await new Promise((resolve) => setTimeout(resolve, 5));
     resetCanvasTopicsForTests();
     useDroneCanvasStore.setState({ ...EMPTY_CANVAS_BOARD, droneBoards: {}, scope: 'drone', organizedDroneBoard: false, activeTopicId: null, enteredGroupKeys: [] });

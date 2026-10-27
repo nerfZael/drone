@@ -127,7 +127,7 @@ describe('new chat creation defaults', () => {
       'utf8',
     );
     const draftCreator = modelSource.slice(
-      modelSource.indexOf('const createDraftDroneChat'),
+      modelSource.indexOf('const startDraftDroneChat'),
       modelSource.indexOf('const createDroneChatFromShortcut'),
     );
     expect(draftCreator).toContain('addOptimisticDraftChat(latestDrone.id, chatName)');
@@ -136,6 +136,9 @@ describe('new chat creation defaults', () => {
     expect(draftCreator).toContain('draft: true');
     expect(draftCreator).toContain('void creationPromise');
     expect(draftCreator).toContain('return true');
+    // The canvas sends a draft card's message to the chat it starts, so it is told which chat that is.
+    expect(draftCreator).toContain('return { chatName, chatId };');
+    expect(draftCreator).toContain('Boolean(await startDraftDroneChat(drone, requestedConfiguration, opts))');
     expect(draftCreator.indexOf('selectDroneChat(latestDrone.id, chatName)')).toBeLessThan(
       draftCreator.indexOf('await createDroneChat(latestDrone, chatName'),
     );

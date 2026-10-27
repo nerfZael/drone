@@ -126,7 +126,6 @@ type RightPanelTabContentProps = {
   droneRepoById: Record<string, string>;
   fleetParentIdByDroneId: Record<string, string>;
   fleetAssignedIdsByDroneId: Record<string, string[]>;
-  draftRepoLabel: string;
   chatNodeStateById: Record<
     string,
     {
@@ -166,6 +165,7 @@ type RightPanelTabContentProps = {
     opts?: { select?: boolean; boardPosition?: { x: number; y: number } },
   ) => Promise<{ ok: boolean; chatName?: string; error?: string | null }>;
   onCreateCanvasChat: (droneId: string, settings: CanvasNewCardSettings) => Promise<boolean>;
+  onStartCanvasDraftChat: (droneId: string, settings: CanvasNewCardSettings) => Promise<{ chatName: string; chatId: string } | null>;
   canvasSpawnAgentMenuEntries: UiMenuSelectEntry[];
   canvasSpawnAgentKey: string;
   onOpenCanvasCustomAgentModal: () => void;
@@ -289,7 +289,6 @@ export function RightPanelTabContent(props: RightPanelTabContentProps) {
   droneRepoById,
   fleetParentIdByDroneId,
   fleetAssignedIdsByDroneId,
-  draftRepoLabel,
   chatNodeStateById,
   onActivateChatFromCanvas,
   onAssignCanvasDronesToOwner,
@@ -302,6 +301,7 @@ export function RightPanelTabContent(props: RightPanelTabContentProps) {
   onCloneCanvasDrone,
   onCloneCanvasChat,
   onCreateCanvasChat,
+  onStartCanvasDraftChat,
   canvasSpawnAgentMenuEntries,
   canvasSpawnAgentKey,
   onOpenCanvasCustomAgentModal,
@@ -419,7 +419,6 @@ export function RightPanelTabContent(props: RightPanelTabContentProps) {
               droneRepoById={droneRepoById}
               fleetParentIdByDroneId={fleetParentIdByDroneId}
               fleetAssignedIdsByDroneId={fleetAssignedIdsByDroneId}
-              draftRepoLabel={draftRepoLabel}
               chatNodeStateById={chatNodeStateById}
               onActivateChat={onActivateChatFromCanvas}
               onAssignDronesToOwner={onAssignCanvasDronesToOwner}
@@ -432,6 +431,7 @@ export function RightPanelTabContent(props: RightPanelTabContentProps) {
               onCloneChat={onCloneCanvasChat}
               onCloneDrone={onCloneCanvasDrone}
               onCreateChat={onCreateCanvasChat}
+              onStartDraftChat={onStartCanvasDraftChat}
               spawnAgentMenuEntries={canvasSpawnAgentMenuEntries}
               spawnAgentKey={canvasSpawnAgentKey}
               onOpenCustomAgentModal={onOpenCanvasCustomAgentModal}

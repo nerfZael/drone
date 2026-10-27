@@ -144,6 +144,19 @@ describe('topic changes', () => {
     expect(state.groupItems[groupKey]).toBeUndefined();
     expect(() => applyCanvasTopicsChange(state, { type: 'rename', topicId: 'gone', name: 'x' })).toThrow();
   });
+
+  test('a topic remembers the drone its new chats go to, until that drone is deleted', () => {
+    let state = applyCanvasTopicsChange(empty, { type: 'create', id: 't', repoPath: '/r', createdAt: '' });
+    state = applyCanvasTopicsChange(state, { type: 'set-chat-drone', topicId: 't', droneId: 'alpha' });
+    expect(state.topics[0]!.chatDroneId).toBe('alpha');
+    expect(normalizeCanvasTopicsState(JSON.parse(JSON.stringify(state))).topics[0]!.chatDroneId).toBe('alpha');
+    expect(applyCanvasTopicsChange(state, { type: 'set-chat-drone', topicId: 't', droneId: 'alpha' })).toBe(state);
+    const cleared = applyCanvasTopicsChange(state, { type: 'set-chat-drone', topicId: 't', droneId: '' });
+    expect('chatDroneId' in cleared.topics[0]!).toBe(false);
+    state = applyCanvasTopicsChange(state, { type: 'forget', droneIds: ['alpha'] });
+    expect('chatDroneId' in state.topics[0]!).toBe(false);
+    expect(state.topics[0]!.repoPath).toBe('/r');
+  });
 });
 
 describe('folders', () => {

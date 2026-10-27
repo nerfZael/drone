@@ -43,7 +43,7 @@ import {
 } from './detailed-card-model';
 import { useCanvasChatActivity } from './use-canvas-chat-activity';
 import { ChatStepsControl } from './ChatStepsControl';
-import { DraftRepoSelect, useCanvasModelPicker } from './CanvasDraftControls';
+import { DraftTargetSelect, useCanvasModelPicker, type DraftTargetDrone } from './CanvasDraftControls';
 import { canvasSettingsForAgent, type CanvasNewCardSettings } from './canvas-new-card-settings';
 import { rememberAgentModelPick, rememberedAgentModelPick } from '../app/agent-model-picks';
 import { agentAccessChoiceGroups, agentAccessSupport } from '../app/agent-access-choice-groups';
@@ -107,6 +107,7 @@ import {
   pruneMissingTopicBoards,
   parseTopicItemNodeId,
   removeItems,
+  setTopicChatDrone,
   setTopicRepoPath,
   topicItemNodeId,
   forgetInTopics,
@@ -391,7 +392,6 @@ export function DroneCanvasDock({
   droneRepoById,
   fleetParentIdByDroneId,
   fleetAssignedIdsByDroneId,
-  draftRepoLabel,
   chatNodeStateById: chatNodeStateByIdProp,
   onActivateChat,
   onAssignDronesToOwner,
@@ -404,6 +404,7 @@ export function DroneCanvasDock({
   onCloneChat,
   onCloneDrone,
   onCreateChat,
+  onStartDraftChat,
   spawnAgentMenuEntries,
   spawnAgentKey,
   onOpenCustomAgentModal,
@@ -426,7 +427,6 @@ export function DroneCanvasDock({
   droneRepoById: Record<string, string>;
   fleetParentIdByDroneId: Record<string, string>;
   fleetAssignedIdsByDroneId: Record<string, string[]>;
-  draftRepoLabel?: string;
   chatNodeStateById: Record<string, DroneCanvasIndicatorState>;
   onActivateChat?: (droneId: string, chatName: string) => void;
   onAssignDronesToOwner?: (
@@ -457,6 +457,8 @@ export function DroneCanvasDock({
   ) => Promise<{ ok: boolean; droneId?: string; droneName?: string }> | { ok: boolean; droneId?: string; droneName?: string };
   /** Makes a new chat on a drone's board, with the canvas's settings. */
   onCreateChat?: (droneId: string, settings: CanvasNewCardSettings) => Promise<boolean>;
+  /** Starts a chat in a drone for a draft that goes to one; its first message publishes it. Null when it could not. */
+  onStartDraftChat?: (droneId: string, settings: CanvasNewCardSettings) => Promise<{ chatName: string; chatId: string } | null>;
   spawnAgentMenuEntries: UiMenuSelectEntry[];
   /** The app's new-drone agent and model: where the canvas's own settings start, the first time. */
   spawnAgentKey: string;
@@ -565,7 +567,7 @@ export function DroneCanvasDock({
     nodeOrder: storedNodeOrder,
     selectedDroneIds: storedSelectedDroneIds,
     draftPromptByNodeId,
-    draftRepoLabelByNodeId,
+    draftDroneByNodeId,
   } = useDroneCanvasStore(
     useShallow((s) => {
       const board = selectCanvasBoard(s, boardKey);
@@ -573,7 +575,7 @@ export function DroneCanvasDock({
         nodeOrder: board.nodeOrder,
         selectedDroneIds: board.selectedDroneIds,
         draftPromptByNodeId: board.draftPromptByNodeId,
-        draftRepoLabelByNodeId: board.draftRepoLabelByNodeId,
+        draftDroneByNodeId: board.draftDroneByNodeId,
       };
     }),
   );
@@ -584,7 +586,7 @@ export function DroneCanvasDock({
     removeNodes,
     replaceNodeId,
     setDraftPromptForNode,
-    setDraftRepoLabelForNode,
+    setDraftDroneForNode,
     setSelectedDroneIds,
     clearSelection,
     setPan,
@@ -1300,10 +1302,57 @@ export function DroneCanvasDock({
     else onCreateRepoPathChange(next);
   }, [activeTopicId, onCreateRepoPathChange]);
   const normalizedCreateGroup = String(createGroup ?? '');
-  const normalizedDraftRepoLabel = React.useMemo(
-    () => String(draftRepoLabel ?? '').trim(),
-    [draftRepoLabel],
-  );
+  // Where a new drone made here starts: inside a drone group, in that group's repository.
+  const draftRepoPath = enteredGroup?.kind === 'drone-group' && enteredGroup.repoPath ? enteredGroup.repoPath : normalizedCreateRepoPath;
+  // The drone new chats made here go to ('' for a new drone each): a topic keeps its choice on the Hub, the global
+  // board on this device. Inside a chat group they go to its drone; inside other groups, to new drones.
+  const globalChatDroneId = useDroneCanvasStore((s) => s.globalChatDroneId);
+  const storedBoardChatDroneId = enteredGroup?.kind === 'chat-group'
+    ? enteredGroup.droneId
+    : enteredGroup ? '' : activeTopic ? activeTopic.chatDroneId ?? '' : globalChatDroneId;
+  const boardChatDroneId = storedBoardChatDroneId && droneById[storedBoardChatDroneId] ? storedBoardChatDroneId : '';
+  const rememberChatDrone = React.useCallback((droneId: string) => {
+    // Inside a group the choice is the draft's own.
+    if (enteredGroup) return;
+    if (activeTopicId) setTopicChatDrone(activeTopicId, droneId);
+    else useDroneCanvasStore.getState().setGlobalChatDroneId(droneId);
+  }, [activeTopicId, enteredGroup]);
+  // What the draft picker offers. Inside a drone group a new drone goes there, in its repository.
+  const draftRepoPaths = React.useMemo(() => {
+    if (enteredGroup?.kind === 'drone-group') return [draftRepoPath];
+    const paths = createRepoMenuEntries.flatMap((entry) => (entry.kind === 'separator' ? [] : [entry.value]));
+    return paths.includes(draftRepoPath) ? paths : [draftRepoPath, ...paths];
+  }, [createRepoMenuEntries, draftRepoPath, enteredGroup]);
+  // The drones on this board first, then the others by name.
+  const draftTargetDrones = React.useMemo((): DraftTargetDrone[] => {
+    const describe = (drone: DroneSummary): DraftTargetDrone => ({
+      id: drone.id,
+      name: String(effectiveDroneNameById[drone.id] ?? '').trim() || drone.id,
+      repoPath: String(drone.repoPath ?? '').trim(),
+    });
+    const here = topicDrones.map(describe);
+    const others = Object.values(droneById)
+      .filter((drone) => !here.some((shown) => shown.id === drone.id))
+      .map(describe)
+      .sort((a, b) => a.name.localeCompare(b.name));
+    return [...here, ...others];
+  }, [droneById, effectiveDroneNameById, topicDrones]);
+  const changeDraftTarget = React.useCallback((next: { droneId: string } | { repoPath: string }) => {
+    if (!selectedDraftNodeId) return;
+    if ('droneId' in next) {
+      setDraftDroneForNode(selectedDraftNodeId, next.droneId);
+      rememberChatDrone(next.droneId);
+      return;
+    }
+    setDraftDroneForNode(selectedDraftNodeId, '');
+    rememberChatDrone('');
+    if (enteredGroup?.kind !== 'drone-group') changeCreateRepoPath(next.repoPath);
+  }, [changeCreateRepoPath, enteredGroup, rememberChatDrone, selectedDraftNodeId, setDraftDroneForNode]);
+  /** The drone a draft's chat goes to, while it is there; '' for a new drone. */
+  const draftTargetDroneId = React.useCallback((draftNodeId: string) => {
+    const droneId = String(draftDroneByNodeId[draftNodeId] ?? '');
+    return droneId && droneById[droneId] ? droneId : '';
+  }, [draftDroneByNodeId, droneById]);
   const {
     createDraftShortcutBinding,
     focusPrimaryChatInputShortcutBinding,
@@ -2093,7 +2142,12 @@ export function DroneCanvasDock({
 
   const createDraftAtWorldPoint = React.useCallback(
     /** `focus: 'canvas'` keeps the keyboard on the canvas: Q records, S or Tab sends, Enter starts typing. */
-    (anchorWorldX: number, anchorWorldY: number, options?: { avoidCollisions?: boolean; focus?: 'canvas' | 'composer' }) => {
+    (anchorWorldX: number, anchorWorldY: number, options?: {
+      avoidCollisions?: boolean;
+      focus?: 'canvas' | 'composer';
+      /** The drone its chat goes to, in place of where this board sends new chats. */
+      droneId?: string;
+    }) => {
       const draftNodeId = createDraftNodeId();
       const placement = getDraftPlacement(anchorWorldX, anchorWorldY, options);
       upsertNodes([
@@ -2105,7 +2159,7 @@ export function DroneCanvasDock({
         },
       ]);
       setDraftPromptForNode(draftNodeId, '');
-      setDraftRepoLabelForNode(draftNodeId, normalizedDraftRepoLabel);
+      setDraftDroneForNode(draftNodeId, options?.droneId ?? boardChatDroneId);
       setSelectedDroneIds([draftNodeId]);
       setMessageDraft('');
       setMessageError(null);
@@ -2113,12 +2167,12 @@ export function DroneCanvasDock({
       else focusMessageInput();
     },
     [
+      boardChatDroneId,
       focusMessageInput,
       focusViewport,
       getDraftPlacement,
-      normalizedDraftRepoLabel,
       setDraftPromptForNode,
-      setDraftRepoLabelForNode,
+      setDraftDroneForNode,
       setSelectedDroneIds,
       upsertNodes,
     ],
@@ -2677,6 +2731,8 @@ export function DroneCanvasDock({
       const replacedDraftIds = new Map<string, string>();
       const spawnedAdditionalIds: string[] = [];
       const additionalNodesToUpsert: Array<{ droneId: string; label: string; x: number; y: number }> = [];
+      // Chats just made in existing drones for drafts, which the message then goes to.
+      const draftChatTargets: Array<{ droneId: string; chatName: string }> = [];
       let regularSendSucceeded = false;
       let regularSendError: string | null = null;
       let draftCreateHadErrors = false;
@@ -2749,8 +2805,24 @@ export function DroneCanvasDock({
                 draftNodeIds.length === 1 && draftNodeId === selectedDraftNodeId
                   ? singleDraftSpawnCount
                   : MIN_DRAFT_SPAWN_COUNT;
-              const created: Array<{ nodeId: string; droneId: string; droneName: string; chatName: string }> = [];
+              const created: Array<{ nodeId: string; droneId: string; droneName: string; chatName: string; chatId?: string }> = [];
+              // A draft sent to a drone makes a chat there (one for each it was to spawn), and the message goes to it.
+              const targetDroneId = draftTargetDroneId(draftNodeId);
+              const targetDroneName = targetDroneId ? String(effectiveDroneNameById[targetDroneId] ?? '').trim() || targetDroneId : '';
               for (let spawnIdx = 0; spawnIdx < spawnCountForDraft; spawnIdx += 1) {
+                if (targetDroneId) {
+                  const chat = onStartDraftChat ? await onStartDraftChat(targetDroneId, newCardSettings) : null;
+                  const nodeId = chat ? createCanvasChatNodeId(targetDroneId, chat.chatName) : '';
+                  if (chat && nodeId) {
+                    created.push({ nodeId, droneId: targetDroneId, droneName: targetDroneName, chatName: chat.chatName, chatId: chat.chatId });
+                    continue;
+                  }
+                  draftCreateHadErrors = true;
+                  errors.push(spawnCountForDraft > 1
+                    ? `A chat in "${targetDroneName}" could not be made (${spawnIdx + 1}/${spawnCountForDraft}).`
+                    : `A chat in "${targetDroneName}" could not be made.`);
+                  continue;
+                }
                 const result = await onCreateCanvasDroneFromDraft({
                   draftNodeId: spawnIdx === 0 ? draftNodeId : createDraftNodeId(),
                   prompt: promptForDraft,
@@ -2764,7 +2836,7 @@ export function DroneCanvasDock({
                     permissionMode: newCardConfiguration.agentPermissionMode,
                     approvalPolicy: newCardConfiguration.approvalPolicy ?? 'ask',
                     // Inside a drone group, the new drone is made in that group (and its repository).
-                    repoPath: enteredGroup?.kind === 'drone-group' && enteredGroup.repoPath ? enteredGroup.repoPath : normalizedCreateRepoPath,
+                    repoPath: draftRepoPath,
                     group: enteredGroup?.kind === 'drone-group' ? enteredGroup.path : normalizedCreateGroup,
                   },
                 });
@@ -2792,9 +2864,17 @@ export function DroneCanvasDock({
               // A drone made on a topic joins it (or the group entered from it), with its chats; its card is laid out
               // above its first chat.
               // Inside a drone group it shows as the group's own member.
-              if (itemContainer && created.length > 0 && enteredGroup?.kind !== 'drone-group') {
+              if (itemContainer && created.length > 0 && !targetDroneId && enteredGroup?.kind !== 'drone-group') {
                 void addItems(itemContainer, created.map((item) => ({ kind: 'drone' as const, droneId: item.droneId, withChats: true })));
               }
+              // A chat made in a drone shows with its drone when the drone brings its chats; otherwise it joins as a
+              // chat of its own.
+              const comesWithDrone = Boolean(targetDroneId) && Boolean(topicBoardRef.current?.cards.some((card) =>
+                card.via === 'item' && card.item.kind === 'drone' && card.item.droneId === targetDroneId && card.item.withChats));
+              if (itemContainer && created.length > 0 && targetDroneId && !comesWithDrone) {
+                void addItems(itemContainer, created.map((item) => ({ kind: 'chat' as const, droneId: item.droneId, chatName: item.chatName, chatId: item.chatId ?? null })));
+              }
+              if (targetDroneId) draftChatTargets.push(...created.map((item) => ({ droneId: item.droneId, chatName: item.chatName })));
               if (created.length === 0) {
                 // Restore the prompt if creation failed and the draft still exists.
                 setDraftPromptForNode(draftNodeId, promptForDraft);
@@ -2840,6 +2920,18 @@ export function DroneCanvasDock({
 
       if (additionalNodesToUpsert.length > 0) {
         upsertNodes(additionalNodesToUpsert);
+      }
+
+      if (draftChatTargets.length > 0) {
+        const result = onSendCanvasPrompt
+          ? await onSendCanvasPrompt(draftChatTargets, { ...payload, prompt }, context, overrides)
+          : { ok: false, error: 'Canvas messaging is unavailable.' };
+        if (!result.ok) {
+          draftCreateHadErrors = true;
+          errors.push(String(result.error ?? '').trim() || 'Failed to send message.');
+        } else if (result.error) {
+          errors.push(result.error);
+        }
       }
 
       // A just-pasted clone can be messaged (Q right after Ctrl+V) while the server is still copying it:
@@ -2913,13 +3005,16 @@ export function DroneCanvasDock({
     setDraftPromptForNode,
     getView,
     normalizedCreateGroup,
-    normalizedCreateRepoPath,
+    draftRepoPath,
+    draftTargetDroneId,
+    effectiveDroneNameById,
     itemContainer,
     enteredGroup,
     newCardConfiguration,
     newCardSettings,
     onCreateCanvasDroneFromDraft,
     onSendCanvasPrompt,
+    onStartDraftChat,
     panning,
     removeDraftNodeIfEmpty,
     replaceNodeId,
@@ -3962,8 +4057,10 @@ export function DroneCanvasDock({
     // A chat linked to its drone's card on this canvas shows neither: the drone card does.
     const repoFromDroneCard = Boolean(chatRef && droneNodeByDroneId[chatRef.droneId]);
     const showRepo = Boolean(nodeDroneId) && !droneScope && !repoFromDroneCard;
+    // A draft shows where its chat goes: a drone, as that drone's chats do, or the repository of the drone it makes.
+    const draftDroneId = draftNode ? draftTargetDroneId(node.droneId) : '';
     const repoLabel = draftNode
-      ? String(draftRepoLabelByNodeId[node.droneId] ?? '').trim()
+      ? (draftDroneId ? String(droneRepoById[draftDroneId] ?? '').trim() : draftRepoPath ? repoPathLabel(draftRepoPath) : '')
       : showRepo
         ? String(droneRepoById[nodeDroneId!] ?? '').trim()
         : '';
@@ -3974,7 +4071,8 @@ export function DroneCanvasDock({
       ? String(effectiveDroneNameById[canvasDroneId] ?? '').trim() || canvasDroneId
       : '';
     // A chat away from its drone's card names its drone; a drone card is its own name.
-    const ownerLabel = chatRef && showRepo ? String(effectiveDroneNameById[chatRef.droneId] ?? '').trim() || chatRef.droneId : '';
+    const ownerDroneId = draftDroneId || (chatRef && showRepo ? chatRef.droneId : '');
+    const ownerLabel = ownerDroneId ? String(effectiveDroneNameById[ownerDroneId] ?? '').trim() || ownerDroneId : '';
     const primaryLabel = inlineEditing ? inlineRenameDraft : droneNode ? canvasDroneLabel : chatRef?.chatName ?? node.label;
     cardById[node.droneId] = <CanvasNodeCard
       nodeId={node.droneId}
@@ -3996,7 +4094,7 @@ export function DroneCanvasDock({
       nodeHeight={nodeHeight}
       repoLabel={repoLabel}
       ownerLabel={ownerLabel}
-      repoTitle={showRepo ? String(droneById[nodeDroneId!]?.repoPath ?? '').trim() : undefined}
+      repoTitle={draftNode ? (draftDroneId ? String(droneById[draftDroneId]?.repoPath ?? '').trim() : draftRepoPath) : showRepo ? String(droneById[nodeDroneId!]?.repoPath ?? '').trim() : undefined}
       repoBranch={repoBranch}
       primaryLabel={primaryLabel}
       showCanvasLastMessagePreviews={showCanvasLastMessagePreviews}
@@ -4085,6 +4183,23 @@ export function DroneCanvasDock({
     action();
     focusViewportElement();
   };
+  // The drone a drone or chat card is of, for a new chat below it.
+  const menuDroneId = contextMenu?.nodeId && !droneScope
+    ? (() => {
+      const droneId = parseCanvasDroneNodeId(contextMenu.nodeId) ?? parseCanvasChatNodeId(contextMenu.nodeId)?.droneId ?? null;
+      return droneId && droneById[droneId] ? droneId : null;
+    })()
+    : null;
+  /** A draft below the card that goes to its drone. */
+  const createDraftBelowCard = (nodeId: string, droneId: string) => {
+    const node = getView().nodesByDroneId[nodeId];
+    if (!node) return;
+    const width = nodeWidthByDroneId[nodeId] ?? NODE_MIN_WIDTH_PX;
+    const height = nodeHeightByDroneId[nodeId] ?? NODE_HEIGHT_PX;
+    const half = newCardHalfInStore('Untitled');
+    createDraftAtWorldPoint(node.x + width / 2, node.y + height + 24 + half.y, { focus: 'canvas', droneId });
+  };
+  const boardChatDroneName = boardChatDroneId ? String(effectiveDroneNameById[boardChatDroneId] ?? '').trim() || boardChatDroneId : '';
 
   // What the create dialog offers, loaded when it opens.
   const [createWorkspaces, setCreateWorkspaces] = React.useState<Array<{ browseId: string; name: string; kind: 'folder' | 'drone'; path?: string; droneId?: string }>>([]);
@@ -4428,8 +4543,8 @@ export function DroneCanvasDock({
           onSend={sendCanvasPrompt}
           draftControls={selectedDraftNodeId ? {
             // Above the input, so it can be set before typing or recording.
-            meta: <DraftRepoSelect repoPath={normalizedCreateRepoPath} repoEntries={createRepoMenuEntries}
-              onRepoChange={changeCreateRepoPath} disabled={controlsDisabled} />,
+            meta: <DraftTargetSelect droneId={draftTargetDroneId(selectedDraftNodeId)} repoPath={draftRepoPath}
+              repoPaths={draftRepoPaths} drones={draftTargetDrones} onChange={changeDraftTarget} disabled={controlsDisabled} />,
           } : null}
           runtimePicker={newCardRuntimePicker}
           references={messageReferences}
@@ -4469,6 +4584,12 @@ export function DroneCanvasDock({
                     {droneScope ? 'Open chat' : 'Open drone board'}
                   </button>
                 )}
+                {menuDroneId ? (
+                  <button type="button" role="menuitem" className={contextMenuItemBaseClass} data-canvas-new-chat-in={menuDroneId}
+                    onClick={() => runMenu(() => createDraftBelowCard(contextMenu.nodeId!, menuDroneId))}>
+                    New chat
+                  </button>
+                ) : null}
                 {menuItem?.kind === 'file' ? (
                   <button type="button" role="menuitem" className={contextMenuItemBaseClass}
                     onClick={() => runMenu(() => void revealInExplorer(menuItem, droneById).catch((error: any) => setMessageError(error?.message ?? String(error))))}>
@@ -4499,7 +4620,7 @@ export function DroneCanvasDock({
                     if (droneScope) createChatAtWorldPoint(contextMenu.at.x, contextMenu.at.y);
                     else createDraftAtWorldPoint(contextMenu.at.x, contextMenu.at.y, { avoidCollisions: false, focus: 'canvas' });
                   })}>
-                  {droneScope ? 'New chat' : 'New drone'}
+                  <span className="min-w-0 truncate">{droneScope ? 'New chat' : boardChatDroneName ? `New chat in ${boardChatDroneName}` : 'New drone'}</span>
                   <span className="ml-auto pl-3 text-[11px] text-[var(--muted)]">Double-click</span>
                 </button>
                 {itemContainer ? (['file', 'worktree', 'workspace'] as const).map((kind, index) => (

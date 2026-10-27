@@ -151,6 +151,11 @@ export function setTopicRepoPath(topicId: string, repoPath: string): void {
   void changeCanvasTopics([{ type: 'set-repo', topicId, repoPath }]);
 }
 
+/** Sends the topic's new chats to `droneId`, or ('') to new drones again. */
+export function setTopicChatDrone(topicId: string, droneId: string): void {
+  void changeCanvasTopics([{ type: 'set-chat-drone', topicId, droneId }]);
+}
+
 export function addItems(container: CanvasItemContainer, items: CanvasTopicItem[]): Promise<boolean> {
   return changeCanvasTopics([{ type: 'add-items', container, items }]);
 }

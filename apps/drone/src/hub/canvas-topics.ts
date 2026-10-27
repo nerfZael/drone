@@ -91,6 +91,8 @@ function parseChange(value: unknown): CanvasTopicsChange {
       return { type: 'delete', topicId: text(raw.topicId) };
     case 'set-repo':
       return { type: 'set-repo', topicId: text(raw.topicId), repoPath: text(raw.repoPath) };
+    case 'set-chat-drone':
+      return { type: 'set-chat-drone', topicId: text(raw.topicId), droneId: text(raw.droneId) };
     case 'add-items':
       return { type: 'add-items', container: container(), items: normalizeCanvasTopicItems(raw.items) };
     case 'remove-items':

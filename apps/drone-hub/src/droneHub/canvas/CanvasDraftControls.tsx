@@ -67,19 +67,51 @@ export function useCanvasModelPicker({ agent, agentKey, model, reasoning, onChan
   return control?.kind === 'model-picker' ? control : undefined;
 }
 
-/** The repository a new drone starts in, beside the composer's recipient line. */
-export function DraftRepoSelect({ repoPath, repoEntries, onRepoChange, disabled }: {
+export type DraftTargetDrone = { id: string; name: string; repoPath: string };
+
+/** Where a draft goes, beside the composer's recipient line: a new drone (in a repository), or a chat in a drone. */
+export function DraftTargetSelect({ droneId, repoPath, repoPaths, drones, onChange, disabled }: {
+  /** The drone its chat goes to; '' for a new drone. */
+  droneId: string;
+  /** Where a new drone starts. */
   repoPath: string;
-  repoEntries: UiMenuSelectEntry[];
-  onRepoChange: (path: string) => void;
+  /** Repositories a new drone can start in ('' for none). */
+  repoPaths: string[];
+  /** Drones a chat can go to, in the order listed. */
+  drones: DraftTargetDrone[];
+  onChange: (next: { droneId: string } | { repoPath: string }) => void;
   disabled?: boolean;
 }) {
+  const entries: UiMenuSelectEntry[] = [
+    ...repoPaths.map((path) => ({
+      value: `repo:${path}`,
+      label: path ? `New drone in ${repoPathLabel(path)}` : 'New drone, no repo',
+      title: path || 'No repo',
+      searchText: `new drone ${path}`,
+    })),
+    ...(drones.length > 0 ? [{ kind: 'separator' as const, key: 'drones' }] : []),
+    ...drones.map((drone) => ({
+      value: `drone:${drone.id}`,
+      label: (
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 truncate">New chat in {drone.name}</span>
+          {drone.repoPath ? <span className="ml-auto flex-shrink-0 font-mono text-11 text-[var(--muted)]">{repoPathLabel(drone.repoPath)}</span> : null}
+        </span>
+      ),
+      title: drone.repoPath ? `${drone.name} (${drone.repoPath})` : drone.name,
+      searchText: `new chat ${drone.name} ${drone.repoPath}`,
+    })),
+  ];
+  const drone = droneId ? drones.find((candidate) => candidate.id === droneId) : undefined;
   return (
     <span className="flex flex-shrink-0 items-center" data-canvas-draft-controls="true">
-      <UiMenuSelect variant="toolbar" value={repoPath} onValueChange={onRepoChange} entries={repoEntries} disabled={disabled}
-        title={repoPath || 'No repo'} triggerLabel={repoPath ? repoPathLabel(repoPath) : 'No repo'}
-        triggerClassName="h-6 min-w-0 max-w-[170px]" triggerLabelClassName={repoPath ? 'font-mono text-11' : undefined}
-        panelClassName={`${UPWARD_PANEL} w-[340px] max-w-[calc(100vw-3rem)]`} menuClassName="max-h-[220px] overflow-y-auto" />
+      <UiMenuSelect variant="toolbar" value={drone ? `drone:${drone.id}` : `repo:${repoPath}`} entries={entries} disabled={disabled}
+        onValueChange={(value) => onChange(value.startsWith('drone:') ? { droneId: value.slice('drone:'.length) } : { repoPath: value.slice('repo:'.length) })}
+        searchable={entries.length > 8} searchPlaceholder="Find a drone or repo"
+        title={drone ? drone.repoPath || drone.name : repoPath || 'No repo'}
+        triggerLabel={drone ? `New chat in ${drone.name}` : repoPath ? `New drone in ${repoPathLabel(repoPath)}` : 'New drone'}
+        triggerClassName="h-6 min-w-0 max-w-[240px]"
+        panelClassName={`${UPWARD_PANEL} w-[340px] max-w-[calc(100vw-3rem)]`} menuClassName="max-h-[260px] overflow-y-auto" />
     </span>
   );
 }

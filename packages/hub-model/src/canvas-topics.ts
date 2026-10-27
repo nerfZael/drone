@@ -33,6 +33,8 @@ export type CanvasTopic = {
   name: string;
   /** Where new drones made on the topic start. */
   repoPath: string;
+  /** The drone new chats made on the topic go to, when they go to one rather than to a new drone in `repoPath`. */
+  chatDroneId?: string;
   items: CanvasTopicItem[];
   createdAt: string;
 };
@@ -178,6 +180,7 @@ export function normalizeCanvasTopic(value: unknown): CanvasTopic | null {
     id,
     name: cleanCanvasTopicName(raw.name) || 'Untitled topic',
     repoPath: text(raw.repoPath),
+    ...(text(raw.chatDroneId) ? { chatDroneId: text(raw.chatDroneId) } : {}),
     items: normalizeCanvasTopicItems([...legacyDrones, ...(Array.isArray(raw.items) ? raw.items : [])]),
     createdAt: text(raw.createdAt),
   };
@@ -225,6 +228,8 @@ export type CanvasTopicsChange =
   | { type: 'rename'; topicId: string; name: string }
   | { type: 'delete'; topicId: string }
   | { type: 'set-repo'; topicId: string; repoPath: string }
+  /** `droneId` '' sends the topic's new chats to new drones again. */
+  | { type: 'set-chat-drone'; topicId: string; droneId: string }
   | { type: 'add-items'; container: CanvasItemContainer; items: CanvasTopicItem[] }
   | { type: 'remove-items'; container: CanvasItemContainer; keys: string[] }
   /** A drone or chat deleted from the Hub: no topic or group refers to it any more. */
@@ -253,6 +258,11 @@ function updateContainer(
   if (items.length > 0) groupItems[container.groupKey] = items;
   else delete groupItems[container.groupKey];
   return { ...state, groupItems };
+}
+
+function withChatDrone(topic: CanvasTopic, droneId: string): CanvasTopic {
+  const { chatDroneId: _previous, ...rest } = topic;
+  return droneId ? { ...rest, chatDroneId: droneId } : rest;
 }
 
 function sameItems(a: readonly CanvasTopicItem[], b: readonly CanvasTopicItem[]): boolean {
@@ -295,6 +305,12 @@ export function applyCanvasTopicsChange(state: CanvasTopicsState, change: Canvas
       const repoPath = text(change.repoPath);
       return { ...state, topics: state.topics.map((topic) => (topic.id === change.topicId && topic.repoPath !== repoPath ? { ...topic, repoPath } : topic)) };
     }
+    case 'set-chat-drone': {
+      requireTopic(change.topicId);
+      const droneId = text(change.droneId);
+      if (state.topics.every((topic) => topic.id !== change.topicId || (topic.chatDroneId ?? '') === droneId)) return state;
+      return { ...state, topics: state.topics.map((topic) => (topic.id === change.topicId ? withChatDrone(topic, droneId) : topic)) };
+    }
     case 'add-items': {
       if ('topicId' in change.container) requireTopic(change.container.topicId);
       const added = normalizeCanvasTopicItems(change.items);
@@ -323,9 +339,10 @@ export function applyCanvasTopicsChange(state: CanvasTopicsState, change: Canvas
       let changed = false;
       const topics = state.topics.map((topic) => {
         const items = prune(topic.items);
-        if (items === topic.items) return topic;
+        const chatDroneGone = Boolean(topic.chatDroneId && droneIds.has(topic.chatDroneId));
+        if (items === topic.items && !chatDroneGone) return topic;
         changed = true;
-        return { ...topic, items };
+        return chatDroneGone ? withChatDrone({ ...topic, items }, '') : { ...topic, items };
       });
       const groupItems: Record<string, CanvasTopicItem[]> = {};
       for (const [key, items] of Object.entries(state.groupItems)) {

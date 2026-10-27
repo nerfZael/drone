@@ -4401,7 +4401,10 @@ export function useDroneHubAppModel(): DroneHubAppModel {
           if (isDroneStartingOrSeeding(drone.hubPhase)) {
             throw new Error(`"${uiDroneName(drone.name)}" is still starting.`);
           }
-          const resolvedChat = resolveChatNameForDrone(drone, chatName);
+          // A draft chat just started for this message (a draft card sent to a drone) is not listed yet: it is
+          // known by its name.
+          const startedNow = newDraftChatsRef.current.get(droneChatQueueKey(drone.id, chatName));
+          const resolvedChat = startedNow ? chatName : resolveChatNameForDrone(drone, chatName);
           // A draft chat (a double-click on a drone's canvas) is published by its first message, as from its own
           // composer. That holds for a draft the app no longer tracks too, such as one kept on the canvas after
           // another chat was opened: the canvas has no Publish button of its own.
@@ -5152,14 +5155,19 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     },
     [promotingNewChatActionById, requestJson, selectDroneChat, selectedChat, selectedDrone],
   );
-  const createDraftDroneChat = React.useCallback(async (
+  /** Starts a draft chat in the drone, published by its first message: its name and ID, or null when it could not be. */
+  const startDraftDroneChat = React.useCallback(async (
     drone: DroneSummary,
     requestedConfiguration?: NewChatConfiguration,
     opts?: {
       /** Keep the chat when it is left without a message, as a card placed on the canvas is kept. */
       keepWhenLeft?: boolean;
+      /** Open it; false leaves the open chat (and so the drone's workspace) as it is. */
+      select?: boolean;
+      /** Its first message is on its way already (a canvas draft card's), so it is not tidied away before it lands. */
+      sending?: boolean;
     },
-  ): Promise<boolean> => {
+  ): Promise<{ chatName: string; chatId: string } | null> => {
     const latestDrone = droneByIdRef.current[drone.id] ?? drone;
     const chatName = suggestNextDroneChatName(reserveUntitledChatNames(latestDrone).unavailable);
     // Before the chat is listed, so the canvas places it fresh (where it was double-clicked).
@@ -5172,7 +5180,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
         error instanceof Error ? error.message : String(error),
         'Draft chat could not be created',
       );
-      return false;
+      return null;
     }
     const key = droneChatQueueKey(latestDrone.id, chatName);
     const previousSelection = {
@@ -5182,8 +5190,8 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     const tracked = {
       droneId: latestDrone.id,
       chatName,
-      wasActivated: true,
-      submissionInFlight: false,
+      wasActivated: opts?.select !== false,
+      submissionInFlight: opts?.sending === true,
       keepWhenLeft: opts?.keepWhenLeft === true,
       publishFailed: false,
       serverCreated: false,
@@ -5194,7 +5202,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     };
     newDraftChatsRef.current.set(key, tracked);
     // Before the chat shows, so it is known by the ID it will be created with from its first render.
-    newChatId(latestDrone.id, chatName);
+    const chatId = newChatId(latestDrone.id, chatName);
     const unplaceChat = placeNewChatLast(latestDrone, chatName);
     addOptimisticDraftChat(latestDrone.id, chatName);
     rememberStartupSeed([{ id: latestDrone.id, name: latestDrone.name }], {
@@ -5210,7 +5218,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
       group: latestDrone.group ?? null,
       repoPath: latestDrone.repoPath ?? null,
     });
-    selectDroneChat(latestDrone.id, chatName);
+    if (opts?.select !== false) selectDroneChat(latestDrone.id, chatName);
 
     const creationPromise = (async (): Promise<boolean> => {
       const result = await createDroneChat(latestDrone, chatName, {
@@ -5242,7 +5250,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     })();
     tracked.creationPromise = creationPromise;
     void creationPromise;
-    return true;
+    return { chatName, chatId };
   }, [
     addOptimisticDraftChat,
     clearStartupSeedForChat,
@@ -5256,6 +5264,11 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     showShortcutToast,
     unhideOptimisticallyRemovedDraftChat,
   ]);
+  const createDraftDroneChat = React.useCallback(async (
+    drone: DroneSummary,
+    requestedConfiguration?: NewChatConfiguration,
+    opts?: { keepWhenLeft?: boolean },
+  ): Promise<boolean> => Boolean(await startDraftDroneChat(drone, requestedConfiguration, opts)), [startDraftDroneChat]);
   const createChatForTarget = React.useCallback(async ({ droneId, configuration, keepWhenLeft }: {
     droneId: string;
     /** Settings the new chat starts with in place of the drone's repository defaults, as the canvas has its own. */
@@ -5941,11 +5954,6 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     [deleteCanvasChats],
   );
   useChatDeleteShortcut(deleteCanvasChat);
-  const canvasDraftRepoLabel = React.useMemo(() => {
-    const repoPath = String(chatHeaderRepoPath ?? '').trim();
-    if (!repoPath) return '';
-    return repoPath.split(/[\\/]/).filter(Boolean).pop() || repoPath;
-  }, [chatHeaderRepoPath]);
   const selectedCanvasChatNodeId = React.useMemo(() => {
     const droneId = String(selectedDrone ?? '').trim();
     if (!droneId) return null;
@@ -6051,7 +6059,6 @@ export function useDroneHubAppModel(): DroneHubAppModel {
           droneRepoById={droneRepoById}
           fleetParentIdByDroneId={fleetParentIdByDroneId}
           fleetAssignedIdsByDroneId={fleetAssignedIdsByDroneId}
-          draftRepoLabel={canvasDraftRepoLabel}
           chatNodeStateById={chatNodeStateById}
           onActivateChatFromCanvas={onActivateChatFromCanvas}
           onMoveSidebar={moveSidebar}
@@ -6071,6 +6078,16 @@ export function useDroneHubAppModel(): DroneHubAppModel {
             keepWhenLeft: true,
             configuration: newChatConfigurationForAgent(resolveAgentKeyToConfig(settings.agentKey), settings),
           })}
+          onStartCanvasDraftChat={async (droneId, settings) => {
+            const drone = droneByIdRef.current[droneId];
+            if (!drone) return null;
+            return startDraftDroneChat(drone, newChatConfigurationForAgent(resolveAgentKeyToConfig(settings.agentKey), settings), {
+              keepWhenLeft: true,
+              sending: true,
+              // Opened only in the drone already open: another drone's chat would swap the workspace under the canvas.
+              select: String(useDroneHubUiStore.getState().selectedDrone ?? '').trim() === droneId,
+            });
+          }}
           canvasSpawnAgentMenuEntries={spawnAgentMenuEntries}
           canvasSpawnAgentKey={spawnAgentKey}
           onOpenCanvasCustomAgentModal={() => setCustomAgentModalOpen(true)}
@@ -6284,7 +6301,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
       cloneDroneChat,
       cloneDroneWithoutSelection,
       createChatForTarget,
-      canvasDraftRepoLabel,
+      startDraftDroneChat,
       defaultFsPathForCurrentDrone,
       droneById,
       droneNameById,

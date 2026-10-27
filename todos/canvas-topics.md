@@ -231,3 +231,15 @@ We should be able to **drag any of these onto the canvas**, the same way we can 
 - **Worktrees not on the host** ("or elsewhere"). ✏️ Worktree cards go through the drone's own repository routes, so a container drone's worktrees should work. Only host worktrees were tried.
 - **Mobile.** ✏️ Not built.
 - ✏️ **Toolbar crowding.** At narrow canvas widths the toolbar's middle buttons ran under the zoom controls (it did on Global before this too). The middle group now clips. Breadcrumbs got their own thin row. Worth a look in the real app.
+
+## ✏️ New chats in existing drones
+
+A topic could only make new drones, and which repository it used was hard to see: it came from the app's Repo picker when the topic was made. Now a draft says where it goes.
+
+- **The draft's picker** (above the composer, where the Repo picker was) lists "New drone in *repo*" for each repository, then "New chat in *drone*" for each drone, the topic's own drones first. It searches once the list is long.
+- **The topic remembers the choice** on the Hub (`chatDroneId`, set with the `set-chat-drone` change), so the next double-click goes to the same place. The empty-canvas menu says where: "New chat in beta" or "New drone". The global board remembers its choice on this device. Deleting the drone clears it.
+- **Right-click a drone or chat card → New chat** makes a draft below the card (or as near as there is room) that goes to that drone. That choice is the draft's own: the topic's default stays.
+- **The draft card shows its target** the way a chat card does: "alpha · app" for a chat in alpha, the repository for a new drone.
+- **On send** the chat is made in the drone (one per Spawn count), the message goes to it, and it is added to the topic as a chat item, unless its drone is on the topic with its chats, which brings it anyway.
+- **It opens only if its drone is the open one.** Opening another drone's chat swapped the workspace (and so took the canvas away) under the topic.
+- **Inside groups:** in a drone group, "New drone" goes into the group and its repository, and the drone choice is the draft's own. In a chat group, drafts go to that group's drone, added beside the group's chats (not into the sidebar group).
