@@ -166,14 +166,14 @@ export function DroneEditorWorkspace({ explorer, editor, switcher }: DroneEditor
     >
       {pane === 'combined' ? <WorkspaceExplorerHeader
         title={switcher?.('header')}
-        zoom={explorerZoom}
-        onDecreaseZoom={() =>
-          setExplorerZoom((current) => clampWorkspaceExplorerZoom(current - WORKSPACE_EXPLORER_ZOOM_STEP))
-        }
-        onIncreaseZoom={() =>
-          setExplorerZoom((current) => clampWorkspaceExplorerZoom(current + WORKSPACE_EXPLORER_ZOOM_STEP))
-        }
-        onResetZoom={() => setExplorerZoom(WORKSPACE_EXPLORER_ZOOM_DEFAULT)}
+        zoomControls={{
+          zoom: explorerZoom,
+          onDecreaseZoom: () =>
+            setExplorerZoom((current) => clampWorkspaceExplorerZoom(current - WORKSPACE_EXPLORER_ZOOM_STEP)),
+          onIncreaseZoom: () =>
+            setExplorerZoom((current) => clampWorkspaceExplorerZoom(current + WORKSPACE_EXPLORER_ZOOM_STEP)),
+          onResetZoom: () => setExplorerZoom(WORKSPACE_EXPLORER_ZOOM_DEFAULT),
+        }}
         dragHandle={pane === 'combined' ? {
           onDragStart: handleExplorerDragStart,
           onDragEnd: handleExplorerDragEnd,

@@ -8,10 +8,13 @@ import {
 type WorkspaceExplorerHeaderProps = {
   /** Shown in place of the "Files" label (the workspace switcher). */
   title?: React.ReactNode;
-  zoom: number;
-  onDecreaseZoom: () => void;
-  onIncreaseZoom: () => void;
-  onResetZoom: () => void;
+  /** Zoom buttons, left out where the keyboard shortcuts alone size the explorer. */
+  zoomControls?: {
+    zoom: number;
+    onDecreaseZoom: () => void;
+    onIncreaseZoom: () => void;
+    onResetZoom: () => void;
+  };
   dragHandle?: {
     onDragStart: (event: React.DragEvent<HTMLDivElement>) => void;
     onDragEnd: (event: React.DragEvent<HTMLDivElement>) => void;
@@ -21,10 +24,7 @@ type WorkspaceExplorerHeaderProps = {
 
 export function WorkspaceExplorerHeader({
   title,
-  zoom,
-  onDecreaseZoom,
-  onIncreaseZoom,
-  onResetZoom,
+  zoomControls,
   dragHandle,
 }: WorkspaceExplorerHeaderProps) {
   return (
@@ -40,11 +40,11 @@ export function WorkspaceExplorerHeader({
       >
         {title ?? <span className="text-ui font-[var(--weight-emphasis)] text-[var(--fg-secondary)]">Files</span>}
       </div>
-      <UiToolbarGroup label="Explorer zoom">
+      {zoomControls ? <UiToolbarGroup label="Explorer zoom">
         <UiToolbarButton
           size="xsmall"
-          onClick={onDecreaseZoom}
-          disabled={zoom <= WORKSPACE_EXPLORER_ZOOM_MIN}
+          onClick={zoomControls.onDecreaseZoom}
+          disabled={zoomControls.zoom <= WORKSPACE_EXPLORER_ZOOM_MIN}
           className="w-5 px-0"
           title="Decrease explorer zoom"
         >
@@ -52,22 +52,22 @@ export function WorkspaceExplorerHeader({
         </UiToolbarButton>
         <UiToolbarButton
           size="xsmall"
-          onClick={onResetZoom}
+          onClick={zoomControls.onResetZoom}
           className="min-w-9 px-1 font-mono"
           title="Reset explorer zoom"
         >
-          {Math.round(zoom * 100)}%
+          {Math.round(zoomControls.zoom * 100)}%
         </UiToolbarButton>
         <UiToolbarButton
           size="xsmall"
-          onClick={onIncreaseZoom}
-          disabled={zoom >= WORKSPACE_EXPLORER_ZOOM_MAX}
+          onClick={zoomControls.onIncreaseZoom}
+          disabled={zoomControls.zoom >= WORKSPACE_EXPLORER_ZOOM_MAX}
           className="w-5 px-0"
           title="Increase explorer zoom"
         >
           +
         </UiToolbarButton>
-      </UiToolbarGroup>
+      </UiToolbarGroup> : null}
     </div>
   );
 }

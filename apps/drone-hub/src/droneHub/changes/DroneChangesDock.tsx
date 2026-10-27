@@ -27,17 +27,13 @@ import { IconChevron } from '../icons';
 import { IconEye, IconEyeOff } from '../app/icons';
 import { WorkspaceExplorerHeader } from '../app/WorkspaceExplorerHeader';
 import {
-  clampWorkspaceExplorerZoom as clampExplorerZoom,
   readWorkspaceExplorerWidth,
   readWorkspaceExplorerZoom,
   subscribeWorkspaceExplorerZoom,
   WORKSPACE_EXPLORER_WIDTH_DEFAULT_PX as EXPLORER_SIDEBAR_DEFAULT_WIDTH_PX,
   WORKSPACE_EXPLORER_WIDTH_MAX_PX as EXPLORER_SIDEBAR_MAX_WIDTH_PX,
   WORKSPACE_EXPLORER_WIDTH_MIN_PX as EXPLORER_SIDEBAR_MIN_WIDTH_PX,
-  WORKSPACE_EXPLORER_ZOOM_DEFAULT as EXPLORER_ZOOM_DEFAULT,
-  WORKSPACE_EXPLORER_ZOOM_STEP as EXPLORER_ZOOM_STEP,
   writeWorkspaceExplorerWidth,
-  writeWorkspaceExplorerZoom,
 } from '../app/workspace-explorer-preferences';
 import { FileTypeIcon } from '../files/FileTypeIcon';
 import { provisioningLabel, usePaneReadiness } from '../panes/usePaneReadiness';
@@ -875,9 +871,6 @@ const LiveDroneChangesDock = React.memo(function LiveDroneChangesDock({
     writeWorkspaceExplorerWidth(explorerManualWidthPx);
   }, [explorerManualWidthPx]);
   React.useEffect(() => {
-    writeWorkspaceExplorerZoom(explorerZoom);
-  }, [explorerZoom]);
-  React.useEffect(() => {
     writeChangesStorage(CHANGES_COMMIT_LIST_WIDTH_STORAGE_KEY, String(Math.floor(commitListWidthPx)));
   }, [commitListWidthPx]);
 
@@ -1293,18 +1286,6 @@ const LiveDroneChangesDock = React.memo(function LiveDroneChangesDock({
 
   const resetExplorerWidthPreference = React.useCallback(() => {
     setExplorerManualWidthPx(EXPLORER_SIDEBAR_DEFAULT_WIDTH_PX);
-  }, []);
-
-  const decreaseExplorerZoom = React.useCallback(() => {
-    setExplorerZoom((prev) => clampExplorerZoom(prev - EXPLORER_ZOOM_STEP));
-  }, []);
-
-  const increaseExplorerZoom = React.useCallback(() => {
-    setExplorerZoom((prev) => clampExplorerZoom(prev + EXPLORER_ZOOM_STEP));
-  }, []);
-
-  const resetExplorerZoom = React.useCallback(() => {
-    setExplorerZoom(EXPLORER_ZOOM_DEFAULT);
   }, []);
 
   const resolveCommitListWidthBounds = React.useCallback(() => {
@@ -3066,10 +3047,6 @@ const LiveDroneChangesDock = React.memo(function LiveDroneChangesDock({
   const explorerHeader = (
     <WorkspaceExplorerHeader
       title={shownWorktreeSwitcher ?? undefined}
-      zoom={explorerZoom}
-      onDecreaseZoom={decreaseExplorerZoom}
-      onIncreaseZoom={increaseExplorerZoom}
-      onResetZoom={resetExplorerZoom}
     />
   );
   const showChangesExplorer =

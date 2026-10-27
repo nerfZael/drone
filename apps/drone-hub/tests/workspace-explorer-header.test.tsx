@@ -4,10 +4,12 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { WorkspaceExplorerHeader } from '../src/droneHub/app/WorkspaceExplorerHeader';
 
 const zoomProps = {
-  zoom: 1,
-  onDecreaseZoom: () => {},
-  onIncreaseZoom: () => {},
-  onResetZoom: () => {},
+  zoomControls: {
+    zoom: 1,
+    onDecreaseZoom: () => {},
+    onIncreaseZoom: () => {},
+    onResetZoom: () => {},
+  },
 };
 
 describe('workspace explorer header', () => {
@@ -35,5 +37,12 @@ describe('workspace explorer header', () => {
 
     expect(html).toContain('draggable="false"');
     expect(html).not.toContain('cursor-grab');
+  });
+
+  test('leaves the zoom buttons out when no zoom controls are given', () => {
+    const html = renderToStaticMarkup(<WorkspaceExplorerHeader />);
+
+    expect(html).not.toContain('<button');
+    expect(html).not.toContain('%');
   });
 });
