@@ -11,7 +11,7 @@ describe('native model catalog', () => {
   test('offers GPT-6 models for OpenAI and Codex native agents', () => {
     const catalog = buildNativeModelCatalog(HUB_AGENT_MODEL_OPTIONS);
     for (const provider of ['openai', 'codex']) {
-      for (const id of ['gpt-6.1-sol', 'gpt-6-sol', 'gpt-6-luna']) {
+      for (const id of ['gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6.1-terra-fast', 'gpt-6-sol', 'gpt-6-luna']) {
         expect(catalog.find((model) => model.provider === provider && model.id === id))
           .toMatchObject({
             reasoningLevels: provider === 'openai' && id !== 'gpt-6.1-sol' ? ['off', 'low', 'medium', 'high', 'xhigh'] : ['low', 'medium', 'high', 'xhigh'],

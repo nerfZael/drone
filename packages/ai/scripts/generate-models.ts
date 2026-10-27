@@ -90,8 +90,13 @@ function mergeThinkingLevelMap(model: Model<any>, map: NonNullable<Model<any>["t
 	model.thinkingLevelMap = { ...model.thinkingLevelMap, ...map };
 }
 
-function isGpt6SolOrLuna(modelId: string): boolean {
-	return modelId === "gpt-6-sol" || modelId === "gpt-6-luna";
+function isGpt6WithReasoningNone(modelId: string): boolean {
+	return (
+		modelId === "gpt-6-sol" ||
+		modelId === "gpt-6-luna" ||
+		modelId === "gpt-6.1-terra" ||
+		modelId === "gpt-6.1-terra-fast"
+	);
 }
 
 function supportsOpenAiXhigh(modelId: string): boolean {
@@ -101,7 +106,7 @@ function supportsOpenAiXhigh(modelId: string): boolean {
 		modelId.includes("gpt-5.4") ||
 		modelId.includes("gpt-5.5") ||
 		modelId.includes("gpt-5.6") ||
-		isGpt6SolOrLuna(modelId) ||
+		isGpt6WithReasoningNone(modelId) ||
 		modelId === "gpt-6.1-sol"
 	);
 }
@@ -109,7 +114,7 @@ function supportsOpenAiXhigh(modelId: string): boolean {
 function supportsOpenAiReasoningNone(model: Model<any>): boolean {
 	return (
 		(model.api === "openai-responses" || model.api === "azure-openai-responses" || model.api === "openai-codex-responses") &&
-		(model.id === "gpt-5.5" || model.id === "gpt-5.5-pro" || model.id.startsWith("gpt-5.6-") || isGpt6SolOrLuna(model.id))
+		(model.id === "gpt-5.5" || model.id === "gpt-5.5-pro" || model.id.startsWith("gpt-5.6-") || isGpt6WithReasoningNone(model.id))
 	);
 }
 
@@ -176,7 +181,7 @@ function applyThinkingLevelMetadata(model: Model<any>): void {
 	if (model.id === "gpt-6.1-sol") {
 		mergeThinkingLevelMap(model, { off: null, minimal: null, xhigh: "xhigh" });
 	}
-	if (isGpt6SolOrLuna(model.id)) {
+	if (isGpt6WithReasoningNone(model.id)) {
 		mergeThinkingLevelMap(model, { minimal: null });
 	}
 	if (model.provider === "openai-codex" && model.id === "gpt-5.1-codex-mini") {
@@ -1211,8 +1216,12 @@ async function generateModels() {
 	// Official metadata: https://developers.openai.com/api/docs/models/gpt-6-sol
 	// https://developers.openai.com/api/docs/models/gpt-6-luna and /api/docs/pricing
 	// https://developers.openai.com/api/docs/models/gpt-6.1-sol
+	// https://developers.openai.com/api/docs/models/gpt-6.1-terra (fast mode: the priority tier at 2x, which the
+	// providers apply to the fast model's standard rates)
 	const latestGptModels = [
 		{ id: "gpt-6.1-sol", name: "GPT-6.1 Sol", cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 } },
+		{ id: "gpt-6.1-terra", name: "GPT-6.1 Terra", cost: { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 } },
+		{ id: "gpt-6.1-terra-fast", name: "GPT-6.1 Terra Fast", cost: { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 } },
 		{ id: "gpt-6-sol", name: "GPT-6 Sol", cost: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 } },
 		{ id: "gpt-6-luna", name: "GPT-6 Luna", cost: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125 } },
 		{ id: "gpt-5.6-sol", name: "GPT-5.6 Sol", cost: { input: 5, output: 30, cacheRead: 0.5, cacheWrite: 6.25 } },

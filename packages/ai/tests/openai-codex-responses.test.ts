@@ -51,6 +51,16 @@ describe("openai codex responses", () => {
 		});
 	}
 
+	test("sends GPT-6.1 Terra Fast as GPT-6.1 Terra on the priority tier", async () => {
+		const fast = await capturePayload(getModel("openai-codex", "gpt-6.1-terra-fast"), "high");
+		expect(fast.model).toBe("gpt-6.1-terra");
+		expect(fast.service_tier).toBe("priority");
+		expect(fast.reasoning.effort).toBe("high");
+		const standard = await capturePayload(getModel("openai-codex", "gpt-6.1-terra"), "high");
+		expect(standard.model).toBe("gpt-6.1-terra");
+		expect(standard.service_tier).toBeUndefined();
+	});
+
 	test.each(["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"])("registers %s for ChatGPT authentication", (modelId) => {
 		const model = getModel("openai-codex", modelId) as Model<"openai-codex-responses">;
 

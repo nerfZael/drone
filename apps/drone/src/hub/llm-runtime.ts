@@ -176,6 +176,33 @@ export async function resolveHubLlmRuntime(opts?: { provider?: LlmProviderId; ap
     ...(provider === 'openrouter' ? { baseURL: 'https://openrouter.ai/api/v1' } : {}),
     ...(provider === 'cerebras' ? { baseURL: 'https://api.cerebras.ai/v1' } : {}),
   });
+  if (provider === 'openai') {
+    // A fast model is its base model on the priority tier; its usage keeps the fast id, which is priced at 2x. The tier
+    // goes into the body directly: the AI SDK drops serviceTier 'priority' for models missing from its own list.
+    const { responsesRequestModelId } = await dynamicImport('@mariozechner/pi-ai');
+    const priorityOpenai = createOpenAI({
+      apiKey,
+      fetch: (url: Parameters<typeof fetch>[0], init?: RequestInit) => globalThis.fetch(url, typeof init?.body === 'string'
+        ? { ...init, body: JSON.stringify({ ...JSON.parse(init.body), service_tier: 'priority' }) }
+        : init),
+    });
+    const fastModelIds = new WeakMap<object, string>();
+    return {
+      provider,
+      z,
+      generateObject: ({ reasoning: _reasoning, attribution, ...input }) => {
+        const fastModelId = input.model && typeof input.model === 'object' ? fastModelIds.get(input.model) : undefined;
+        return trackHubGeneration(provider, fastModelId ?? input.model?.modelId ?? 'unknown', () => generateObject(input), false, attribution);
+      },
+      modelFactory: (modelId) => {
+        const requestModelId = responsesRequestModelId(modelId);
+        if (requestModelId === modelId) return openai(modelId);
+        const model = priorityOpenai(requestModelId);
+        fastModelIds.set(model, modelId);
+        return model;
+      },
+    };
+  }
   return {
     provider,
     z,

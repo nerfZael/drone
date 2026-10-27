@@ -4,7 +4,7 @@ import { getModel, getSupportedThinkingLevels } from "../src/models.js";
 
 describe("model registry", () => {
 	for (const provider of ["openai", "openai-codex"] as const) {
-		for (const id of ["gpt-6-sol", "gpt-6-luna"] as const) {
+		for (const id of ["gpt-6-sol", "gpt-6-luna", "gpt-6.1-terra", "gpt-6.1-terra-fast"] as const) {
 			it(`resolves ${provider}/${id} with usable limits and reasoning`, () => {
 				const model = getModel(provider, id);
 				expect(model.id).toBe(id);
@@ -30,6 +30,14 @@ describe("model registry", () => {
 			expect(getSupportedThinkingLevels(model)).toEqual(["low", "medium", "high", "xhigh"]);
 			expect(model.thinkingLevelMap?.off).toBeNull();
 			expect(model.thinkingLevelMap?.minimal).toBeNull();
+		});
+	}
+
+	for (const provider of ["openai", "openai-codex"] as const) {
+		it(`prices ${provider}/gpt-6.1-terra-fast at Terra's standard rates, which its priority tier doubles`, () => {
+			const cost = { input: 1, output: 5, cacheRead: 0.05, cacheWrite: provider === "openai" ? 1.25 : 0 };
+			expect(getModel(provider, "gpt-6.1-terra").cost).toEqual(cost);
+			expect(getModel(provider, "gpt-6.1-terra-fast").cost).toEqual(cost);
 		});
 	}
 

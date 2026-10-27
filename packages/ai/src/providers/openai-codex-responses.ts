@@ -41,7 +41,13 @@ import {
 import { AssistantMessageEventStream } from "../utils/event-stream.js";
 import { shortHash } from "../utils/hash.js";
 import { headersToRecord } from "../utils/headers.js";
-import { convertResponsesMessages, convertResponsesTools, processResponsesStream } from "./openai-responses-shared.js";
+import {
+	convertResponsesMessages,
+	convertResponsesTools,
+	processResponsesStream,
+	responsesRequestModelId,
+	withFastModelServiceTier,
+} from "./openai-responses-shared.js";
 import { buildBaseOptions } from "./simple-options.js";
 
 // ============================================================================
@@ -168,6 +174,7 @@ export const streamOpenAICodexResponses: StreamFunction<"openai-codex-responses"
 	context: Context,
 	options?: OpenAICodexResponsesOptions,
 ): AssistantMessageEventStream => {
+	options = withFastModelServiceTier(model.id, options);
 	const stream = new AssistantMessageEventStream();
 
 	(async () => {
@@ -415,7 +422,7 @@ function buildRequestBody(
 	});
 
 	const body: RequestBody = {
-		model: model.id,
+		model: responsesRequestModelId(model.id),
 		store: false,
 		stream: true,
 		instructions: context.systemPrompt || "You are a helpful assistant.",

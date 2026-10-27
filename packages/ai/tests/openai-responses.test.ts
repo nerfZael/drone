@@ -37,6 +37,16 @@ describe("openai responses", () => {
 		expect((await capturePayload(model))?.reasoning).toBeUndefined();
 	});
 
+	test("sends GPT-6.1 Terra Fast as GPT-6.1 Terra on the priority tier", async () => {
+		const fast = await capturePayload(getModel("openai", "gpt-6.1-terra-fast"), "medium");
+		expect(fast.model).toBe("gpt-6.1-terra");
+		expect(fast.service_tier).toBe("priority");
+		expect(fast.reasoning.effort).toBe("medium");
+		const standard = await capturePayload(getModel("openai", "gpt-6.1-terra"), "medium");
+		expect(standard.model).toBe("gpt-6.1-terra");
+		expect(standard.service_tier).toBeUndefined();
+	});
+
 	test("a copied conversation goes by its original's cache identity", async () => {
 		let payload: any;
 		await streamSimpleOpenAIResponses(getModel("openai", "gpt-6.1-sol"), context, {

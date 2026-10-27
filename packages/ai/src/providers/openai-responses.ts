@@ -18,7 +18,13 @@ import { AssistantMessageEventStream } from "../utils/event-stream.js";
 import { headersToRecord } from "../utils/headers.js";
 import { isCloudflareProvider, resolveCloudflareBaseUrl } from "./cloudflare.js";
 import { buildCopilotDynamicHeaders, hasCopilotVisionInput } from "./github-copilot-headers.js";
-import { convertResponsesMessages, convertResponsesTools, processResponsesStream } from "./openai-responses-shared.js";
+import {
+	convertResponsesMessages,
+	convertResponsesTools,
+	processResponsesStream,
+	responsesRequestModelId,
+	withFastModelServiceTier,
+} from "./openai-responses-shared.js";
 import { buildBaseOptions } from "./simple-options.js";
 
 const OPENAI_TOOL_CALL_PROVIDERS = new Set(["openai", "openai-codex", "opencode"]);
@@ -66,6 +72,7 @@ export const streamOpenAIResponses: StreamFunction<"openai-responses", OpenAIRes
 	context: Context,
 	options?: OpenAIResponsesOptions,
 ): AssistantMessageEventStream => {
+	options = withFastModelServiceTier(model.id, options);
 	const stream = new AssistantMessageEventStream();
 
 	// Start async processing
@@ -221,7 +228,7 @@ function buildParams(model: Model<"openai-responses">, context: Context, options
 	const cacheRetention = resolveCacheRetention(options?.cacheRetention);
 	const compat = getCompat(model);
 	const params: ResponseCreateParamsStreaming = {
-		model: model.id,
+		model: responsesRequestModelId(model.id),
 		input: messages,
 		stream: true,
 		prompt_cache_key: cacheRetention === "none" ? undefined : (options?.cacheKey ?? options?.sessionId),

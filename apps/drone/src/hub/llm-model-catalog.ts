@@ -39,6 +39,8 @@ function modelOptions(
 export const HUB_AGENT_MODEL_OPTIONS: HubAgentModelOption[] = [
   ...modelOptions('cerebras', DEFAULT_CEREBRAS_MODEL, 'Qwen 3.8 27B'),
   ...modelOptions('openai', 'gpt-6.1-sol', 'GPT-6.1 Sol', ['low', 'medium', 'high', 'xhigh'], 'medium'),
+  ...modelOptions('openai', 'gpt-6.1-terra', 'GPT-6.1 Terra', ['off', 'low', 'medium', 'high', 'xhigh'], 'medium'),
+  ...modelOptions('openai', 'gpt-6.1-terra-fast', 'GPT-6.1 Terra Fast', ['off', 'low', 'medium', 'high', 'xhigh'], 'medium'),
   ...modelOptions('openai', 'gpt-6-sol', 'GPT-6 Sol', ['off', 'low', 'medium', 'high', 'xhigh'], 'medium'),
   ...modelOptions('openai', 'gpt-6-luna', 'GPT-6 Luna', ['off', 'low', 'medium', 'high', 'xhigh'], 'medium'),
   ...modelOptions('openai', 'gpt-5.6-sol', 'GPT-5.6 Sol'),
@@ -46,6 +48,8 @@ export const HUB_AGENT_MODEL_OPTIONS: HubAgentModelOption[] = [
   ...modelOptions('openai', 'gpt-5.6-luna', 'GPT-5.6 Luna'),
   ...modelOptions('openai', 'gpt-5.5', 'GPT-5.5'),
   ...modelOptions('codex', 'gpt-6.1-sol', 'GPT-6.1 Sol', ['low', 'medium', 'high', 'xhigh'], 'medium'),
+  ...modelOptions('codex', 'gpt-6.1-terra', 'GPT-6.1 Terra', ['low', 'medium', 'high', 'xhigh'], 'medium'),
+  ...modelOptions('codex', 'gpt-6.1-terra-fast', 'GPT-6.1 Terra Fast', ['low', 'medium', 'high', 'xhigh'], 'medium'),
   ...modelOptions('codex', 'gpt-6-sol', 'GPT-6 Sol', ['low', 'medium', 'high', 'xhigh'], 'medium'),
   ...modelOptions('codex', 'gpt-6-luna', 'GPT-6 Luna', ['low', 'medium', 'high', 'xhigh'], 'medium'),
   ...modelOptions('codex', 'gpt-5.6-sol', 'GPT-5.6 Sol'),

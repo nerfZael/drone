@@ -75,6 +75,28 @@ export interface OpenAIResponsesStreamOptions {
 	) => void;
 }
 
+/**
+ * Fast models are their base model on the priority service tier (OpenAI's "fast mode", 2x the standard rates). They
+ * get their own ids so a chat can pick one like any other model; requests name the base model.
+ */
+const FAST_MODEL_BASE_IDS: Record<string, string> = {
+	"gpt-6.1-terra-fast": "gpt-6.1-terra",
+};
+
+/** The model id a request names: a fast model's base model, any other model's own id. */
+export function responsesRequestModelId(modelId: string): string {
+	return FAST_MODEL_BASE_IDS[modelId] ?? modelId;
+}
+
+/** Options with a fast model's priority tier filled in, unless the caller chose a tier. */
+export function withFastModelServiceTier<T extends { serviceTier?: ResponseCreateParamsStreaming["service_tier"] }>(
+	modelId: string,
+	options: T | undefined,
+): T | undefined {
+	if (!(modelId in FAST_MODEL_BASE_IDS) || options?.serviceTier !== undefined) return options;
+	return { ...options, serviceTier: "priority" } as T;
+}
+
 export interface ConvertResponsesMessagesOptions {
 	includeSystemPrompt?: boolean;
 }
