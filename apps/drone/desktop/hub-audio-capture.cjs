@@ -2,7 +2,7 @@
 // so capture stops instead of leaving an orphan recording the microphone indefinitely.
 const { spawn } = require('node:child_process');
 const { captureArgs } = require('./hub-desktop-recordings.cjs');
-const child = spawn('ffmpeg', captureArgs(process.argv[2], process.argv[3]), { stdio: ['pipe', 'ignore', 'pipe'] });
+const child = spawn('ffmpeg', captureArgs(process.argv[2], process.argv[3], process.argv[4]), { stdio: ['pipe', 'ignore', 'pipe'] });
 child.stderr.pipe(process.stderr);
 child.stdin.on('error', () => {});
 let killTimer;

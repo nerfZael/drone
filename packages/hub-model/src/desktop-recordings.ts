@@ -5,6 +5,8 @@ export type RecordingSegment = {
   text: string;
   source: RecordingSource;
   speakerId: string;
+  /** A microphone line that repeats the desktop transcript: speaker bleed, kept but hidden. */
+  echo?: boolean;
 };
 
 export type DesktopRecording = {
@@ -25,6 +27,9 @@ export type DesktopRecording = {
   previewError?: string;
   warnings: string[];
   providers: { microphone: string; system: string };
+  /** Whether the microphone was transcribed from the echo-cancelled track. */
+  echoCancelled?: boolean;
+  processingStage?: 'microphone' | 'speakers';
   updatedAt: string;
 };
 
@@ -41,5 +46,6 @@ export type DesktopRecordingStatus = {
   startedAt: number | null;
   microphone: string;
   system: string;
+  echoCancelled: boolean;
   error: string;
 };

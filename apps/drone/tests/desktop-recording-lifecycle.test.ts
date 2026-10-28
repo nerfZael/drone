@@ -14,14 +14,21 @@ beforeEach(async () => {
   await fs.mkdir(path.join(root, 'microphone'));
   await fs.mkdir(path.join(root, 'system'));
   const pactl = `#!/usr/bin/env node
+const fs = require('node:fs');
 const args = process.argv.slice(2).join(' ');
-console.log(args === 'get-default-source' ? 'physical-mic' : args === 'get-default-sink' ? 'speakers' : JSON.stringify([{name:'physical-mic', mute:false}, {name:'speakers.monitor'}]));
+if (args === 'list short sources') {
+  const loaded = fs.existsSync('${root}/echo-cancel-loaded') ? fs.readFileSync('${root}/echo-cancel-loaded', 'utf8') : '';
+  console.log('1\\tphysical-mic\\tPipeWire' + (loaded ? '\\n2\\t' + loaded + '\\tPipeWire' : ''));
+} else console.log(args === 'get-default-source' ? 'physical-mic' : args === 'get-default-sink' ? 'speakers' : JSON.stringify([{name:'physical-mic', mute:false}, {name:'speakers.monitor'}]));
 `;
+  // Exits at once, like a machine without PipeWire, unless a test replaces it.
+  await fs.writeFile(path.join(root, 'pw-cli'), '#!/usr/bin/env node\nprocess.exit(1);', { mode: 0o700 });
   await fs.writeFile(path.join(root, 'pactl'), pactl, { mode: 0o700 });
   await fs.writeFile(path.join(root, 'ffprobe'), '#!/usr/bin/env node\nconsole.log("ffprobe fake");', { mode: 0o700 });
   await fs.writeFile(path.join(root, 'ffmpeg'), `#!/usr/bin/env node
 const fs = require('node:fs');
 if (process.argv.includes('-version')) { console.log('ffmpeg fake'); process.exit(0); }
+fs.writeFileSync('ffmpeg-args', JSON.stringify(process.argv.slice(2)));
 for (const source of ['microphone','system']) fs.writeFileSync(source + '/000000.flac', 'audio');
 function finish() {
   for (const source of ['microphone','system']) fs.writeFileSync(source + '.csv', '000000.flac,0.000000,1.000000\\n');
@@ -61,6 +68,67 @@ test('only the owner main frame can start; duplicate starts fail; stop finalizes
   } finally { await runtime.close(); }
 });
 
+test('records an echo-cancelled microphone while PipeWire provides it, and unloads it on stop', async () => {
+  // Registers the requested source while its stdin is open, as pw-cli keeps a loaded module.
+  await fs.writeFile(path.join(root, 'pw-cli'), `#!/usr/bin/env node
+const fs = require('node:fs');
+let input = '';
+process.stdin.on('data', chunk => {
+  input += chunk;
+  const name = /source\\.props=\\{ node\\.name=(\\S+)/.exec(input);
+  if (name) fs.writeFileSync('${root}/echo-cancel-loaded', name[1]);
+});
+process.stdin.on('end', () => { fs.rmSync('${root}/echo-cancel-loaded'); fs.writeFileSync('${root}/echo-cancel-unloaded', input); process.exit(0); });
+`, { mode: 0o700 });
+  let handler: any;
+  const owner = { isDestroyed: () => false, webContents: { mainFrame: {} } };
+  globalThis.fetch = (async url => String(url).endsWith('/create')
+    ? Response.json({ ok: true, recording: { id: 'test-recording' }, directory: root }) : Response.json({ ok: true })) as typeof fetch;
+  const runtime = installDesktopRecordings({ ipcMain: { handle: (_name: string, fn: any) => { handler = fn; } }, getWindow: () => owner, getConnection: () => ({ apiUrl: 'http://local', apiToken: 'test' }) });
+  const event = { sender: owner.webContents, senderFrame: owner.webContents.mainFrame };
+  try {
+    await handler(event, 'start', {});
+    expect(runtime.status().echoCancelled).toBe(true);
+    const source = await fs.readFile(path.join(root, 'echo-cancel-loaded'), 'utf8');
+    const args: string[] = JSON.parse(await fs.readFile(path.join(root, 'ffmpeg-args'), 'utf8'));
+    expect(args.filter(arg => arg === '-i')).toHaveLength(3);
+    expect(args).toContain(source);
+    expect(args).toContain('echo-cancelled.csv');
+    await handler(event, 'stop');
+    for (let attempt = 0; attempt < 40 && !await fs.stat(path.join(root, 'echo-cancel-unloaded')).catch(() => null); attempt++) await new Promise(resolve => setTimeout(resolve, 25));
+    const command = await fs.readFile(path.join(root, 'echo-cancel-unloaded'), 'utf8');
+    expect(command).toContain('monitor.mode=true');
+    expect(command).toContain('target.object=speakers');
+    expect(command).toContain('target.object=physical-mic');
+  } finally { await runtime.close(); }
+});
+
+test('records without echo cancellation when PipeWire cannot load it', async () => {
+  // Like pw-cli without the WebRTC plugin: reports the failure and stays open.
+  await fs.writeFile(path.join(root, 'pw-cli'), `#!/usr/bin/env node
+process.stdin.once('data', () => process.stdout.write('Error: "Could not load module"\\n'));
+process.stdin.on('end', () => { require('node:fs').writeFileSync('${root}/echo-cancel-unloaded', 'yes'); process.exit(0); });
+`, { mode: 0o700 });
+  let handler: any;
+  const owner = { isDestroyed: () => false, webContents: { mainFrame: {} } };
+  globalThis.fetch = (async url => String(url).endsWith('/create')
+    ? Response.json({ ok: true, recording: { id: 'test-recording' }, directory: root }) : Response.json({ ok: true })) as typeof fetch;
+  const runtime = installDesktopRecordings({ ipcMain: { handle: (_name: string, fn: any) => { handler = fn; } }, getWindow: () => owner, getConnection: () => ({ apiUrl: 'http://local', apiToken: 'test' }) });
+  const event = { sender: owner.webContents, senderFrame: owner.webContents.mainFrame };
+  try {
+    const started = Date.now();
+    await handler(event, 'start', {});
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(runtime.status().echoCancelled).toBe(false);
+    for (let attempt = 0; attempt < 40 && !await fs.stat(path.join(root, 'echo-cancel-unloaded')).catch(() => null); attempt++) await new Promise(resolve => setTimeout(resolve, 25));
+    expect(await fs.readFile(path.join(root, 'echo-cancel-unloaded'), 'utf8')).toBe('yes');
+    const args: string[] = JSON.parse(await fs.readFile(path.join(root, 'ffmpeg-args'), 'utf8'));
+    expect(args.filter(arg => arg === '-i')).toHaveLength(2);
+    expect(args).not.toContain('echo-cancelled.csv');
+    await handler(event, 'stop');
+  } finally { await runtime.close(); }
+});
+
 test('the lifetime guard stops FFmpeg when its desktop control pipe disappears', async () => {
   const guard = path.resolve(import.meta.dir, '../desktop/hub-audio-capture.cjs');
   const child = spawn(process.execPath, [guard, 'mic', 'monitor'], { cwd: root, env: process.env, stdio: ['pipe', 'ignore', 'pipe'] });
@@ -88,4 +156,9 @@ test('capture uses a shared clock, separate maps and completed-segment manifests
   expect(args).not.toContain('amix');
   expect(args).toContain('microphone.csv');
   expect(args).toContain('system.csv');
+  expect(args).not.toContain('echo-cancelled.csv');
+  const cancelled = captureArgs('mic', 'monitor', 'cancelled-mic');
+  expect(cancelled.filter((arg: string) => arg === '-isync')).toHaveLength(2);
+  expect(cancelled.slice(cancelled.lastIndexOf('-i'), cancelled.lastIndexOf('-i') + 2)).toEqual(['-i', 'cancelled-mic']);
+  expect(cancelled).toContain('echo-cancelled.csv');
 });

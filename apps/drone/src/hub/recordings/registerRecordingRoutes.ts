@@ -1,14 +1,18 @@
 import type { HubRouter } from '../hub-router';
 import path from 'node:path';
+import fs from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
 import { resolveEffectiveProviderApiKeySettings, resolveGroqApiKeySettings } from '../hub-settings';
 import { RecordingStore } from './RecordingStore';
 import { RecordingProcessor } from './RecordingProcessor';
 import { exportRecording } from './exportRecording';
+import { recordingPlayback } from './recording-playback';
+import { parseRequestedByteRange, resolveByteRange } from '../filesystem-media-range';
 import type { DesktopRecording } from '@drone/hub-model';
 
 type RecordingDependencies = {
   store?: RecordingStore;
-  processor?: Pick<RecordingProcessor, 'preview' | 'process'>;
+  processor?: Pick<RecordingProcessor, 'preview' | 'process' | 'reprocess'>;
   keys?: typeof recordingKeys;
 };
 
@@ -34,14 +38,25 @@ export function registerRecordingRoutes(router: HubRouter, dependencies: Recordi
     jobs.set(id, job);
     void job.catch(error => console.error('[DesktopRecording] Could not persist job', { recordingId: id, error }));
   };
-  const processAndPersist = async (recording: DesktopRecording) => {
-    try { await processor.process(recording); }
+  const processAndPersist = async (recording: DesktopRecording, reprocess = false) => {
+    try { await (reprocess ? processor.reprocess(recording) : processor.process(recording)); }
     catch (error) {
-      console.error('[DesktopRecording] Processing failed', { recordingId: recording.id, error });
+      console.error(`[DesktopRecording] ${reprocess ? 'Reprocessing' : 'Processing'} failed`, { recordingId: recording.id, error });
       if (recording.status === 'complete') recording.warnings.push(`Transcript is complete, but audio cleanup failed: ${message(error)}`);
-      else { recording.status = 'failed'; recording.error = message(error); }
+      else {
+        // A reprocess, or a retry after an interrupted one, falls back to the transcript it replaced.
+        const previous = await store.restorePreviousTranscript(recording.id);
+        if (previous) {
+          previous.warnings = [...previous.warnings.filter(warning => !warning.startsWith('Reprocessing failed')),
+            `Reprocessing failed, so this is the earlier transcript: ${message(error)}`];
+          await store.save(previous);
+          return;
+        }
+        recording.status = 'failed'; recording.error = message(error);
+      }
       await store.save(recording);
     }
+    await store.discardPreviousTranscript(recording.id);
   };
   const startJob = (recording: DesktopRecording) => trackJob(recording.id, () => processAndPersist(recording));
   const assertIdle = async (id: string) => {
@@ -73,6 +88,22 @@ export function registerRecordingRoutes(router: HubRouter, dependencies: Recordi
       await exportRecording(store, recording.id, res);
     } catch (error) { if (!res.headersSent) fail(400, message(error)); else res.destroy(); }
     finally { mutations.delete(params.id); }
+  });
+  router.get('/api/recordings/:id/playback', async ({ req, params, res, fail }) => {
+    let file: string;
+    try {
+      if (jobs.has(params.id) || mutations.has(params.id)) throw new Error('This recording is still being processed.');
+      file = await recordingPlayback(store, params.id);
+    } catch (error) { return fail((error as { statusCode?: number }).statusCode ?? 400, message(error)); }
+    const size = (await fs.stat(file)).size;
+    const headers = { 'content-type': 'audio/ogg', 'accept-ranges': 'bytes', 'cache-control': 'no-cache' };
+    // Media elements seek with byte ranges.
+    const range = resolveByteRange(parseRequestedByteRange(req.headers.range), size);
+    if (!range) { res.writeHead(416, { 'content-range': `bytes */${size}` }).end(); return; }
+    res.writeHead(range.kind === 'range' ? 206 : 200, { ...headers, 'content-length': range.length,
+      ...range.kind === 'range' ? { 'content-range': `bytes ${range.start}-${range.end}/${size}` } : {} });
+    if (!range.length) { res.end(); return; }
+    createReadStream(file, { start: range.start, end: range.end }).on('error', () => res.destroy()).pipe(res);
   });
   router.post('/api/recordings/create', async ({ readJson, json, fail }) => {
     if (creating) return fail(409, 'A recording is already starting.');
@@ -161,6 +192,15 @@ export function registerRecordingRoutes(router: HubRouter, dependencies: Recordi
         else if (recording.status === 'recording') recording.captureError = 'Capture ended without a confirmed stop. The final audio segment may be missing.';
         recording.status = 'processing'; recording.error = null;
         await store.publish(recording.id); await store.save(recording); startJob(recording);
+      } else if (body.action === 'reprocess') {
+        if (recording.status !== 'complete') throw new Error('Only a finished transcript can be reprocessed. Use Retry for a failed one.');
+        if (!['microphone.flac', 'system.flac'].every(name => recording.audioFiles.includes(name))) throw new Error('This recording no longer has its audio, so it cannot be reprocessed.');
+        await keys();
+        await store.keepPreviousTranscript(recording.id);
+        recording.status = 'processing'; recording.error = null;
+        recording.warnings = recording.warnings.filter(warning => !warning.startsWith('Reprocessing failed'));
+        await store.save(recording);
+        trackJob(recording.id, () => processAndPersist(recording, true));
       } else if (body.action === 'rename') await store.rename(recording.id, body.title);
       else if (body.action === 'delete-audio') {
         if (recording.status !== 'complete') throw new Error('Finish transcription before deleting its source audio.');

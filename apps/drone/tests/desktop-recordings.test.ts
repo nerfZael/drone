@@ -5,7 +5,8 @@ import os from 'node:os';
 import { spawn, spawnSync } from 'node:child_process';
 import { RecordingStore, recordingMarkdown } from '../src/hub/recordings/RecordingStore';
 import { RecordingProcessor } from '../src/hub/recordings/RecordingProcessor';
-import { mergeRecordingSegments } from '../src/hub/recordings/recording-audio';
+import { flagMicrophoneEcho, mergeRecordingSegments } from '../src/hub/recordings/recording-audio';
+import { recordingPlayback } from '../src/hub/recordings/recording-playback';
 import { protectCompanionTranscripts } from '../src/hub/companion/protectCompanionTranscripts';
 import { captureArgs } from '../desktop/hub-desktop-recordings.cjs';
 
@@ -142,6 +143,140 @@ describe('two-track processing with real FFmpeg and mocked providers', () => {
   });
 });
 
+describe('speaker echo and silence', () => {
+  test('marks microphone lines that repeat the desktop transcript, but keeps distinct speech', () => {
+    const segments = flagMicrophoneEcho([
+      { source: 'system', speakerId: 'speaker-1', start: 0, end: 5, text: 'I could probably remove the video and just keep the audio' },
+      { source: 'microphone', speakerId: 'you', start: 0.4, end: 5, text: 'I could probably remove the video, just keep the audio.' },
+      { source: 'microphone', speakerId: 'you', start: 5, end: 8, text: 'Well, that is what I was trying to get at.' },
+      { source: 'system', speakerId: 'speaker-1', start: 6, end: 7, text: 'Yeah.' },
+      { source: 'microphone', speakerId: 'you', start: 6.1, end: 7, text: 'Yeah!', echo: true },
+      { source: 'microphone', speakerId: 'you', start: 30, end: 31, text: 'keep the audio' },
+    ]);
+    expect(segments.filter(segment => segment.source === 'microphone').map(segment => Boolean(segment.echo))).toEqual([true, false, true, false]);
+    // After echo cancellation a one-word reply is kept; a repeated phrase is still flagged.
+    expect(flagMicrophoneEcho(segments, true).filter(segment => segment.source === 'microphone').map(segment => Boolean(segment.echo))).toEqual([true, false, false, false]);
+    const markdown = recordingMarkdown({ ...{} as any, title: 'Call', id: 'x', startedAt: 'x', durationSeconds: 1, status: 'complete', audioFiles: [], warnings: [], error: null, segments });
+    expect(markdown).not.toContain('**You:** I could probably');
+    expect(markdown).toContain('**You:** Well, that is what');
+    expect(markdown).toContain('2 microphone lines repeat the desktop audio');
+  });
+
+  test('never sends a silent chunk and drops lines over silence', async () => {
+    const { recording, directory } = await store.create({ keepAudio: true });
+    // Microphone: a tone for one second, then two seconds of silence. Desktop: silence only.
+    await ffmpeg(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-filter_complex', '[0][1]concat=n=2:v=0:a=1,atrim=0:3',
+      '-ar', '16000', '-ac', '1', '-c:a', 'flac', path.join(directory, 'microphone/000000.flac')]);
+    await ffmpeg(['-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-t', '3', '-c:a', 'flac', path.join(directory, 'system/000000.flac')]);
+    for (const source of ['microphone', 'system']) await fs.writeFile(path.join(directory, `${source}.csv`), '000000.flac,0.000000,3.000000\n');
+    const uploads: string[] = [];
+    globalThis.fetch = (async url => {
+      uploads.push(String(url));
+      if (String(url).includes('groq')) return Response.json({ text: 'x', segments: [{ start: 0, end: 0.9, text: 'hello' }, { start: 1.5, end: 2.8, text: 'Thank you.' }] });
+      return Response.json({ segments: [] });
+    }) as typeof fetch;
+    recording.liveTranscription = true;
+    await new RecordingProcessor(store, async () => ({ microphone: 'test', system: 'test' })).preview(recording);
+    expect(uploads.filter(url => url.includes('groq'))).toHaveLength(1);
+    expect(recording.previewSegments.map(segment => segment.text)).toEqual(['hello']);
+  });
+
+  test('transcribes the echo-cancelled microphone when it covers the recording, and the raw one otherwise', async () => {
+    for (const complete of [true, false]) {
+      const { recording, directory } = await store.create({ keepAudio: true });
+      await fixtureAudio(directory, true);
+      if (!complete) await fs.writeFile(path.join(directory, 'echo-cancelled.csv'), '000000.flac,0.000000,0.200000\n');
+      globalThis.fetch = (async url => String(url).includes('groq')
+        ? Response.json({ text: 'hello', segments: [{ start: 0, end: 0.5, text: 'hello' }] }) : Response.json({ segments: [] })) as typeof fetch;
+      await new RecordingProcessor(store, async () => ({ microphone: 'test', system: 'test' })).process(recording);
+      const result = await store.read(recording.id);
+      expect(result.echoCancelled).toBe(complete);
+      expect(result.processingStage).toBeUndefined();
+      expect(result.audioFiles).toEqual(['microphone.flac', 'system.flac', 'echo-cancelled.flac']);
+      const caches = await fs.readdir(path.join(await store.directory(recording.id))).then(names => names);
+      expect(caches).toContain('echo-cancelled.flac');
+      expect(result.warnings.some(warning => warning.startsWith('Echo cancellation stopped early'))).toBe(!complete);
+    }
+  });
+});
+
+test('reprocess re-splits the retained tracks and transcribes them again', async () => {
+  const { recording, directory } = await store.create({ keepAudio: true });
+  await fixtureAudio(directory, true);
+  let transcriptions = 0;
+  globalThis.fetch = (async url => {
+    if (!String(url).includes('groq')) return Response.json({ segments: [{ start: 0.1, end: 0.9, text: 'hi', speaker: 'A' }] });
+    transcriptions++;
+    return Response.json({ text: 'hello', segments: [{ start: 0, end: 0.5, text: `take ${transcriptions}` }] });
+  }) as typeof fetch;
+  const processor = new RecordingProcessor(store, async () => ({ microphone: 'test', system: 'test' }));
+  await processor.process(recording);
+  const finished = await store.read(recording.id);
+  const published = await store.directory(recording.id);
+  expect(await fs.stat(path.join(published, 'microphone')).catch(() => null)).toBeNull();
+  await processor.reprocess(finished);
+  const result = await store.read(recording.id);
+  expect(result.status).toBe('complete');
+  expect(result.echoCancelled).toBe(true);
+  expect(result.segments.map(segment => segment.text)).toEqual(['take 2', 'hi']);
+  expect(result.audioFiles).toEqual(['microphone.flac', 'system.flac', 'echo-cancelled.flac']);
+  for (const name of ['microphone', 'system', 'echo-cancelled', 'processing']) expect(await fs.stat(path.join(published, name)).catch(() => null)).toBeNull();
+  const probe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path.join(published, 'microphone.flac')], { encoding: 'utf8' });
+  expect(Number(probe.stdout)).toBeGreaterThan(0.9);
+});
+
+test('a failed reprocess keeps the full tracks and leaves no partial chunk list for a retry', async () => {
+  const { recording, directory } = await store.create({ keepAudio: true });
+  // Three seconds of tone, so a shortened rebuild would be visible in the duration.
+  for (const source of ['microphone', 'system']) {
+    await ffmpeg(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=3', '-ar', '16000', '-ac', '1', '-c:a', 'flac', path.join(directory, source, '000000.flac')]);
+    await fs.writeFile(path.join(directory, `${source}.csv`), '000000.flac,0.000000,3.000000\n');
+  }
+  let failGroq = false;
+  globalThis.fetch = (async url => {
+    if (String(url).includes('groq')) return failGroq ? Response.json({ error: { message: 'down' } }, { status: 503 }) : Response.json({ text: 'x', segments: [] });
+    return Response.json({ segments: [] });
+  }) as typeof fetch;
+  const processor = new RecordingProcessor(store, async () => ({ microphone: 'test', system: 'test' }));
+  await processor.process(recording);
+  const published = await store.directory(recording.id);
+  const length = () => Number(spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'csv=p=0', path.join(published, 'microphone.flac')], { encoding: 'utf8' }).stdout);
+  expect(length()).toBeGreaterThan(2.9);
+  failGroq = true;
+  await expect(processor.reprocess(await store.read(recording.id))).rejects.toThrow('Microphone transcription failed');
+  expect(length()).toBeGreaterThan(2.9);
+  for (const name of ['microphone.csv', 'microphone.csv.partial', 'microphone']) expect(await fs.stat(path.join(published, name)).catch(() => null)).toBeNull();
+  // Even given a short chunk list, processing never rebuilds an existing combined track.
+  await fs.mkdir(path.join(published, 'microphone'));
+  await fs.mkdir(path.join(published, 'system'));
+  for (const source of ['microphone', 'system']) {
+    await ffmpeg(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-ar', '16000', '-ac', '1', '-c:a', 'flac', path.join(published, source, '000000.flac')]);
+    await fs.writeFile(path.join(published, `${source}.csv`), '000000.flac,0.000000,1.000000\n');
+  }
+  failGroq = false;
+  await processor.process(await store.read(recording.id));
+  expect(length()).toBeGreaterThan(2.9);
+});
+
+test('playback is one stereo file of both tracks, cached until reprocessing rewrites them', async () => {
+  const { recording, directory } = await store.create({ keepAudio: true });
+  await fixtureAudio(directory);
+  globalThis.fetch = (async url => String(url).includes('groq')
+    ? Response.json({ text: 'hello', segments: [] }) : Response.json({ segments: [] })) as typeof fetch;
+  await expect(recordingPlayback(store, recording.id)).rejects.toThrow('no saved audio');
+  await new RecordingProcessor(store, async () => ({ microphone: 'test', system: 'test' })).process(recording);
+  const file = await recordingPlayback(store, recording.id);
+  const probe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=channels,codec_name', '-of', 'csv=p=0', file], { encoding: 'utf8' });
+  expect(probe.stdout.trim()).toBe('opus,2');
+  const built = (await fs.stat(file)).mtimeMs;
+  expect((await fs.stat(await recordingPlayback(store, recording.id))).mtimeMs).toBe(built);
+  const later = new Date(Date.now() + 5000);
+  await fs.utimes(path.join(await store.directory(recording.id), 'system.flac'), later, later);
+  expect((await fs.stat(await recordingPlayback(store, recording.id))).mtimeMs).toBeGreaterThan(built);
+  await store.removeAudio(await store.read(recording.id));
+  expect(await fs.stat(file).catch(() => null)).toBeNull();
+});
+
 test('Companion can read transcripts but cannot patch, move, delete, or transfer into them', async () => {
   const { directory, recording } = await store.create({});
   const home = store.homeRoot;
@@ -165,10 +300,16 @@ test('Companion can read transcripts but cannot patch, move, delete, or transfer
   expect(calls).toBe(2);
 });
 
-async function fixtureAudio(directory: string) {
-  const outputs = captureArgs('microphone', 'monitor').slice(captureArgs('microphone', 'monitor').indexOf('-map'));
+async function fixtureAudio(directory: string, echoCancelled = false) {
+  const args = echoCancelled ? captureArgs('microphone', 'monitor', 'cancelled') : captureArgs('microphone', 'monitor');
+  const inputs = ['-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-f', 'lavfi', '-i', 'sine=frequency=880:duration=1'];
+  if (echoCancelled) inputs.push('-f', 'lavfi', '-i', 'sine=frequency=660:duration=1');
+  await ffmpeg([...inputs, ...args.slice(args.indexOf('-map'))], directory);
+}
+
+async function ffmpeg(args: string[], cwd?: string) {
   await new Promise<void>((resolve, reject) => {
-    const child = spawn('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1', '-f', 'lavfi', '-i', 'sine=frequency=880:duration=1', ...outputs], { cwd: directory, stdio: ['ignore', 'ignore', 'pipe'] });
+    const child = spawn('ffmpeg', ['-v', 'error', ...args], { cwd, stdio: ['ignore', 'ignore', 'pipe'] });
     let error = '';
     child.stderr.on('data', chunk => { error += chunk; });
     child.once('error', reject);

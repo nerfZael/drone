@@ -112,6 +112,9 @@ export function DesktopRecordings() {
     if (kind.startsWith('delete') && !await confirmDialog({ title: kind === 'delete' ? 'Delete this recording?' : 'Delete original audio?',
       message: kind === 'delete' ? `The transcript and audio for “${selected.title}” will be permanently deleted.` : 'The transcript stays in HomeFiles. The original audio will be permanently deleted.',
       confirmLabel: 'Delete', destructive: true })) return;
+    if (kind === 'reprocess' && !await confirmDialog({ title: 'Reprocess this recording?',
+      message: `The saved audio (${duration(selected.durationSeconds)}) is sent to GROQ and OpenAI again to rebuild the transcript and speaker labels. The current transcript stays until the new one is ready.`,
+      confirmLabel: 'Reprocess' })) return;
     await requestJson(`/api/recordings/${selected.id}/action`, { method: 'POST', body: JSON.stringify({ action: kind, ...extra }) });
     await refresh();
   });
@@ -142,9 +145,9 @@ export function DesktopRecordings() {
           <label><input type="checkbox" checked={liveTranscription} disabled={active || captureBusy} onChange={event => setLiveTranscription(event.target.checked)} /> Live transcript preview</label>
         </div>
         <p className="text-xs text-[var(--muted)]">Microphone audio goes to GROQ; desktop audio goes to OpenAI for speaker labels after stop. Live preview also sends desktop audio to GROQ. Audio is kept until processing succeeds, even when retention is off. Transcripts stay in HomeFiles/transcripts/.</p>
-        <p className="text-xs text-[var(--muted)]">This records the local desktop, including when you view another device. Use headphones and disable microphone monitoring to reduce echo. Muting inside your call keeps this recorder’s microphone active. System mute affects both.</p>
+        <p className="text-xs text-[var(--muted)]">This records the local desktop, including when you view another device. Speaker echo is cancelled when PipeWire supports it, and repeated lines are hidden; headphones still work best. Muting inside your call keeps this recorder’s microphone active. System mute affects both.</p>
         {status && !status.supported ? <p role="status">Desktop recording requires Linux with FFmpeg and PipeWire/PulseAudio.</p> : null}
-        {active ? <p role="status" className="text-xs text-[var(--red)]">● Recording microphone + desktop · {duration(elapsed)} <span className="text-[var(--muted)]" title={`${status?.microphone}\n${status?.system}`}>· Capturing the input and output selected at start</span></p> : null}
+        {active ? <p role="status" className="text-xs text-[var(--red)]">● Recording microphone + desktop · {duration(elapsed)} <span className="text-[var(--muted)]" title={`${status?.microphone}\n${status?.system}`}>· Capturing the input and output selected at start</span> <span className="text-[var(--muted)]">· {status?.echoCancelled ? 'Echo cancellation on' : 'Echo cancellation unavailable'}</span></p> : null}
         {error || status?.error ? <p role="alert" className="text-sm text-[var(--red)]">{error || status?.error}</p> : null}
         <div className="grid min-h-64 grid-cols-[minmax(12rem,1fr)_2fr] gap-4 border-t border-[var(--border)] pt-3">
           <div className="max-h-[55vh] space-y-1 overflow-y-auto">
@@ -170,6 +173,8 @@ export function DesktopRecordings() {
                 <UiButton size="small" disabled={!selected.inHomeFiles} onClick={() => { openCompanionHomeFiles({ path: `${selected.relativePath}/transcript.md` }); setOpen(false); }}>Open in HomeFiles</UiButton>
                 {selected.status === 'complete' ? <a href={`/api/recordings/${selected.id}/export`} download className="rounded border border-[var(--border)] px-2 py-1 text-xs text-[var(--fg-secondary)]">Export bundle</a> : null}
                 {selected.status === 'failed' ? <UiButton size="small" disabled={busy} onClick={() => void action('retry')}>Retry processing</UiButton> : null}
+                {selected.status === 'complete' && ['microphone.flac', 'system.flac'].every(name => selected.audioFiles.includes(name))
+                  ? <UiButton size="small" disabled={busy} onClick={() => void action('reprocess')}>Reprocess</UiButton> : null}
                 {selected.audioFiles.length && selected.status === 'complete' ? <UiButton size="small" disabled={busy} onClick={() => void action('delete-audio')}>Delete audio</UiButton> : null}
                 <UiButton size="small" variant="danger" disabled={busy || selected.status === 'recording' || selected.status === 'processing'} onClick={() => void action('delete')}>Delete</UiButton>
               </div>

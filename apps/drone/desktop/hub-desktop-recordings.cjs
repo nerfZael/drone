@@ -4,19 +4,67 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const run = promisify(execFile);
 
-function captureArgs(microphone, monitor) {
+const TRACKS = ['microphone', 'system', 'echo-cancelled'];
+
+function captureArgs(microphone, monitor, echoCancelled) {
   const args = ['-hide_banner', '-loglevel', 'warning', '-n', '-copyts', '-start_at_zero'];
-  for (const [index, source] of [microphone, monitor].entries()) {
+  const inputs = echoCancelled ? [microphone, monitor, echoCancelled] : [microphone, monitor];
+  for (const [index, source] of inputs.entries()) {
     args.push('-thread_queue_size', '1024', '-f', 'pulse', '-wallclock', '1');
     if (index) args.push('-isync', '0');
     args.push('-i', source);
   }
-  for (const [index, source] of ['microphone', 'system'].entries()) {
+  for (const [index, source] of TRACKS.slice(0, inputs.length).entries()) {
     args.push('-map', `${index}:a`, '-af', 'aresample=16000:async=1:first_pts=0', '-ac', '1', '-c:a', 'flac',
       '-f', 'segment', '-segment_time', '30', '-reset_timestamps', '1', '-segment_list', `${source}.csv`,
       '-segment_list_type', 'csv', `${source}/%06d.flac`);
   }
   return args;
+}
+
+// WebRTC echo cancellation with the speaker sink's monitor as reference. Monitor mode adds
+// no virtual sink, so playback routing is untouched. Noise suppression and gain control
+// stay off: the transcriber handles room noise, and the raw microphone is recorded too.
+function echoCancelCommand(microphone, sink, name) {
+  return `load-module libpipewire-module-echo-cancel { library.name=aec/libspa-aec-webrtc monitor.mode=true ` +
+    `aec.args={ webrtc.noise_suppression=false webrtc.gain_control=false } ` +
+    `capture.props={ node.name=${name}-capture target.object=${microphone} node.passive=true } ` +
+    `sink.props={ node.name=${name}-reference target.object=${sink} node.passive=true } ` +
+    `source.props={ node.name=${name} node.description="Drone Hub echo-cancelled microphone" } }\n`;
+}
+
+/** Resolves to null when PipeWire cannot provide the canceller; recording then proceeds without it. */
+async function startEchoCancel(microphone, sink) {
+  if (![microphone, sink].every(name => /^[\w.:@+-]+$/.test(name))) return null;
+  const name = `drone-hub-echo-cancel-${process.pid}-${Date.now()}`;
+  // The module lives only while this pw-cli session's stdin is open, so a desktop crash
+  // unloads it too.
+  const child = spawn('pw-cli', [], { stdio: ['pipe', 'pipe', 'ignore'] });
+  let failed = false, output = '';
+  child.once('error', () => { failed = true; });
+  child.once('close', () => { failed = true; });
+  child.stdin.on('error', () => {});
+  // pw-cli stays open after a failed load (e.g. no WebRTC plugin), so watch for its error.
+  child.stdout.on('data', chunk => { output = (output + chunk).slice(-4000); if (output.includes('Could not load module')) failed = true; });
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    child.stdin.end();
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    const kill = setTimeout(() => child.kill('SIGTERM'), 2000);
+    kill.unref?.();
+    child.once('close', () => clearTimeout(kill));
+  };
+  child.stdin.write(echoCancelCommand(microphone, sink, name));
+  const deadline = Date.now() + 3000;
+  while (!failed && Date.now() < deadline) {
+    const listed = await run('pactl', ['list', 'short', 'sources'], { timeout: 5000 }).catch(() => ({ stdout: '' }));
+    if (listed.stdout.split('\n').some(line => line.split('\t')[1] === name)) return { source: name, stop };
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  stop();
+  return null;
 }
 
 function installDesktopRecordings({ ipcMain, getWindow, getConnection }) {
@@ -38,10 +86,12 @@ function installDesktopRecordings({ ipcMain, getWindow, getConnection }) {
   }
 
   const status = () => ({ supported: process.platform === 'linux', busy, id: active?.id ?? null,
-    startedAt: active?.startedAt ?? null, microphone: active?.microphone ?? '', system: active?.system ?? '', error: lastError });
+    startedAt: active?.startedAt ?? null, microphone: active?.microphone ?? '', system: active?.system ?? '',
+    echoCancelled: Boolean(active?.echoCancel), error: lastError });
 
   async function finish(session, error) {
     clearInterval(session.heartbeat);
+    session.echoCancel?.stop();
     if (active === session) active = null;
     pendingFinish = { id: session.id, body: { durationSeconds: (Date.now() - session.startedAt) / 1000, error } };
     await flushFinish();
@@ -79,7 +129,10 @@ function installDesktopRecordings({ ipcMain, getWindow, getConnection }) {
       session = { id: created.recording.id, startedAt: Date.now(), microphone, system: monitor.name, stopping: false, heartbeat: null };
       active = session;
       await request(`/${session.id}/heartbeat`, {}, 10_000);
-      const child = spawn(process.execPath, [path.join(__dirname, 'hub-audio-capture.cjs'), microphone, monitor.name], {
+      session.echoCancel = await startEchoCancel(microphone, sink);
+      const guardArgs = [path.join(__dirname, 'hub-audio-capture.cjs'), microphone, monitor.name];
+      if (session.echoCancel) guardArgs.push(session.echoCancel.source);
+      const child = spawn(process.execPath, guardArgs, {
         cwd: created.directory, stdio: ['pipe', 'ignore', 'pipe'],
         env: { ...process.env, ELECTRON_RUN_AS_NODE: '1', PULSE_PROP: 'application.name=DroneHubRecorder' },
       });
@@ -121,6 +174,7 @@ function installDesktopRecordings({ ipcMain, getWindow, getConnection }) {
       }, 5000);
       return status();
     } catch (error) {
+      session?.echoCancel?.stop();
       if (session?.child && active === session) { session.child.kill('SIGTERM'); await session.closed; }
       else if (session && active === session) await finish(session, error.message);
       lastError = error.code === 'ENOENT' ? 'Install FFmpeg (including ffprobe) and pactl, and start PipeWire/PulseAudio before recording.' : error.message;
@@ -156,4 +210,4 @@ function installDesktopRecordings({ ipcMain, getWindow, getConnection }) {
   } };
 }
 
-module.exports = { installDesktopRecordings, captureArgs };
+module.exports = { installDesktopRecordings, captureArgs, echoCancelCommand };

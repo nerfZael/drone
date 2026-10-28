@@ -6,6 +6,8 @@ import { droneRootPath } from '../../host/paths';
 import type { DesktopRecording } from '@drone/hub-model';
 import { writeRecordingFile as atomicWrite } from './recording-files';
 
+const PREVIOUS_TRANSCRIPT = 'transcript.previous.json';
+
 export type CaptureFinished = { durationSeconds: number; error?: string };
 
 export class RecordingStore {
@@ -17,7 +19,7 @@ export class RecordingStore {
     const id = `${startedAt.replace(/[:.]/g, '-')}-${randomUUID()}`;
     const directory = path.join(this.pendingRoot, id);
     await fs.mkdir(directory, { recursive: true, mode: 0o700 });
-    for (const source of ['microphone', 'system']) await fs.mkdir(path.join(directory, source), { mode: 0o700 });
+    for (const source of ['microphone', 'system', 'echo-cancelled']) await fs.mkdir(path.join(directory, source), { mode: 0o700 });
     const recording: DesktopRecording = {
       schemaVersion: 1, id, title: titleOf(input.title) || `Recording ${startedAt.slice(0, 16).replace('T', ' ')}`,
       startedAt, durationSeconds: 0, status: 'recording', keepAudio: input.keepAudio === true,
@@ -82,6 +84,28 @@ export class RecordingStore {
     await atomicWrite(path.join(directory, 'transcript.json'), JSON.stringify(recording, null, 2) + '\n');
   }
 
+  /** Keeps the current transcript aside while a reprocess overwrites the live one. */
+  async keepPreviousTranscript(id: string) {
+    const directory = await this.directory(id);
+    await atomicWrite(path.join(directory, PREVIOUS_TRANSCRIPT), await fs.readFile(await this.file(directory, 'transcript.json'), 'utf8'));
+  }
+
+  /** Null when no reprocess left a transcript aside. */
+  async restorePreviousTranscript(id: string): Promise<DesktopRecording | null> {
+    const directory = await this.directory(id);
+    let text: string;
+    try { text = await fs.readFile(path.join(directory, PREVIOUS_TRANSCRIPT), 'utf8'); }
+    catch (error: any) { if (error.code === 'ENOENT') return null; throw error; }
+    await this.file(directory, PREVIOUS_TRANSCRIPT);
+    const previous = JSON.parse(text);
+    if (previous.schemaVersion !== 1 || previous.id !== id || !Array.isArray(previous.segments)) throw new Error('Invalid previous transcript.');
+    await this.save(previous);
+    await this.discardPreviousTranscript(id);
+    return previous;
+  }
+
+  async discardPreviousTranscript(id: string) { await fs.rm(path.join(await this.directory(id), PREVIOUS_TRANSCRIPT), { force: true }); }
+
   async publish(id: string) {
     const directory = await this.directory(id);
     const destination = this.publishedDirectory(id);
@@ -125,7 +149,7 @@ export class RecordingStore {
 
   async removeAudio(recording: DesktopRecording) {
     const directory = await this.directory(recording.id);
-    for (const name of ['microphone', 'system', 'microphone.flac', 'system.flac', 'system.mp3', 'processing']) {
+    for (const name of ['microphone', 'system', 'echo-cancelled', 'microphone.flac', 'system.flac', 'echo-cancelled.flac', 'system.mp3', 'playback.ogg', 'processing']) {
       await fs.rm(path.join(directory, name), { recursive: true, force: true });
     }
     recording.audioFiles = [];
@@ -141,10 +165,13 @@ export class RecordingStore {
 }
 
 export function recordingMarkdown(recording: DesktopRecording): string {
-  const speakerCount = new Set(recording.segments.map(segment => segment.speakerId)).size;
+  const segments = recording.segments.filter(segment => !segment.echo);
+  const hidden = recording.segments.length - segments.length;
+  const speakerCount = new Set(segments.map(segment => segment.speakerId)).size;
   const header = `---\nid: ${recording.id}\ntitle: ${JSON.stringify(recording.title)}\nstarted_at: ${recording.startedAt}\nduration_seconds: ${recording.durationSeconds}\nspeaker_count: ${speakerCount}\nstatus: ${recording.status}\naudio_retained: ${recording.audioFiles.length > 0}\n---\n\n# ${escapeMarkdown(recording.title)}\n\n`;
-  const notice = [recording.error, recording.captureError, ...recording.warnings].filter(Boolean).map(text => `> ${escapeMarkdown(text!)}\n\n`).join('');
-  return header + notice + recording.segments.map(segment => {
+  const echoNotice = hidden ? `${hidden} microphone ${hidden === 1 ? 'line repeats' : 'lines repeat'} the desktop audio and ${hidden === 1 ? 'is' : 'are'} omitted here (marked "echo" in transcript.json).` : '';
+  const notice = [recording.error, recording.captureError, ...recording.warnings, echoNotice].filter(Boolean).map(text => `> ${escapeMarkdown(text!)}\n\n`).join('');
+  return header + notice + segments.map(segment => {
     const seconds = Math.floor(segment.start);
     const time = `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${(seconds % 60).toString().padStart(2, '0')}`;
     const speaker = segment.speakerId === 'you' ? 'You' : `Speaker ${segment.speakerId.replace('speaker-', '')}`;

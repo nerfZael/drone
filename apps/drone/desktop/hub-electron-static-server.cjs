@@ -122,6 +122,9 @@ async function proxyApiRequest({ req, res, apiHost, apiPort, apiToken, signal })
         ...(hasBody && req.headers['content-length'] ? { 'content-length': req.headers['content-length'] } : {}),
         ...(req.headers['content-type'] ? { 'content-type': String(req.headers['content-type']) } : {}),
         ...(req.headers['if-none-match'] ? { 'if-none-match': String(req.headers['if-none-match']) } : {}),
+        // Media elements seek with byte ranges.
+        ...(req.headers.range ? { range: String(req.headers.range) } : {}),
+        ...(req.headers['if-range'] ? { 'if-range': String(req.headers['if-range']) } : {}),
         ...(req.headers['mcp-session-id'] ? { 'mcp-session-id': String(req.headers['mcp-session-id']) } : {}),
         ...(req.headers['x-drone-transcription-quality'] ? { 'x-drone-transcription-quality': String(req.headers['x-drone-transcription-quality']) } : {}),
         ...(req.headers['x-drone-transcription-language'] ? { 'x-drone-transcription-language': String(req.headers['x-drone-transcription-language']) } : {}),

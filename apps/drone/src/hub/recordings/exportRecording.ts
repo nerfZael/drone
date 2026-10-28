@@ -9,7 +9,7 @@ import type { RecordingStore } from './RecordingStore';
 export async function exportRecording(store: RecordingStore, id: string, response: ServerResponse) {
   const directory = await store.directory(id);
   const files = ['transcript.md', 'transcript.json'];
-  for (const name of ['microphone.flac', 'system.flac']) {
+  for (const name of ['microphone.flac', 'system.flac', 'echo-cancelled.flac']) {
     try { await fs.stat(await store.file(directory, name)); files.push(name); }
     catch (error: any) { if (error.code !== 'ENOENT') throw error; }
   }

@@ -61,8 +61,85 @@ export function parseDiarizedSegments(value: unknown): Array<{ start: number; en
   }).filter((segment: { text: string }) => segment.text);
 }
 
-export function mergeRecordingSegments(microphone: RecordingSegment[], system: RecordingSegment[]): RecordingSegment[] {
-  // Keep overlap: two people can speak simultaneously. Track separation does not establish
-  // whether similar words are echo or two distinct utterances, so never discard them heuristically.
-  return [...microphone, ...system].sort((a, b) => a.start - b.start || a.end - b.end || a.source.localeCompare(b.source));
+export function mergeRecordingSegments(microphone: RecordingSegment[], system: RecordingSegment[], echoCancelled = false): RecordingSegment[] {
+  // Keep overlap: two people can speak simultaneously. Likely echo is marked by
+  // flagMicrophoneEcho for readers to hide, never discarded.
+  return flagMicrophoneEcho([...microphone, ...system].sort((a, b) => a.start - b.start || a.end - b.end || a.source.localeCompare(b.source)), echoCancelled);
+}
+
+/**
+ * Marks microphone lines that mostly repeat what the desktop track said at the same time.
+ * Speakers playing into an open microphone put the remote side on both tracks; the desktop
+ * copy is clean and carries speaker labels, so the microphone copy is the one to hide.
+ */
+export function flagMicrophoneEcho(segments: RecordingSegment[], echoCancelled = false): RecordingSegment[] {
+  const system = segments.filter(segment => segment.source === 'system');
+  return segments.map(segment => {
+    if (segment.source !== 'microphone') return segment;
+    const { echo: _previous, ...plain } = segment;
+    const spoken = words(segment.text);
+    if (!spoken.length) return plain;
+    const heard = system.filter(other => other.end >= segment.start - 3 && other.start <= segment.end + 3).flatMap(other => words(other.text));
+    let repeated = 0;
+    for (const [, size] of matchingRuns(spoken, heard)) {
+      // An ordered run of two or more words is bleed. A one-word line matching counts only for a
+      // raw microphone: after echo cancellation, "Exactly." is far likelier to be a real reply.
+      if (size >= 2 || (!echoCancelled && spoken.length === 1 && spoken[0]!.length > 2)) repeated += size;
+    }
+    return repeated / spoken.length >= 0.5 ? { ...plain, echo: true } : plain;
+  });
+}
+
+function words(text: string) { return text.toLowerCase().split(/\s+/).map(word => word.replace(/[^\p{L}\p{N}']/gu, '')).filter(Boolean); }
+
+/** Longest common runs between the two word lists, found as difflib does: best run first, then each side. */
+function matchingRuns(a: string[], b: string[], aLo = 0, aHi = a.length, bLo = 0, bHi = b.length, runs: Array<[number, number]> = []) {
+  let size = 0, at = 0, bAt = 0;
+  let previous = new Array<number>(bHi - bLo + 1).fill(0);
+  for (let i = aLo; i < aHi; i++) {
+    const row = new Array<number>(bHi - bLo + 1).fill(0);
+    for (let j = bLo; j < bHi; j++) {
+      if (a[i] !== b[j]) continue;
+      row[j - bLo + 1] = previous[j - bLo]! + 1;
+      if (row[j - bLo + 1]! > size) { size = row[j - bLo + 1]!; at = i - size + 1; bAt = j - size + 1; }
+    }
+    previous = row;
+  }
+  if (!size) return runs;
+  matchingRuns(a, b, aLo, at, bLo, bAt, runs);
+  runs.push([at, size]);
+  matchingRuns(a, b, at + size, aHi, bAt + size, bHi, runs);
+  return runs;
+}
+
+/**
+ * Per 20 ms frame: whether the audio rises clearly above the file's own noise floor.
+ * Relative to the floor, a quiet room with a fan reads as silent while normal speech does not;
+ * loud steady sound (music, a tone) always counts, since it cannot be told apart by level.
+ */
+export async function speechFrames(file: string): Promise<boolean[]> {
+  const pcm = await new Promise<Buffer>((resolve, reject) => {
+    const child = spawn('ffmpeg', ['-nostdin', '-v', 'error', '-i', file, '-f', 's16le', '-ac', '1', '-ar', '16000', '-'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const chunks: Buffer[] = [];
+    let errors = '';
+    child.stdout.on('data', chunk => chunks.push(chunk));
+    child.stderr.on('data', chunk => { errors = (errors + chunk).slice(-4000); });
+    child.once('error', reject);
+    child.once('close', code => code === 0 ? resolve(Buffer.concat(chunks)) : reject(new Error(`ffmpeg failed: ${errors || `exit ${code}`}`)));
+  });
+  const frame = 320, levels: number[] = [];
+  for (let offset = 0; offset + frame * 2 <= pcm.length; offset += frame * 2) {
+    let sum = 0;
+    for (let i = 0; i < frame; i++) { const sample = pcm.readInt16LE(offset + i * 2) / 32768; sum += sample * sample; }
+    levels.push(10 * Math.log10(sum / frame + 1e-12));
+  }
+  const floor = [...levels].sort((a, b) => a - b)[Math.floor(levels.length * 0.1)] ?? -120;
+  return levels.map(level => level > floor + 12 || level > -30);
+}
+
+export function voicedFraction(frames: readonly boolean[], start: number, end: number) {
+  const from = Math.max(0, Math.floor(start * 50)), to = Math.min(frames.length, Math.max(from + 1, Math.ceil(end * 50)));
+  let voiced = 0;
+  for (let i = from; i < to; i++) if (frames[i]) voiced++;
+  return to > from ? voiced / (to - from) : 0;
 }

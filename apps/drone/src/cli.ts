@@ -699,6 +699,9 @@ async function proxyDroneHubApiRequest(opts: {
       authorization: `Bearer ${opts.apiToken}`,
       ...(opts.req.headers['content-type'] ? { 'content-type': String(opts.req.headers['content-type']) } : {}),
       ...(opts.req.headers['if-none-match'] ? { 'if-none-match': String(opts.req.headers['if-none-match']) } : {}),
+      // Media elements seek with byte ranges.
+      ...(opts.req.headers.range ? { range: String(opts.req.headers.range) } : {}),
+      ...(opts.req.headers['if-range'] ? { 'if-range': String(opts.req.headers['if-range']) } : {}),
       ...(opts.req.headers['mcp-session-id'] ? { 'mcp-session-id': String(opts.req.headers['mcp-session-id']) } : {}),
       ...(opts.req.headers['x-drone-transcription-quality']
         ? { 'x-drone-transcription-quality': String(opts.req.headers['x-drone-transcription-quality']) }
