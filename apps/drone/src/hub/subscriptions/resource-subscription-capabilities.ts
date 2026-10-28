@@ -22,11 +22,13 @@ const GITHUB_PULL_REQUEST_TERMINAL_EVENTS = ['pull_request.merged', 'pull_reques
 const CHANGE_REQUEST_TERMINAL_EVENTS = ['change_request.merged', 'change_request.closed'] as const;
 const CRON_EVENTS = ['cron.triggered'] as const;
 const CHANNEL_EVENTS = ['channel.message', 'channel.mention'] as const;
+const WORKSPACE_EVENTS = ['workspace.files_changed'] as const;
 
 export const MCP_RESOURCE_SUBSCRIPTION_EVENTS = [
   ...CHAT_EVENTS,
   ...GITHUB_REPOSITORY_EVENTS,
   ...CHANGE_REQUEST_SUBSCRIPTION_EVENTS,
+  ...WORKSPACE_EVENTS,
 ] as const;
 
 type ResourceSubscriptionCapability = {
@@ -62,6 +64,10 @@ const RESOURCE_SUBSCRIPTION_CAPABILITIES: Partial<
   },
   'drone-hub/channel': {
     supportedEvents: CHANNEL_EVENTS,
+    terminalEvents: [],
+  },
+  'drone-hub/workspace': {
+    supportedEvents: WORKSPACE_EVENTS,
     terminalEvents: [],
   },
   'github/repository': {

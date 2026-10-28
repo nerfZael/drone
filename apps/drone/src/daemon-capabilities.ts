@@ -3,6 +3,7 @@ export const CODEX_SKILL_USE_TRACKING_CAPABILITY = 'codex-skill-use-tracking-v1'
 export const WORKSPACE_FILE_EVENTS_CAPABILITY = 'workspace-file-events-v1';
 export const WORKSPACE_DIRECTORY_EVENTS_CAPABILITY = 'workspace-directory-events-v1';
 export const WORKSPACE_REPO_EVENTS_CAPABILITY = 'workspace-repo-events-v1';
+export const WORKSPACE_TREE_EVENTS_CAPABILITY = 'workspace-tree-events-v1';
 
 export const DRONE_DAEMON_CAPABILITIES = [
   'workspace-v1',
@@ -14,4 +15,5 @@ export const DRONE_DAEMON_CAPABILITIES = [
   WORKSPACE_FILE_EVENTS_CAPABILITY,
   WORKSPACE_DIRECTORY_EVENTS_CAPABILITY,
   WORKSPACE_REPO_EVENTS_CAPABILITY,
+  WORKSPACE_TREE_EVENTS_CAPABILITY,
 ] as const;

@@ -30,6 +30,8 @@ import {
   type ResourceSubscriptionType,
 } from './resource-subscription-types';
 import { isTerminalResourceSubscriptionEvent } from './resource-subscription-capabilities';
+import { deliveryReleasableParams, deliveryReleasableSql } from './subscription-settle';
+import { workspaceEventReachesSubscriber } from './workspace-file-subscription';
 import {
   failPendingResourceSubscriptionDeliveries,
   ResourceSubscriptionLifecycleRepository,
@@ -45,6 +47,8 @@ type ResourceSubscriptionUpsertInput = {
   intent: string;
   cursor?: Record<string, unknown>;
   nextEventAt?: string | null;
+  /** Undefined keeps what an existing subscription has; null uses the Hub's batch window. */
+  settleMs?: number | null;
   initialPollCursor?: {
     provider: ResourceSubscriptionProvider;
     resourceType: ResourceSubscriptionType;
@@ -228,6 +232,15 @@ export const RESOURCE_SUBSCRIPTION_MIGRATIONS: readonly HubDatabaseMigration[] =
       `);
     },
   },
+  {
+    version: 5,
+    name: 'per-subscription settle time',
+    migrate(connection) {
+      connection.exec(`
+        ALTER TABLE resource_subscriptions ADD COLUMN settle_ms INTEGER;
+      `);
+    },
+  },
 ];
 
 type SubscriptionRow = {
@@ -246,6 +259,7 @@ type SubscriptionRow = {
   delivery_after: string | null;
   cursor_json: string;
   next_event_at: string | null;
+  settle_ms: number | null;
   created_at: string;
   updated_at: string;
   completed_at: string | null;
@@ -282,6 +296,7 @@ type DeliveryJoinRow = EventRow & {
   delivery_after: string | null;
   cursor_json: string;
   next_event_at: string | null;
+  settle_ms: number | null;
   subscription_created_at: string;
   subscription_updated_at: string;
   completed_at: string | null;
@@ -430,6 +445,49 @@ export class ResourceSubscriptionRepository {
         )
         .all(provider, resourceType, resourceId) as SubscriptionRow[];
       return rows.map(subscriptionFromRow).filter(isPresent);
+    });
+  }
+
+  listActiveOfType(
+    provider: ResourceSubscriptionProvider,
+    resourceType: ResourceSubscriptionType,
+  ): ResourceSubscription[] {
+    return this.database.read((connection) => {
+      const rows = connection
+        .prepare(
+          `
+          SELECT * FROM resource_subscriptions
+          WHERE status = 'active' AND provider = ? AND resource_type = ?
+          ORDER BY created_at, id
+        `,
+        )
+        .all(provider, resourceType) as SubscriptionRow[];
+      return rows.map(subscriptionFromRow).filter(isPresent);
+    });
+  }
+
+  /**
+   * Says on every active subscription to a resource why it is not being followed now. Null clears only errors that
+   * start with `ownPrefix` (ones set here), leaving any other error in place.
+   */
+  async setResourceError(
+    provider: ResourceSubscriptionProvider,
+    resourceType: ResourceSubscriptionType,
+    resourceId: string,
+    error: string | null,
+    ownPrefix: string,
+  ): Promise<void> {
+    await this.database.writeTransaction('set resource subscription error', (connection) => {
+      connection
+        .prepare(
+          `
+          UPDATE resource_subscriptions SET last_error = ?
+          WHERE provider = ? AND resource_type = ? AND resource_id = ? AND status = 'active'
+            AND last_error IS NOT ?
+            AND (? IS NOT NULL OR substr(last_error, 1, length(?)) = ?)
+        `,
+        )
+        .run(error, provider, resourceType, resourceId, error, error, ownPrefix, ownPrefix);
     });
   }
 
@@ -681,8 +739,8 @@ export class ResourceSubscriptionRepository {
             id, subscriber_chat_id, subscriber_drone_id, subscriber_chat_name,
             provider, resource_type, resource_id, resource_config_json, events_json,
             intent, status, pause_reasons_json, delivery_after, cursor_json,
-            next_event_at, created_at, updated_at, completed_at, last_error
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, NULL, NULL)
+            next_event_at, settle_ms, created_at, updated_at, completed_at, last_error
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, NULL, NULL)
           ON CONFLICT (subscriber_chat_id, provider, resource_type, resource_id)
           DO UPDATE SET
             subscriber_drone_id = excluded.subscriber_drone_id,
@@ -699,6 +757,7 @@ export class ResourceSubscriptionRepository {
             END,
             cursor_json = excluded.cursor_json,
             next_event_at = excluded.next_event_at,
+            settle_ms = excluded.settle_ms,
             updated_at = excluded.updated_at,
             completed_at = NULL,
             last_error = NULL
@@ -719,6 +778,7 @@ export class ResourceSubscriptionRepository {
         JSON.stringify(pauseReasons),
         JSON.stringify(input.cursor ?? parseObject(current?.cursor_json)),
         input.nextEventAt ?? null,
+        input.settleMs !== undefined ? input.settleMs : (current?.settle_ms ?? null),
         createdAt,
         now,
       );
@@ -759,6 +819,9 @@ export class ResourceSubscriptionRepository {
     subscriberChatId: string;
     events?: ResourceSubscriptionEventType[];
     intent?: string;
+    resourceConfig?: Record<string, unknown>;
+    /** Null goes back to the Hub's batch window. */
+    settleMs?: number | null;
   }): Promise<ResourceSubscription | null> {
     const now = new Date().toISOString();
     return await this.database.writeTransaction('update resource subscription', (connection) => {
@@ -770,13 +833,15 @@ export class ResourceSubscriptionRepository {
         .prepare(
           `
           UPDATE resource_subscriptions
-          SET events_json = ?, intent = ?, updated_at = ?
+          SET events_json = ?, intent = ?, resource_config_json = ?, settle_ms = ?, updated_at = ?
           WHERE id = ?
         `,
         )
         .run(
           JSON.stringify(input.events ?? parseEvents(row.events_json)),
           input.intent ?? row.intent,
+          input.resourceConfig ? JSON.stringify(input.resourceConfig) : row.resource_config_json,
+          input.settleMs !== undefined ? input.settleMs : row.settle_ms,
           now,
           row.id,
         );
@@ -1005,6 +1070,7 @@ export class ResourceSubscriptionRepository {
           next_attempt_at, batch_id, delivered_at, last_error, created_at, updated_at
         ) VALUES (?, ?, ?, 'pending', ?, 0, ?, NULL, NULL, NULL, ?, ?)
       `);
+    let delivered = 0;
     for (const row of subscriptions) {
       if (!parseEvents(row.events_json).includes(event.eventType)) continue;
       if (isChangeRequestEventAtOrBeforeBaseline(row, event)) continue;
@@ -1023,7 +1089,18 @@ export class ResourceSubscriptionRepository {
         )
       )
         continue;
+      if (
+        event.resourceType === 'workspace' &&
+        !workspaceEventReachesSubscriber(event.providerContent, parseObject(row.resource_config_json))
+      )
+        continue;
       insertDelivery.run(crypto.randomUUID(), row.id, event.id, now, now, now, now);
+      delivered += 1;
+    }
+    // A busy workspace changes files all day; only changes some subscription asked for are worth keeping.
+    if (event.resourceType === 'workspace' && delivered === 0) {
+      connection.prepare('DELETE FROM resource_events WHERE id = ?').run(event.id);
+      return false;
     }
 
     if (isTerminalResourceSubscriptionEvent(event)) {
@@ -1331,9 +1408,11 @@ export class ResourceSubscriptionRepository {
     options: { subscriberChatId?: string; deliveryIds?: string[]; bypassBatchWindow?: boolean } = {},
   ): Promise<ResourceSubscriptionBatch | null> {
     const nowIso = now.toISOString();
-    const cutoff = new Date(
-      now.getTime() - (options.bypassBatchWindow ? 0 : settings.batchWindowMs),
-    ).toISOString();
+    const releasable = deliveryReleasableParams({
+      now,
+      batchWindowMs: settings.batchWindowMs,
+      bypass: options.bypassBatchWindow,
+    });
     const scope = options.subscriberChatId ?? null;
     const selectedIds = options.deliveryIds ? JSON.stringify(options.deliveryIds) : null;
     const hourAgo = new Date(now.getTime() - 60 * 60 * 1000).toISOString();
@@ -1345,7 +1424,7 @@ export class ResourceSubscriptionRepository {
             MIN(d.created_at) AS oldest_delivery_at
           FROM subscription_deliveries d
           JOIN resource_subscriptions s ON s.id = d.subscription_id
-          WHERE d.state = 'pending' AND d.available_at <= ? AND d.next_attempt_at <= ?
+          WHERE d.state = 'pending' AND ${deliveryReleasableSql} AND d.next_attempt_at <= ?
             AND s.status IN ('active', 'completed')
             AND ${subscriptionRunCapacitySql}
             AND (? IS NULL OR s.subscriber_chat_id = ?)
@@ -1356,7 +1435,7 @@ export class ResourceSubscriptionRepository {
         `,
         )
         .all(
-          cutoff,
+          ...releasable,
           nowIso,
           hourAgo,
           settings.maxAutomatedRunsPerConversationPerHour,
@@ -1393,6 +1472,7 @@ export class ResourceSubscriptionRepository {
               s.delivery_after,
               s.cursor_json,
               s.next_event_at,
+              s.settle_ms,
               s.created_at AS subscription_created_at,
               s.updated_at AS subscription_updated_at,
               s.completed_at,
@@ -1401,7 +1481,7 @@ export class ResourceSubscriptionRepository {
             FROM subscription_deliveries d
             JOIN resource_subscriptions s ON s.id = d.subscription_id
             JOIN resource_events e ON e.id = d.event_id
-            WHERE d.state = 'pending' AND d.available_at <= ? AND d.next_attempt_at <= ?
+            WHERE d.state = 'pending' AND ${deliveryReleasableSql} AND d.next_attempt_at <= ?
               AND s.subscriber_chat_id = ? AND s.status IN ('active', 'completed')
               AND (? IS NULL OR d.id IN (SELECT value FROM json_each(?)))
             ORDER BY
@@ -1413,7 +1493,7 @@ export class ResourceSubscriptionRepository {
           `,
           )
           .all(
-            cutoff,
+            ...releasable,
             nowIso,
             subscriber.subscriber_chat_id,
             selectedIds,
@@ -1484,6 +1564,7 @@ export class ResourceSubscriptionRepository {
               delivery_after: row.delivery_after,
               cursor_json: row.cursor_json,
               next_event_at: row.next_event_at,
+              settle_ms: row.settle_ms,
               created_at: row.subscription_created_at,
               updated_at: row.subscription_updated_at,
               completed_at: row.completed_at,
@@ -1726,6 +1807,7 @@ function subscriptionFromRow(row: SubscriptionRow | undefined): ResourceSubscrip
     pauseReasons: parseResourceSubscriptionPauseReasons(row.pause_reasons_json),
     cursor: parseObject(row.cursor_json),
     nextEventAt: row.next_event_at,
+    settleMs: row.settle_ms ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     completedAt: row.completed_at,

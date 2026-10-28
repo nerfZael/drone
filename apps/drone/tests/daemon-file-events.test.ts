@@ -9,7 +9,7 @@ import { WebSocket } from 'ws';
 
 import { DRONE_DAEMON_CAPABILITIES } from '../src/daemon-capabilities';
 import { DaemonHttpError, handleDaemonWorkspaceRequest } from '../src/daemon-workspace';
-import { subscribeDaemonDirectoryEvents, subscribeDaemonFileEvents } from '../src/hub/daemon-file-events';
+import { subscribeDaemonDirectoryEvents, subscribeDaemonFileEvents, subscribeDaemonTreeEvents } from '../src/hub/daemon-file-events';
 import { createWorkspaceEventsWebSocketServer } from '../src/hub/workspace-events-websocket-server';
 import { createFileRevisionWatcher } from '../src/hub/file-revision-watch';
 
@@ -228,6 +228,28 @@ describe('container file events', () => {
       await until(() => changed.includes(docs), 'removal after reconnecting');
     } finally {
       events.close();
+    }
+  });
+
+  test('the Hub hears which files of a container folder changed, relative to it, and when they stop being watched', async () => {
+    fs.mkdirSync(path.join(dir, 'plans'));
+    fs.writeFileSync(path.join(dir, 'plans', 'q4.md'), 'one');
+    const changed: Array<{ path: string; removed?: true }> = [];
+    const live: boolean[] = [];
+    const stop = subscribeDaemonTreeEvents(
+      { resolveClient: async () => ({ baseUrl, token: 'secret' }), sleep: async () => {} },
+      dir,
+      { onChanges: (changes) => changed.push(...changes), onLive: (value) => live.push(value) },
+    );
+    try {
+      await until(() => live.at(-1) === true, 'the folder to be watched');
+      fs.writeFileSync(path.join(dir, 'plans', 'q4.md'), 'two');
+      await until(() => changed.some((change) => change.path === 'plans/q4.md'), 'the edit');
+      expect(seenAuthorization).toBe('Bearer secret');
+      for (const socket of sockets) socket.destroy();
+      await until(() => live.includes(false), 'the disconnection');
+    } finally {
+      stop();
     }
   });
 });

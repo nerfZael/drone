@@ -14,6 +14,7 @@ export const RESOURCE_SUBSCRIPTION_EVENTS = [
   'custom.emitted',
   'channel.message',
   'channel.mention',
+  'workspace.files_changed',
 ] as const;
 
 export type ResourceSubscriptionEventType = (typeof RESOURCE_SUBSCRIPTION_EVENTS)[number];
@@ -26,7 +27,8 @@ export type ResourceSubscriptionType =
   | 'cron'
   | 'question_request'
   | 'custom_event'
-  | 'channel';
+  | 'channel'
+  | 'workspace';
 export type ResourceSubscriptionStatus = 'active' | 'completed' | 'cancelled' | 'paused';
 export const RESOURCE_SUBSCRIPTION_PAUSE_REASONS = [
   'subscriber_chat_archived',
@@ -78,6 +80,11 @@ export type ResourceSubscription = {
   pauseReasons: ResourceSubscriptionPauseReason[];
   cursor: Record<string, unknown>;
   nextEventAt: string | null;
+  /**
+   * Quiet period chosen for this subscription: its events are held until none has arrived for this long
+   * (and never longer than RESOURCE_SUBSCRIPTION_SETTLE_MAX_WAIT_FACTOR times it). Null uses the Hub's batch window.
+   */
+  settleMs: number | null;
   createdAt: string;
   updatedAt: string;
   completedAt: string | null;
@@ -128,6 +135,22 @@ export const DEFAULT_RESOURCE_SUBSCRIPTION_SETTINGS: ResourceSubscriptionSetting
   terminalEventRetentionDays: 30,
   deliveryRetentionDays: 30,
 };
+
+export const RESOURCE_SUBSCRIPTION_SETTLE_MAX_MS = 60 * 60_000;
+/** Events that keep arriving still go out once the oldest held one has waited this many quiet periods. */
+export const RESOURCE_SUBSCRIPTION_SETTLE_MAX_WAIT_FACTOR = 4;
+
+/** A settle time in seconds as the tools take it, in whole milliseconds; null and undefined pass through. */
+export function normalizeSettleSeconds(raw: unknown): number | null | undefined {
+  if (raw === undefined || raw === null) return raw as null | undefined;
+  const seconds = Number(raw);
+  if (!Number.isFinite(seconds) || seconds < 0) throw new Error('settleSeconds must be a number of seconds, 0 or more');
+  const ms = Math.round(seconds * 1_000);
+  if (ms > RESOURCE_SUBSCRIPTION_SETTLE_MAX_MS) {
+    throw new Error(`settleSeconds can be at most ${RESOURCE_SUBSCRIPTION_SETTLE_MAX_MS / 1_000}`);
+  }
+  return ms;
+}
 
 export function resourceRef(
   provider: ResourceSubscriptionProvider,

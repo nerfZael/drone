@@ -25,7 +25,14 @@ import { URL } from 'node:url';
 import { withDroneOpLock } from './drone-op-lock';
 
 import { BaseConfigManager } from 'dvm';
-import { NATIVE_AGENT_PROVIDERS, nativeModelRef, normalizeAgentPlan, sameAgentPlan } from '@drone/assistant-chat';
+import {
+  NATIVE_AGENT_PROVIDERS,
+  nativeModelRef,
+  normalizeAgentPlan,
+  parseWorkspaceLink,
+  resolveWorkspaceRef,
+  sameAgentPlan,
+} from '@drone/assistant-chat';
 
 import { ensureContainerDroneDaemonSession } from '../host/container-daemon';
 import {
@@ -331,6 +338,10 @@ import { registerCompanionRoutes } from './companion/companion-routes';
 import { registerReflexRoutes } from './reflex/reflex-routes';
 import { registerEntityRoutes } from './entity/entity-routes';
 import { AgentChatWorkspaces } from './assistant/chat-agent-workspaces';
+import { subscribeDaemonTreeEvents } from './daemon-file-events';
+import { watchWorkspaceFiles } from '../workspace-file-watch';
+import type { WorkspaceSubscriptionLocation } from './subscriptions/workspace-file-subscription';
+import { parseWorkspaceSubscriptionConfig } from './subscriptions/workspace-file-subscription';
 import { registerChatWorkspaceRoutes } from './routes/chat-workspace-routes';
 import { registerRepoWorktreeRoutes } from './routes/repo-worktree-routes';
 import { RepoWorktrees, type DroneRepoGit } from './repo-worktrees';
@@ -5705,6 +5716,46 @@ async function startDroneHubApiServerWithLifecycle(
     resourceSubscriptionDatabase && resourceSubscriptionRepository
       ? new ChannelRepository(resourceSubscriptionDatabase)
       : null;
+  const agentChatWorkspaces = new AgentChatWorkspaces(assistantService, deviceMesh, {
+    read: async (chat) => readChatMetadataFromStore(chat).chat?.workspaceAccess,
+    write: async (chat, access) => {
+      await updateChatInStore({ ...chat, update: (current: any) => ({ ...current, workspaceAccess: access }) });
+      await projectCanonicalChatToRegistry(chat.droneId, chat.chatName);
+    },
+    id: async (chat) => {
+      const id = readChatMetadataFromStore(chat).chat?.id;
+      return typeof id === 'string' && id.trim() ? id.trim() : undefined;
+    },
+    native: async (chat) => (readChatMetadataFromStore(chat).chat?.agent as { kind?: unknown } | undefined)?.kind === 'native',
+  });
+  /** A workspace an agent chat may read, as file subscriptions watch it: a folder here, or one in a container. */
+  const resolveSubscriptionWorkspace = async (
+    subscriber: { droneId: string; chatName: string },
+    ref: string,
+  ): Promise<WorkspaceSubscriptionLocation> => {
+    const chat = { droneId: subscriber.droneId, chatName: subscriber.chatName };
+    // Its workspaces are its assistant thread's; reading the catalog here would also make it a home it cannot use.
+    if (await agentChatWorkspaces.isNative(chat)) throw new Error("DroneHub's own agent cannot watch workspace files yet.");
+    const catalog = await agentChatWorkspaces.catalog(chat);
+    const named = parseWorkspaceLink(ref)?.workspace ?? ref;
+    const target = resolveWorkspaceRef(named, catalog.access.targets);
+    if (!target?.read) throw new Error(`This chat cannot read a workspace "${ref}". See list_workspaces.`);
+    const option = catalog.workspaces.find((item) => item.id === target.id);
+    if (target.kind === 'remote' || !option) {
+      throw new Error(`Workspace ${target.name} is not on this device; only workspaces here can be watched.`);
+    }
+    if (option.kind === 'drone' && option.runtime !== 'host') {
+      const resolved = option.droneId ? await resolveCanonicalDroneOrPendingForReadRef(option.droneId) : null;
+      if (!resolved || resolved.kind === 'pending') throw new Error(`Drone ${target.name} is not running yet.`);
+      const root = isRepoAttachedDrone(resolved.drone)
+        ? droneRepoPathInContainer(resolved.drone)
+        : String(resolved.drone?.cwd ?? '').trim();
+      if (!root) throw new Error(`Drone ${target.name} has no folder to watch.`);
+      return { id: target.id, name: option.name, runtime: 'container', root, droneId: resolved.id };
+    }
+    if (!option.path) throw new Error(`Workspace ${target.name} has no folder to watch.`);
+    return { id: target.id, name: option.name, runtime: 'host', root: option.path };
+  };
   const resourceSubscriptionService = resourceSubscriptionRepository
     ? new ResourceSubscriptionService({
         repository: resourceSubscriptionRepository,
@@ -5727,8 +5778,36 @@ async function startDroneHubApiServerWithLifecycle(
             getChangeRequestRepository().getByNumber(requestNumber),
           canReadChannel: (channelId, chatId) =>
             Boolean(channelRepository?.getMember(channelId, chatId)?.canRead),
+          // The chat still has the workspace, readable, at the place it was watched from.
+          canReadWorkspace: async (subscription, subscriber) => {
+            const config = parseWorkspaceSubscriptionConfig(subscription.resourceConfig);
+            if (!config) return false;
+            try {
+              const current = await resolveSubscriptionWorkspace(subscriber, subscription.resourceId);
+              return current.root === config.workspace.root && current.runtime === config.workspace.runtime;
+            } catch {
+              return false;
+            }
+          },
           loadRegistry: loadCanonicalActiveModel,
         }),
+        resolveWorkspace: resolveSubscriptionWorkspace,
+        watchWorkspace: (location, listener) => {
+          if (location.runtime === 'host') return watchWorkspaceFiles(location.root, listener);
+          return subscribeDaemonTreeEvents(
+            {
+              resolveClient: async () => {
+                const resolved = location.droneId
+                  ? await resolveCanonicalDroneOrPendingForReadRef(location.droneId)
+                  : null;
+                if (!resolved || resolved.kind === 'pending') return null;
+                return (await resolveDroneDaemonClientForEntry(resolved.drone))?.client ?? null;
+              },
+            },
+            location.root,
+            listener,
+          );
+        },
         log: hubLog,
       })
     : null;
@@ -5762,21 +5841,7 @@ async function startDroneHubApiServerWithLifecycle(
   registerUserWorkspaceRoutes(apiRouter, { workspaces: userWorkspaces(), inventory: () => assistantService.workspaceInventory() });
   registerCanvasTopicRoutes(apiRouter, { topics: canvasTopics() });
   // Agent chats choose their workspaces with the same service; the selection lives on the chat entry.
-  registerChatWorkspaceRoutes(
-    apiRouter,
-    new AgentChatWorkspaces(assistantService, deviceMesh, {
-      read: async (chat) => readChatMetadataFromStore(chat).chat?.workspaceAccess,
-      write: async (chat, access) => {
-        await updateChatInStore({ ...chat, update: (current: any) => ({ ...current, workspaceAccess: access }) });
-        await projectCanonicalChatToRegistry(chat.droneId, chat.chatName);
-      },
-      id: async (chat) => {
-        const id = readChatMetadataFromStore(chat).chat?.id;
-        return typeof id === 'string' && id.trim() ? id.trim() : undefined;
-      },
-      native: async (chat) => (readChatMetadataFromStore(chat).chat?.agent as { kind?: unknown } | undefined)?.kind === 'native',
-    }),
-  );
+  registerChatWorkspaceRoutes(apiRouter, agentChatWorkspaces);
   // A chat's home goes with the chat: swept after chats are removed, and every few minutes for removals made elsewhere.
   const stopChatHomeRemovals = subscribeChatRemovals(() => chatHomes().scheduleSweep());
   const stopChatHomeSweeps = chatHomes().startSweeping();

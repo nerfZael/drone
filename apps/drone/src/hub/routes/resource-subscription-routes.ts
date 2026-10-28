@@ -227,6 +227,8 @@ export function registerResourceSubscriptionRoutes(
         resourceId: body?.resourceId,
         events: body?.events,
         intent: body?.intent,
+        ...(body?.settleSeconds !== undefined ? { settleSeconds: body.settleSeconds } : {}),
+        ...(body?.paths !== undefined ? { paths: body.paths } : {}),
       });
       json(result.created ? 201 : 200, { ok: true, ...result });
     } catch (error) {
@@ -263,6 +265,8 @@ export function registerResourceSubscriptionRoutes(
           subscriberChatId: String(body?.subscriberChatId ?? '').trim(),
           ...(body?.events !== undefined ? { events: body.events } : {}),
           ...(body?.intent !== undefined ? { intent: body.intent } : {}),
+          ...(body?.settleSeconds !== undefined ? { settleSeconds: body.settleSeconds } : {}),
+          ...(body?.paths !== undefined ? { paths: body.paths } : {}),
         });
         if (!subscription) {
           json(404, { ok: false, error: 'subscription not found' });

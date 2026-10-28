@@ -61,7 +61,20 @@ import {
   type ResourceSubscriptionSubscriber,
   type ResourceSubscriptionType,
   type ResourceSubscriptionDeliveryMode,
+  normalizeSettleSeconds,
 } from './resource-subscription-types';
+import {
+  normalizeWorkspacePathPatterns,
+  parseWorkspaceSubscriptionConfig,
+  workspaceEventContentForSubscriber,
+  workspaceFilesChangedEvent,
+  type WorkspaceSubscriptionConfig,
+  type WorkspaceSubscriptionLocation,
+} from './workspace-file-subscription';
+import type { WorkspaceFileWatchListener } from '../../workspace-file-watch';
+
+/** Starts the error a workspace subscription shows while its workspace is not being watched. */
+const WORKSPACE_WATCH_ERROR_PREFIX = 'Not watching this workspace right now';
 
 export type SessionSubscriptionDelivery = {
   prompt: string;
@@ -116,6 +129,16 @@ export type ResourceSubscriptionServiceDependencies = {
   ) => Map<number, ChangeRequestSubscriptionTarget>;
   pollGithubRepository?: typeof pollGithubRepository;
   readSettings?: () => Promise<ResourceSubscriptionSettings>;
+  /** The workspace a chat names (an id, name or link from list_workspaces); throws unless the chat may read it. */
+  resolveWorkspace?: (
+    subscriber: ResourceSubscriptionSubscriber,
+    workspace: string,
+  ) => Promise<WorkspaceSubscriptionLocation>;
+  /** Reports the files that change in a workspace until the returned function is called. */
+  watchWorkspace?: (
+    location: WorkspaceSubscriptionLocation,
+    listener: WorkspaceFileWatchListener,
+  ) => () => void;
   log: (level: 'info' | 'warn', message: string, details?: Record<string, unknown>) => void;
 };
 
@@ -131,6 +154,7 @@ export class ResourceSubscriptionService {
   private settingsCache: { value: ResourceSubscriptionSettings; expiresAt: number } | null = null;
   private localTickInFlight: Promise<void> | null = null;
   private githubTickInFlight: Promise<void> | null = null;
+  private readonly workspaceWatches = new Map<string, { key: string; stop: () => void; error: string | null }>();
 
   constructor(private readonly deps: ResourceSubscriptionServiceDependencies) {
     this.localLoop = new ManagedLoop({
@@ -230,6 +254,8 @@ export class ResourceSubscriptionService {
     this.githubAbortController.abort(new Error('DroneHub is shutting down'));
     this.lastGithubPollAt = 0;
     await Promise.all([this.localLoop.stop(), this.githubLoop.stop()]);
+    for (const watch of this.workspaceWatches.values()) watch.stop();
+    this.workspaceWatches.clear();
     await Promise.allSettled(
       [this.localTickInFlight, this.githubTickInFlight].filter(
         (tick): tick is Promise<void> => tick != null,
@@ -335,6 +361,10 @@ export class ResourceSubscriptionService {
     if (subscription.provider === 'drone-hub' && subscription.resourceType === 'custom_event') {
       return { ...subscription, resourceLabel: subscription.resourceId };
     }
+    if (subscription.provider === 'drone-hub' && subscription.resourceType === 'workspace') {
+      const workspace = parseWorkspaceSubscriptionConfig(subscription.resourceConfig)?.workspace;
+      return workspace ? { ...subscription, resourceLabel: workspace.name } : subscription;
+    }
     if (subscription.provider === 'drone-hub' && subscription.resourceType === 'channel') {
       const name = this.deps.resolveChannelName?.(subscription.resourceId);
       return name ? { ...subscription, resourceLabel: `#${name}` } : subscription;
@@ -374,10 +404,25 @@ export class ResourceSubscriptionService {
     resourceId: string;
     events: ResourceSubscriptionEventType[];
     intent?: string;
+    /** Quiet period before this subscription's events go out; null or omitted uses the Hub's batch window. */
+    settleSeconds?: number | null;
+    /** Workspace subscriptions: glob patterns of the files to hear about. */
+    paths?: string[];
   }): Promise<{ created: boolean; subscription: ResourceSubscription; idle?: boolean }> {
     const subscriber = normalizeSubscriber(input.subscriber);
     const resource = normalizeResource(input.provider, input.resourceType, input.resourceId);
     const events = normalizeEvents(resource.provider, resource.resourceType, input.events);
+    const settleMs = normalizeSettleSeconds(input.settleSeconds);
+    let workspaceConfig: WorkspaceSubscriptionConfig | null = null;
+    if (resource.provider === 'drone-hub' && resource.resourceType === 'workspace') {
+      if (!this.deps.resolveWorkspace) throw new Error('workspace subscriptions are not available in this Hub');
+      const paths = normalizeWorkspacePathPatterns(input.paths);
+      const workspace = await this.deps.resolveWorkspace(subscriber, resource.resourceId);
+      resource.resourceId = workspace.id;
+      workspaceConfig = { workspace, paths };
+    } else if (input.paths !== undefined) {
+      throw new Error('paths apply to workspace subscriptions only');
+    }
     if (
       resource.provider === 'github' &&
       (resource.resourceType === 'repository' || resource.resourceType === 'pull_request')
@@ -441,6 +486,9 @@ export class ResourceSubscriptionService {
             },
           }
         : {}),
+      ...(workspaceConfig ? { resourceConfig: workspaceConfig } : {}),
+      // Resubscribing without one keeps the settle time it has.
+      ...(settleMs !== undefined ? { settleMs } : {}),
       events,
       intent,
       cursor,
@@ -800,16 +848,28 @@ export class ResourceSubscriptionService {
     subscriberChatId: string;
     events?: ResourceSubscriptionEventType[];
     intent?: string;
+    /** Null goes back to the Hub's batch window. */
+    settleSeconds?: number | null;
+    paths?: string[];
   }): Promise<ResourceSubscription | null> {
     const current = this.deps.repository.get(input.id, input.subscriberChatId);
     if (!current) return null;
     const events = input.events
       ? normalizeEvents(current.provider, current.resourceType, input.events)
       : undefined;
+    const settleMs = normalizeSettleSeconds(input.settleSeconds);
+    let resourceConfig: WorkspaceSubscriptionConfig | undefined;
+    if (input.paths !== undefined) {
+      const config = current.resourceType === 'workspace' ? parseWorkspaceSubscriptionConfig(current.resourceConfig) : null;
+      if (!config) throw new Error('paths apply to workspace subscriptions only');
+      resourceConfig = { ...config, paths: normalizeWorkspacePathPatterns(input.paths) };
+    }
     const subscription = await this.deps.repository.update({
       id: input.id,
       subscriberChatId: input.subscriberChatId,
       events,
+      ...(resourceConfig ? { resourceConfig } : {}),
+      ...(settleMs !== undefined ? { settleMs } : {}),
       ...(input.intent !== undefined
         ? { intent: String(input.intent).trim().slice(0, 2_000) }
         : {}),
@@ -879,6 +939,7 @@ export class ResourceSubscriptionService {
       this.lastOrphanCleanupAt = Date.now();
       await cancelOrphanedResourceSubscriptions(this.deps.repository, this.deps.log, (id) => this.resolveSubscriber(id));
     }
+    this.syncWorkspaceWatches();
     await this.pollChats();
     await this.pollCron(new Date());
     for (let index = 0; index < 10; index += 1) {
@@ -898,6 +959,58 @@ export class ResourceSubscriptionService {
     if (Date.now() - this.lastGithubPollAt < settings.githubPollingIntervalMs) return;
     this.lastGithubPollAt = Date.now();
     await this.pollGithub(signal);
+  }
+
+  /** One watch per subscribed workspace, kept while any chat subscribes to it. */
+  private syncWorkspaceWatches(): void {
+    const watchWorkspace = this.deps.watchWorkspace;
+    if (!watchWorkspace) return;
+    const wanted = new Map<string, WorkspaceSubscriptionLocation>();
+    const unflagged = new Set<string>();
+    for (const subscription of this.deps.repository.listActiveOfType('drone-hub', 'workspace')) {
+      const config = parseWorkspaceSubscriptionConfig(subscription.resourceConfig);
+      if (config && !wanted.has(subscription.resourceId)) wanted.set(subscription.resourceId, config.workspace);
+      if (!subscription.lastError) unflagged.add(subscription.resourceId);
+    }
+    const keyOf = (location: WorkspaceSubscriptionLocation) =>
+      JSON.stringify([location.runtime, location.root, location.droneId ?? null]);
+    for (const [id, watch] of this.workspaceWatches) {
+      const location = wanted.get(id);
+      if (location && keyOf(location) === watch.key) continue;
+      watch.stop();
+      this.workspaceWatches.delete(id);
+    }
+    const fail = (id: string) => (error: unknown) =>
+      this.deps.log('warn', 'workspace file event failed', { workspace: id, error: errorMessage(error) });
+    const flag = (id: string, error: string | null) =>
+      this.deps.repository
+        .setResourceError('drone-hub', 'workspace', id, error, WORKSPACE_WATCH_ERROR_PREFIX)
+        .catch(fail(id));
+    for (const [id, watch] of this.workspaceWatches) {
+      // Subscribing again clears the error, though the workspace is still not watched.
+      if (watch.error && unflagged.has(id)) void flag(id, watch.error);
+    }
+    for (const [id, location] of wanted) {
+      if (this.workspaceWatches.has(id)) continue;
+      const entry = { key: keyOf(location), stop: () => {}, error: null as string | null };
+      this.workspaceWatches.set(id, entry);
+      entry.stop = watchWorkspace(location, {
+        // A watch stopped for a moved workspace can still report once; its replacement speaks for it now.
+        onChanges: (changes, omitted) => {
+          if (this.workspaceWatches.get(id) !== entry || (!changes.length && !omitted)) return;
+          this.deps.repository.appendEvent(workspaceFilesChangedEvent(location, changes, omitted)).catch(fail(id));
+        },
+        onLive: (live) => {
+          if (this.workspaceWatches.get(id) !== entry) return;
+          entry.error = live
+            ? null
+            : location.runtime === 'container'
+              ? `${WORKSPACE_WATCH_ERROR_PREFIX}: its folder is missing or too large, or its drone daemon cannot be reached or runs code too old to watch files (drones made before file subscriptions need their daemon upgraded). Changes made meanwhile are not reported.`
+              : `${WORKSPACE_WATCH_ERROR_PREFIX}: its folder is missing or too large to watch. Changes made meanwhile are not reported.`;
+          void flag(id, entry.error);
+        },
+      });
+    }
   }
 
   private logTickError(lane: string, error: unknown): void {
@@ -922,7 +1035,8 @@ export class ResourceSubscriptionService {
         subscription.resourceType === 'change_request' ||
         subscription.resourceType === 'question_request' ||
         subscription.resourceType === 'custom_event' ||
-        subscription.resourceType === 'channel'
+        subscription.resourceType === 'channel' ||
+        subscription.resourceType === 'workspace'
       )
         continue;
       if (subscription.resourceType === 'cron') {
@@ -1144,7 +1258,7 @@ export class ResourceSubscriptionService {
               deliveryId: item.deliveryId,
               error: 'subscriber no longer has access to the resource',
               // Turning off a member's read access means it must not see these messages, even later.
-              permanent: current.resourceType === 'channel',
+              permanent: current.resourceType === 'channel' || current.resourceType === 'workspace',
             });
             continue;
           }
@@ -1331,6 +1445,11 @@ function normalizeResource(
       resourceType,
       resourceId: normalizeChangeRequestSubscriptionId(resourceId),
     };
+  }
+  if (provider === 'drone-hub' && resourceType === 'workspace') {
+    const id = String(resourceId ?? '').trim();
+    if (!id) throw new Error('workspace ID is required (see list_workspaces)');
+    return { provider, resourceType, resourceId: id };
   }
   if (provider === 'github' && resourceType === 'repository') {
     return { provider, resourceType, resourceId: normalizeGithubRepositoryId(resourceId) };
@@ -1585,7 +1704,9 @@ function subscriptionPromptEvents(batch: ResourceSubscriptionBatch) {
     providerContent:
       item.event.resourceType === 'channel'
         ? channelEventContentForAgent(item.event.providerContent)
-        : item.event.providerContent,
+        : item.event.resourceType === 'workspace'
+          ? workspaceEventContentForSubscriber(item.event.providerContent, item.subscription.resourceConfig)
+          : item.event.providerContent,
   }));
 }
 

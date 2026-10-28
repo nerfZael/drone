@@ -1484,8 +1484,8 @@ function subscriptionSubscriber(context: McpToolRegistrationContext) {
 
 function mcpSubscription(value: any): any {
   if (!value || typeof value !== 'object') return value;
-  const { cursor: _cursor, subscriber: _subscriber, ...subscription } = value;
-  return subscription;
+  const { cursor: _cursor, subscriber: _subscriber, settleMs, ...subscription } = value;
+  return { ...subscription, settleSeconds: typeof settleMs === 'number' ? settleMs / 1_000 : null };
 }
 
 async function authorizeChatSubscriptionResource(
@@ -3837,18 +3837,36 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
   );
 
   const resourceEventSchema = z.enum(MCP_RESOURCE_SUBSCRIPTION_EVENTS);
+  const workspacePathsSchema = z
+    .array(z.string().min(1).max(500))
+    .max(50)
+    .optional()
+    .describe(
+      'Workspace subscriptions only: glob patterns relative to the workspace root (src/**/*.ts, docs/plan.md, *.md). A pattern without a slash matches names at any depth; a folder matches everything inside it. Omitted means every file.',
+    );
+  const settleSecondsSchema = z
+    .number()
+    .min(0)
+    .max(3_600)
+    .nullable()
+    .optional()
+    .describe(
+      "Quiet period for this subscription: its events are held until none has arrived for this many seconds, then delivered together; while they keep arriving they still go out after 4 times this long. Use it for bursts such as files being edited. Omitted keeps the subscription's current setting; null (the default for new subscriptions) uses the Hub's batch window, which delays each event by a fixed time.",
+    );
   server.registerTool(
     'subscribe_to_resource_events',
     {
       title: 'Subscribe to resource events',
       description:
-        'Subscribe this conversation to events. DroneHub chat IDs support chat.idle, chat.failed, and chat.questions_asked (the chat asked new questions with ask_questions; answer them with answer_questions or leave them for the user). Chat subscriptions also return idle, the current idle status; the subscription remains active for future events. If already idle, read_chat can retrieve its reply now. Native DroneHub change-request numbers support change_request.updated, change_request.merged, and change_request.closed. Chat idle subscriptions do not require target-drone read access; without it, delivery includes status only, not message content. Chat failure, chat question, and change-request subscriptions require read access to their target drone. GitHub owner/repository supports pull_request.opened, pull_request.comment.created, pull_request.merged, and pull_request.closed. GitHub owner/repository#number supports pull_request.comment.created, pull_request.merged, and pull_request.closed. GitHub resources are validated directly with the Hub GitHub identity and do not need to be registered in DroneHub. Delivery uses the global or per-event queued/ASAP setting in DroneHub. Cursors are managed by DroneHub.',
+        'Subscribe this conversation to events. DroneHub chat IDs support chat.idle, chat.failed, and chat.questions_asked (the chat asked new questions with ask_questions; answer them with answer_questions or leave them for the user). Chat subscriptions also return idle, the current idle status; the subscription remains active for future events. If already idle, read_chat can retrieve its reply now. Native DroneHub change-request numbers support change_request.updated, change_request.merged, and change_request.closed. Chat idle subscriptions do not require target-drone read access; without it, delivery includes status only, not message content. Chat failure, chat question, and change-request subscriptions require read access to their target drone. GitHub owner/repository supports pull_request.opened, pull_request.comment.created, pull_request.merged, and pull_request.closed. GitHub owner/repository#number supports pull_request.comment.created, pull_request.merged, and pull_request.closed. GitHub resources are validated directly with the Hub GitHub identity and do not need to be registered in DroneHub. DroneHub workspaces (resourceType workspace, resourceId a workspace id, name or link from list_workspaces this chat can read) support workspace.files_changed: each event lists the changed paths relative to the workspace root, marking removed ones; paths narrows it to glob patterns. Inside a git repository only files git does not ignore are reported. Changes this chat makes itself are reported too. Delivery uses the global or per-event queued/ASAP setting in DroneHub. Cursors are managed by DroneHub.',
       inputSchema: {
         provider: z.enum(['drone-hub', 'github']),
-        resourceType: z.enum(['chat', 'repository', 'pull_request', 'change_request']),
+        resourceType: z.enum(['chat', 'repository', 'pull_request', 'change_request', 'workspace']),
         resourceId: z.string(),
         events: z.array(resourceEventSchema).min(1),
         intent: z.string().optional(),
+        paths: workspacePathsSchema,
+        settleSeconds: settleSecondsSchema,
       },
     },
     async (args) => {
@@ -3948,7 +3966,7 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
     {
       title: 'Update resource subscription',
       description:
-        'Change the events or intent for a resource subscription owned by this conversation.',
+        'Change the events, intent, settle time or (for workspace subscriptions) path patterns of a resource subscription owned by this conversation. Works for every kind of subscription, including cron, custom-event and channel ones.',
       inputSchema: {
         subscriptionId: z.string(),
         events: z
@@ -3956,6 +3974,8 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
           .min(1)
           .optional(),
         intent: z.string().optional(),
+        paths: workspacePathsSchema,
+        settleSeconds: settleSecondsSchema,
       },
     },
     async (args) => {
@@ -3968,6 +3988,8 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
             subscriberChatId: subscriber.chatId,
             ...(args.events ? { events: args.events } : {}),
             ...(args.intent !== undefined ? { intent: args.intent } : {}),
+            ...(args.paths !== undefined ? { paths: args.paths } : {}),
+            ...(args.settleSeconds !== undefined ? { settleSeconds: args.settleSeconds } : {}),
           }),
         },
       );

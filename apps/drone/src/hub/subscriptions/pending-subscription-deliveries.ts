@@ -5,6 +5,7 @@ import type {
   ResourceSubscriptionSettings,
 } from './resource-subscription-types';
 import { subscriptionRunCapacitySql } from './subscription-run-capacity';
+import { deliveryReleaseAt, pendingWindowColumnsSql } from './subscription-settle';
 
 export type PendingSubscriptionDelivery = {
   id: string;
@@ -33,7 +34,7 @@ export function readPendingSubscriptionDeliveries(
         .prepare(
           `
     SELECT d.id, d.state, d.available_at, d.next_attempt_at, d.last_error,
-      s.subscriber_chat_id, s.status AS subscription_status,
+      s.subscriber_chat_id, s.status AS subscription_status, ${pendingWindowColumnsSql},
       e.resource_id, e.resource_type, e.event_type, e.summary,
       CASE WHEN ${subscriptionRunCapacitySql} THEN 1 ELSE 0 END AS has_capacity
     FROM subscription_deliveries d
@@ -74,13 +75,22 @@ export function readPendingSubscriptionDeliveries(
         resource_type: string;
         event_type: ResourceSubscriptionEventType;
         summary: string;
+        settle_ms: number | null;
+        first_pending_at: string | null;
+        last_pending_at: string | null;
         has_capacity: number;
       }>,
   );
   return {
     serverNow: now.toISOString(),
     deliveries: rows.map((row) => {
-      const batchAt = Date.parse(row.available_at) + settings.batchWindowMs;
+      const batchAt = deliveryReleaseAt({
+        availableAt: row.available_at,
+        batchWindowMs: settings.batchWindowMs,
+        settleMs: row.settle_ms,
+        firstPendingAt: row.first_pending_at,
+        lastPendingAt: row.last_pending_at,
+      });
       const retryAt = Date.parse(row.next_attempt_at);
       const releaseAt = Math.max(batchAt, retryAt);
       const status: PendingSubscriptionDelivery['status'] =

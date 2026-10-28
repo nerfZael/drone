@@ -10,6 +10,7 @@ import {
   streamDirectoryEvents,
   streamFileEvents,
   streamRepoEvents,
+  streamTreeEvents,
 } from './daemon-file-events';
 
 export const DAEMON_JSON_MAX_BYTES = 8 * 1024 * 1024;
@@ -619,6 +620,11 @@ export async function handleDaemonWorkspaceRequest(input: {
 
   if (pathname === '/v1/workspace/repo-events' && method === 'GET') {
     streamRepoEvents({ req, res, repoPath: requiredAbsolutePath(url.searchParams.get('path')) });
+    return true;
+  }
+
+  if (pathname === '/v1/workspace/tree-events' && method === 'GET') {
+    streamTreeEvents({ req, res, root: requiredAbsolutePath(url.searchParams.get('path')) });
     return true;
   }
 

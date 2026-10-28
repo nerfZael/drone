@@ -256,6 +256,7 @@ export function eventNotificationResourceTypeLabel(resourceTypeRaw: unknown): st
   if (resourceType === 'question_request') return 'Questions';
   if (resourceType === 'custom_event') return 'Custom event';
   if (resourceType === 'channel') return 'Channel';
+  if (resourceType === 'workspace') return 'Workspace';
   return resourceType.replace(/_/g, ' ') || 'Resource';
 }
 
@@ -277,6 +278,7 @@ export function eventNotificationEventLabel(eventTypeRaw: unknown): string {
     'custom.emitted': 'Custom event emitted',
     'channel.message': 'Channel message',
     'channel.mention': 'Channel mention',
+    'workspace.files_changed': 'Files changed',
   };
   return (
     labels[eventType] ||

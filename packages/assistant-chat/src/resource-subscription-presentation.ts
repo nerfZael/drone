@@ -11,7 +11,8 @@ export type PresentedChatResourceSubscription = {
     | 'cron'
     | 'question_request'
     | 'custom_event'
-    | 'channel';
+    | 'channel'
+    | 'workspace';
   resourceId: string;
   resourceLabel: string;
   resourceDroneId?: string;
@@ -84,6 +85,9 @@ export function presentedChatSubscriptionResourceLabel(
   if (subscription.resourceType === 'channel') {
     return `Channel · ${subscription.resourceLabel || 'Channel'}`;
   }
+  if (subscription.resourceType === 'workspace') {
+    return `Workspace · ${subscription.resourceLabel || subscription.resourceId}`;
+  }
   if (subscription.resourceType === 'question_request') {
     return `Questions · ${subscription.resourceLabel || 'Awaiting answers'}`;
   }
@@ -119,7 +123,9 @@ export function presentedChatSubscriptionSummary(
           ? subscription.resourceLabel || `#${subscription.resourceId}`
           : subscription.resourceType === 'channel'
             ? subscription.resourceLabel || 'Channel'
-            : subscription.resourceId;
+            : subscription.resourceType === 'workspace'
+              ? subscription.resourceLabel || subscription.resourceId
+              : subscription.resourceId;
   return [events, resource].filter(Boolean).join(' · ');
 }
 
@@ -189,7 +195,8 @@ function presentedResourceType(raw: unknown): PresentedChatResourceSubscription[
     value === 'cron' ||
     value === 'question_request' ||
     value === 'custom_event' ||
-    value === 'channel'
+    value === 'channel' ||
+    value === 'workspace'
   ) {
     return value;
   }

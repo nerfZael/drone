@@ -79,6 +79,11 @@ export class AgentChatWorkspaces {
     return this.service(chat).catalog(deviceId);
   }
 
+  /** True for a native chat, whose workspaces live on its assistant thread rather than here. */
+  async isNative(chat: AgentChat): Promise<boolean> {
+    return (await this.store.native?.(chat)) ?? false;
+  }
+
   save(chat: AgentChat, value: unknown, revision: string): Promise<ChatWorkspaceCatalog> {
     return this.service(chat).save(value, revision);
   }

@@ -4,6 +4,7 @@ import type http from 'node:http';
 import path from 'node:path';
 
 import { watchRepository } from './repo-watch';
+import { watchWorkspaceFiles } from './workspace-file-watch';
 
 const CHANGE_SETTLE_MS = 40;
 const KEEPALIVE_MS = 15_000;
@@ -257,6 +258,24 @@ export function streamRepoEvents(input: {
   send('ready', {});
   stopWatching = watchRepository(input.repoPath, {
     onChange: () => send('changed', {}),
+    onLive: (live) => send('live', { live }),
+  });
+}
+
+/**
+ * GET /v1/workspace/tree-events?path= as server-sent events: `ready`, `live` with whether the folder's watches are
+ * in place, and `changed` with `{ changes, omitted }`: the paths (relative to the folder) that changed.
+ */
+export function streamTreeEvents(input: {
+  req: http.IncomingMessage;
+  res: http.ServerResponse;
+  root: string;
+}): void {
+  let stopWatching: () => void = () => undefined;
+  const send = openEventStream(input.req, input.res, () => stopWatching());
+  send('ready', {});
+  stopWatching = watchWorkspaceFiles(input.root, {
+    onChanges: (changes, omitted) => send('changed', { changes, omitted }),
     onLive: (live) => send('live', { live }),
   });
 }

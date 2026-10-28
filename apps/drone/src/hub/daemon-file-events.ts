@@ -227,3 +227,33 @@ export function subscribeDaemonRepoEvents(
     () => listener.onLive(false),
   );
 }
+
+/**
+ * Follows the files of a container folder through its drone's daemon. `onChanges` gets the changed paths, relative
+ * to the folder. `onLive(false)` means changes can go unseen for now: the daemon could not place its watches, is too
+ * old to have them, or cannot be reached. Changes made while disconnected are not reported.
+ */
+export function subscribeDaemonTreeEvents(
+  deps: DaemonFileEventsDependencies,
+  root: string,
+  listener: {
+    onChanges: (changes: Array<{ path: string; removed?: true }>, omitted: number) => void;
+    onLive: (live: boolean) => void;
+  },
+): () => void {
+  const path = `/v1/workspace/tree-events?path=${encodeURIComponent(root)}`;
+  return followDaemonEvents(
+    deps,
+    () => ({ path, method: 'GET' }),
+    (event, data) => {
+      if (event === 'live') listener.onLive(data?.live === true);
+      else if (event === 'changed' && Array.isArray(data?.changes)) {
+        const changes = data.changes
+          .filter((item: any) => typeof item?.path === 'string' && item.path)
+          .map((item: any) => (item.removed === true ? { path: item.path, removed: true as const } : { path: item.path }));
+        listener.onChanges(changes, Number.isFinite(data?.omitted) ? Number(data.omitted) : 0);
+      }
+    },
+    () => listener.onLive(false),
+  );
+}

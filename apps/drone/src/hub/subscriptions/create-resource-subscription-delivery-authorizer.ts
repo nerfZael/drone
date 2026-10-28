@@ -8,6 +8,8 @@ export function createResourceSubscriptionDeliveryAuthorizer(deps: {
   resolveChangeRequest?: (requestNumber: number) => ChangeRequestSubscriptionTarget | null;
   /** Channel events reach members whose read access is on; drone read scopes do not apply. */
   canReadChannel?: (channelId: string, chatId: string) => boolean;
+  /** Workspace events reach chats that may still read the workspace; drone read scopes do not apply. */
+  canReadWorkspace?: (subscription: ResourceSubscription, subscriber: ChatResourceLocation) => Promise<boolean>;
   loadRegistry: () => Promise<any>;
 }) {
   return async (
@@ -17,6 +19,9 @@ export function createResourceSubscriptionDeliveryAuthorizer(deps: {
   ): Promise<boolean> => {
     if (subscription.provider === 'drone-hub' && subscription.resourceType === 'channel') {
       return Boolean(deps.canReadChannel?.(subscription.resourceId, subscriber.chatId));
+    }
+    if (subscription.provider === 'drone-hub' && subscription.resourceType === 'workspace') {
+      return (await deps.canReadWorkspace?.(subscription, subscriber)) ?? false;
     }
     const registry = await deps.loadRegistry();
     const canReadDrone = sourceDroneReader(registry, subscriber);
