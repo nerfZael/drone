@@ -70,10 +70,25 @@ function ensureSource(): void {
   source.onerror = () => notifyConnected(false, true);
 }
 
+/**
+ * The Hub sends registry and chat snapshots only when a stream connects. A subscriber that
+ * builds its state from them and joins an already connected stream (the local view mounting
+ * again after showing another device) reconnects so it gets a snapshot to apply deltas to.
+ */
+function restartConnectedSource(): void {
+  if (!source || !connected) return;
+  source.close();
+  source = null;
+  ensureSource();
+}
+
 export function subscribeDesktopEvents(input: {
   handlers: Partial<Record<DesktopEventName, DesktopEventHandler>>;
   onConnectedChange?: ConnectionHandler;
+  /** Needs the snapshots the Hub sends when a stream connects. */
+  needsSnapshot?: boolean;
 }): () => void {
+  if (input.needsSnapshot) restartConnectedSource();
   for (const [eventName, handler] of Object.entries(input.handlers) as Array<
     [DesktopEventName, DesktopEventHandler]
   >) {

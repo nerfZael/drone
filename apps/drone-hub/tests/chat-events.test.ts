@@ -69,4 +69,22 @@ describe('Drone chat events', () => {
     registryUnsubscribe();
     expect(FakeEventSource.latest?.closed).toBe(true);
   });
+
+  test('reconnects for a subscriber that needs snapshots only once the shared stream is connected', () => {
+    (globalThis as any).window = { EventSource: FakeEventSource };
+    const chatUnsubscribe = subscribeDroneChatEvents({ onDelta: () => {} });
+    // Still connecting: the snapshots are on their way.
+    const early = subscribeDesktopEvents({ handlers: { registry_snapshot: () => {} }, needsSnapshot: true });
+    expect(FakeEventSource.instances).toHaveLength(1);
+    early();
+
+    FakeEventSource.latest?.emit('connected', {});
+    const late = subscribeDesktopEvents({ handlers: { registry_snapshot: () => {} }, needsSnapshot: true });
+    expect(FakeEventSource.instances).toHaveLength(2);
+    expect(FakeEventSource.instances[0]?.closed).toBe(true);
+    expect(FakeEventSource.latest?.closed).toBe(false);
+    late();
+    chatUnsubscribe();
+    expect(FakeEventSource.latest?.closed).toBe(true);
+  });
 });

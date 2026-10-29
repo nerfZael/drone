@@ -355,7 +355,8 @@ export function useDroneRegistryEvents(enabled = true): {
               : nextGroups,
           );
         }
-        setValue((prev) => applyDroneDelta(prev, data));
+        // A delta only lists changed drones; without a snapshot under it the list would be partial.
+        setValue((prev) => (prev ? applyDroneDelta(prev, data) : prev));
         setConnected(true);
         setError(null);
       } catch (e: any) {
@@ -383,6 +384,7 @@ export function useDroneRegistryEvents(enabled = true): {
         registry_stream_error: handleStreamError,
       },
       onConnectedChange: markConnection,
+      needsSnapshot: true,
     });
 
     return () => {
