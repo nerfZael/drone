@@ -43,13 +43,24 @@ mock.module('react-diff-view', () => ({
     children,
     hunks,
     tokens,
+    widgets,
   }: {
     children: (hunks: ReturnType<typeof makeParsedFile>['hunks']) => React.ReactNode;
     hunks: ReturnType<typeof makeParsedFile>['hunks'];
     tokens: unknown;
-  }) => React.createElement('section', { 'data-tokenized': tokens ? 'yes' : 'no' }, children(hunks)),
+    widgets?: Record<string, React.ReactNode>;
+  }) =>
+    React.createElement(
+      'section',
+      { 'data-tokenized': tokens ? 'yes' : 'no' },
+      children(hunks),
+      ...Object.entries(widgets ?? {}).map(([key, node]) => React.createElement('aside', { key, 'data-widget': key }, node)),
+    ),
   Hunk: ({ hunk }: { hunk: ReturnType<typeof makeParsedFile>['hunks'][number] }) =>
     React.createElement('pre', { 'data-hunk': 'true' }, hunk.changes.map((change) => change.content).join('\n')),
+  computeNewLineNumber: (change: { isDelete?: boolean; lineNumber: number }) => (change.isDelete ? -1 : change.lineNumber),
+  computeOldLineNumber: (change: { isInsert?: boolean; lineNumber: number }) => (change.isInsert ? -1 : change.lineNumber),
+  getChangeKey: (change: { type: string; lineNumber: number }) => `${change.type}-${change.lineNumber}`,
   expandFromRawCode: (hunks: ReturnType<typeof makeParsedFile>['hunks']) => hunks,
   getCollapsedLinesCountBetween: (previous: ReturnType<typeof makeParsedFile>['hunks'][number], next: ReturnType<typeof makeParsedFile>['hunks'][number]) =>
     Math.max(0, next.oldStart - (previous.oldStart + previous.oldLines)),
@@ -87,6 +98,25 @@ describe('DiffBlock', () => {
     expect(html).toContain('data-tokenized="yes"');
     expect(html).toContain('+const value1 = 2;');
     expect(tokenizeCalls).toBe(1);
+  });
+
+  test('comment threads render under their line, or above the diff when no hunk shows it', () => {
+    const html = renderDiffBlock({
+      comments: {
+        header: React.createElement('p', null, 'file header'),
+        threads: [
+          { key: 'shown', side: 'new', endLine: 21, node: React.createElement('p', null, 'thread on 21') },
+          { key: 'hidden', side: 'new', endLine: 90, node: React.createElement('p', null, 'thread on 90') },
+        ],
+        draft: null,
+        renderDraft: () => null,
+        onStartComment: () => {},
+      },
+    });
+
+    expect(html).toContain('file header');
+    expect(html).toMatch(/data-widget="insert-21"><div class="dh-diff-comment-widget"><p>thread on 21/);
+    expect(html).toMatch(/On lines outside the shown diff<\/div><p>thread on 90/);
   });
 
   test('very large diff renders without tokenization', () => {

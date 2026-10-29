@@ -7,6 +7,10 @@ export const CHANGE_REQUEST_MANAGE_TOOL_NAMES = [
 export const CHANGE_REQUEST_PUBLIC_UPDATE_TOOL_NAMES = [
   'update_change_request',
   'update_change_request_from_review',
+  'comment_on_change_request',
+  'resolve_change_request_thread',
+  'edit_change_request_comment',
+  'delete_change_request_comment',
 ] as const;
 
 /** Commit or stage into a checkout; the Hub checks the chat's write access to that checkout. */
@@ -25,6 +29,7 @@ export const CHANGE_REQUEST_PUBLIC_REVIEW_TOOL_NAMES = [
   'get_change_request_diff',
   'prepare_change_request_review',
   'list_repository_checkouts',
+  'list_change_request_comments',
 ] as const;
 
 export const CHANGE_REQUEST_MCP_TOOL_NAMES = [

@@ -179,6 +179,32 @@ export class MemoryChangeRequestRepository implements ChangeRequestRepository {
     return structuredClone(updated);
   }
 
+  async insertComment(): Promise<void> {}
+
+  listThreads(): [] {
+    return [];
+  }
+
+  listComments(): [] {
+    return [];
+  }
+
+  getComment(): null {
+    return null;
+  }
+
+  getThread(): null {
+    return null;
+  }
+
+  async updateComment(): Promise<void> {}
+
+  async setThreadResolved(): Promise<void> {}
+
+  commentCounts() {
+    return { openThreads: 0, comments: 0, updatedAt: null };
+  }
+
   private storeRevision(id: string, revision: ChangeRequestRevisionInsert): void {
     const revisions = this.revisions.get(id) ?? new Map<number, ChangeRequestRevisionRecord>();
     revisions.set(revision.number, { ...structuredClone(revision), requestId: id });

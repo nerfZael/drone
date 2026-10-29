@@ -673,3 +673,88 @@ test('a host checkout named through a symlink still works', async () => {
     await f.close();
   }
 });
+
+test('comments: anchors, threads that move or go outdated across revisions, and author-only edits', async () => {
+  const f = await fixture();
+  try {
+    await git(f.alpha, 'checkout', '-q', '-b', 'feature', 'origin/main');
+    const lines = Array.from({ length: 10 }, (_, index) => `line ${index + 1}`);
+    await commitFile(f.alpha, 'src/notes.txt', `${lines.join('\n')}\n`);
+    await commitFile(f.alpha, 'src/app.txt', 'one\nTWO\nthree\n');
+    await f.service.create({ droneRef: 'alpha', title: 'Commented', actor: chatActor });
+    const reviewer: ChangeRequestActor = { kind: 'chat', id: 'chat-reviewer', label: 'beta/default' };
+
+    const requestThread = await f.service.addComment(1, { body: 'Looks good overall.' }, reviewer);
+    assert.deepEqual(requestThread.thread.anchor, { kind: 'request' });
+    const fileThread = await f.service.addComment(1, { body: 'Why this file?', path: 'src/app.txt' }, reviewer);
+    assert.equal(fileThread.thread.position.status, 'current');
+    const moving = await f.service.addComment(
+      1,
+      { body: 'Rename line 8.', path: 'src/notes.txt', startLine: 8, endLine: 8 },
+      reviewer,
+    );
+    assert.equal((moving.thread.anchor as any).excerpt, 'line 8');
+    const touched = await f.service.addComment(
+      1,
+      { body: 'Lines 2-3 need work.', path: 'src/notes.txt', startLine: 2, endLine: 3 },
+      reviewer,
+    );
+    await assert.rejects(
+      f.service.addComment(1, { body: 'x', path: 'README.md' }, reviewer),
+      (error: any) => error.code === 'comment_path_unchanged',
+    );
+    await assert.rejects(
+      f.service.addComment(1, { body: 'x', path: 'src/notes.txt', startLine: 40 }, reviewer),
+      (error: any) => error.code === 'comment_line_out_of_range',
+    );
+    await assert.rejects(
+      f.service.addComment(1, { body: 'x', path: 'src/notes.txt', side: 'old', startLine: 1 }, reviewer),
+      (error: any) => error.code === 'comment_side_missing',
+    );
+
+    const reply = await f.service.addComment(1, { body: 'Done.', replyTo: touched.thread.threadId }, chatActor);
+    assert.equal(reply.thread.comments.length, 2);
+    await f.service.resolveThread(1, touched.thread.threadId, true, chatActor);
+    let view = await f.service.get(1);
+    assert.equal(view.openThreadCount, 3);
+    assert.equal(view.commentCount, 5);
+
+    // Revision 2 edits line 2 and inserts a line at the top: the 2-3 thread is outdated, line 8 moves to 9.
+    const changed = ['inserted', ...lines];
+    changed[2] = 'line 2 changed';
+    await commitFile(f.alpha, 'src/notes.txt', `${changed.join('\n')}\n`);
+    await f.service.update(1, { refreshSnapshot: true, actor: chatActor });
+    const threads = await f.service.listComments(1);
+    const byId = new Map(threads.map((thread) => [thread.threadId, thread]));
+    assert.deepEqual(byId.get(moving.thread.threadId)!.position, { status: 'current', startLine: 9, endLine: 9 });
+    assert.deepEqual(byId.get(touched.thread.threadId)!.position, { status: 'outdated', reason: 'lines_changed' });
+    assert.equal(byId.get(touched.thread.threadId)!.resolved, true);
+    assert.equal(byId.get(fileThread.thread.threadId)!.position.status, 'current');
+    // Viewed on revision 1, the thread is where it was written.
+    const onFirst = await f.service.listComments(1, { revision: 1 });
+    assert.deepEqual(onFirst.find((thread) => thread.threadId === moving.thread.threadId)!.position, {
+      status: 'current',
+      startLine: 8,
+      endLine: 8,
+    });
+    assert.equal((await f.service.listComments(1, { includeOutdated: false })).length, 3);
+
+    await assert.rejects(
+      f.service.editComment(1, moving.thread.threadId, 'hijacked', chatActor),
+      (error: any) => error.code === 'comment_not_author',
+    );
+    await f.service.editComment(1, moving.thread.threadId, 'Rename line 9.', reviewer);
+    await f.service.deleteComment(1, requestThread.thread.threadId, reviewer);
+    const after = (await f.service.listComments(1)).find((thread) => thread.threadId === requestThread.thread.threadId)!;
+    assert.equal(after.comments[0]!.deleted, true);
+    assert.equal(after.comments[0]!.body, '');
+    view = await f.service.get(1);
+    assert.equal(view.commentCount, 4);
+
+    // Closed requests still take comments.
+    await f.service.close(1);
+    await f.service.addComment(1, { body: 'Post-mortem note.' }, reviewer);
+  } finally {
+    await f.close();
+  }
+});

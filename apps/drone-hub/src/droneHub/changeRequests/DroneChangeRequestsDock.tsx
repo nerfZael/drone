@@ -116,6 +116,11 @@ export function DroneChangeRequestsDock({
             {!request.destinationExists && request.status === 'open' ? (
               <span className="text-9 text-[var(--accent)]">New branch</span>
             ) : null}
+            {request.openThreadCount > 0 ? (
+              <span className="text-9 text-[var(--muted)]" title="Unresolved comment threads">
+                {request.openThreadCount} open {request.openThreadCount === 1 ? 'thread' : 'threads'}
+              </span>
+            ) : null}
           </>
         ),
         selectionDisabled: request.status !== 'open',

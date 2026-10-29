@@ -14,8 +14,11 @@ import {
   type ChangeRequestDomainEventType,
 } from './change-request-events';
 import { appendChangeRequestOutboxEvent, CHANGE_REQUEST_OUTBOX_TOPIC } from './change-request-outbox';
+import type { ChangeRequestCommentEventDetail } from './change-request-events';
 import type {
   ChangeRequestActor,
+  ChangeRequestComment,
+  ChangeRequestCommentAnchor,
   ChangeRequestDestination,
   ChangeRequestGithubMirrorRecord,
   ChangeRequestLanding,
@@ -124,6 +127,20 @@ export type ChangeRequestStoredPolicy = {
   deployKey: { privateKeyPath: string; publicKey: string; createdAt: string } | null;
 };
 
+export type ChangeRequestThreadRecord = {
+  threadId: string;
+  requestId: string;
+  revision: number;
+  anchor: ChangeRequestCommentAnchor;
+  resolved: boolean;
+  resolvedBy: ChangeRequestActor | null;
+  resolvedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ChangeRequestCommentRecord = ChangeRequestComment & { requestId: string };
+
 export type ChangeRequestInsert = Omit<ChangeRequestRecord, 'number' | 'stateVersion'>;
 export type ChangeRequestRevisionInsert = Omit<ChangeRequestRevisionRecord, 'requestId'>;
 export type ChangeRequestLandingRecord = ChangeRequestLanding & { requestId: string };
@@ -190,6 +207,27 @@ export interface ChangeRequestRepository {
     eventType: Exclude<ChangeRequestDomainEventType, 'change_request.created'>,
     occurredAt: string,
   ): Promise<ChangeRequestRecord>;
+  /**
+   * Adds a comment, and its thread when it starts one, and queues its
+   * change_request.comment.created event. Comments don't bump the request's state version.
+   */
+  insertComment(input: {
+    thread: Omit<ChangeRequestThreadRecord, 'resolved' | 'resolvedBy' | 'resolvedAt' | 'updatedAt'> | null;
+    comment: ChangeRequestCommentRecord;
+  }): Promise<void>;
+  listThreads(requestId: string): ChangeRequestThreadRecord[];
+  listComments(requestId: string): ChangeRequestCommentRecord[];
+  getComment(id: string): ChangeRequestCommentRecord | null;
+  getThread(threadId: string): ChangeRequestThreadRecord | null;
+  /** Edits or deletes a comment (deleting keeps editedAt) and queues change_request.comments.changed. */
+  updateComment(id: string, patch: { body: string; at: string; deleted?: boolean }): Promise<void>;
+  /** Resolves or reopens a thread and queues change_request.comments.changed. */
+  setThreadResolved(
+    threadId: string,
+    input: { resolved: boolean; actor: ChangeRequestActor; at: string },
+  ): Promise<void>;
+  /** Open threads, live comments, and when any thread last changed. */
+  commentCounts(requestId: string): { openThreads: number; comments: number; updatedAt: string | null };
 }
 
 /**
@@ -344,7 +382,97 @@ const CHANGE_REQUEST_MIGRATIONS: readonly HubDatabaseMigration[] = [
       `);
     },
   },
+  {
+    version: 9,
+    name: 'change request comments',
+    migrate(connection) {
+      connection.exec(`
+        CREATE TABLE change_request_threads (
+          id TEXT PRIMARY KEY,
+          request_id TEXT NOT NULL,
+          revision INTEGER NOT NULL CHECK (revision > 0),
+          anchor_json TEXT NOT NULL,
+          resolved INTEGER NOT NULL DEFAULT 0 CHECK (resolved IN (0, 1)),
+          resolved_by_json TEXT,
+          resolved_at TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (request_id) REFERENCES change_requests(id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_change_request_threads_request
+          ON change_request_threads (request_id, created_at);
+
+        CREATE TABLE change_request_comments (
+          id TEXT PRIMARY KEY,
+          request_id TEXT NOT NULL,
+          thread_id TEXT NOT NULL,
+          reply_to TEXT,
+          body TEXT NOT NULL,
+          author_json TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          edited_at TEXT,
+          deleted INTEGER NOT NULL DEFAULT 0 CHECK (deleted IN (0, 1)),
+          FOREIGN KEY (request_id) REFERENCES change_requests(id) ON DELETE CASCADE,
+          FOREIGN KEY (thread_id) REFERENCES change_request_threads(id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_change_request_comments_thread
+          ON change_request_comments (thread_id, created_at);
+      `);
+    },
+  },
 ];
+
+type ChangeRequestThreadRow = {
+  id: string;
+  request_id: string;
+  revision: number;
+  anchor_json: string;
+  resolved: number;
+  resolved_by_json: string | null;
+  resolved_at: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+type ChangeRequestCommentRow = {
+  id: string;
+  request_id: string;
+  thread_id: string;
+  reply_to: string | null;
+  body: string;
+  author_json: string;
+  created_at: string;
+  edited_at: string | null;
+  deleted: number;
+};
+
+function threadRecord(row: ChangeRequestThreadRow): ChangeRequestThreadRecord {
+  return {
+    threadId: row.id,
+    requestId: row.request_id,
+    revision: row.revision,
+    anchor: parseJson<ChangeRequestCommentAnchor>(row.anchor_json, { kind: 'request' }),
+    resolved: row.resolved === 1,
+    resolvedBy: parseActor(row.resolved_by_json),
+    resolvedAt: row.resolved_at,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function commentRecord(row: ChangeRequestCommentRow): ChangeRequestCommentRecord {
+  return {
+    id: row.id,
+    requestId: row.request_id,
+    threadId: row.thread_id,
+    replyTo: row.reply_to,
+    body: row.deleted === 1 ? '' : row.body,
+    author: parseActor(row.author_json) ?? UNKNOWN_ACTOR,
+    createdAt: row.created_at,
+    editedAt: row.edited_at,
+    deleted: row.deleted === 1,
+  };
+}
 
 function deleteIfTableExists(
   connection: HubDatabaseConnection,
@@ -925,6 +1053,173 @@ export class SqliteChangeRequestRepository implements ChangeRequestRepository {
       const next = this.readRow(connection, id)!;
       appendChangeRequestOutboxEvent(connection, createChangeRequestDomainEvent(next, eventType, occurredAt));
       return next;
+    });
+  }
+
+  async insertComment(input: {
+    thread: Omit<ChangeRequestThreadRecord, 'resolved' | 'resolvedBy' | 'resolvedAt' | 'updatedAt'> | null;
+    comment: ChangeRequestCommentRecord;
+  }): Promise<void> {
+    await this.database.writeTransaction('insert change request comment', (connection) => {
+      const { comment } = input;
+      if (input.thread) {
+        connection
+          .prepare(
+            `INSERT INTO change_request_threads (id, request_id, revision, anchor_json, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+          )
+          .run(
+            input.thread.threadId,
+            input.thread.requestId,
+            input.thread.revision,
+            JSON.stringify(input.thread.anchor),
+            input.thread.createdAt,
+            input.thread.createdAt,
+          );
+      } else {
+        connection
+          .prepare('UPDATE change_request_threads SET updated_at = ? WHERE id = ?')
+          .run(comment.createdAt, comment.threadId);
+      }
+      connection
+        .prepare(
+          `INSERT INTO change_request_comments (
+             id, request_id, thread_id, reply_to, body, author_json, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          comment.id,
+          comment.requestId,
+          comment.threadId,
+          comment.replyTo,
+          comment.body,
+          JSON.stringify(comment.author),
+          comment.createdAt,
+        );
+      const request = this.readRow(connection, comment.requestId);
+      const thread = connection
+        .prepare('SELECT * FROM change_request_threads WHERE id = ?')
+        .get(comment.threadId) as ChangeRequestThreadRow | undefined;
+      if (!request || !thread) throw new Error('unknown change request comment thread');
+      const detail: ChangeRequestCommentEventDetail = {
+        commentId: comment.id,
+        threadId: comment.threadId,
+        replyTo: comment.replyTo,
+        revision: thread.revision,
+        anchor: threadRecord(thread).anchor,
+        body: comment.body,
+        author: comment.author,
+      };
+      appendChangeRequestOutboxEvent(connection, {
+        ...createChangeRequestDomainEvent(request, 'change_request.comment.created', comment.createdAt),
+        comment: detail,
+      });
+    });
+  }
+
+  listThreads(requestId: string): ChangeRequestThreadRecord[] {
+    return this.database.read((connection) =>
+      (
+        connection
+          .prepare('SELECT * FROM change_request_threads WHERE request_id = ? ORDER BY created_at, id')
+          .all(requestId) as ChangeRequestThreadRow[]
+      ).map(threadRecord),
+    );
+  }
+
+  listComments(requestId: string): ChangeRequestCommentRecord[] {
+    return this.database.read((connection) =>
+      (
+        connection
+          .prepare('SELECT * FROM change_request_comments WHERE request_id = ? ORDER BY created_at, id')
+          .all(requestId) as ChangeRequestCommentRow[]
+      ).map(commentRecord),
+    );
+  }
+
+  getComment(id: string): ChangeRequestCommentRecord | null {
+    return this.database.read((connection) => {
+      const row = connection.prepare('SELECT * FROM change_request_comments WHERE id = ?').get(id) as
+        | ChangeRequestCommentRow
+        | undefined;
+      return row ? commentRecord(row) : null;
+    });
+  }
+
+  getThread(threadId: string): ChangeRequestThreadRecord | null {
+    return this.database.read((connection) => {
+      const row = connection.prepare('SELECT * FROM change_request_threads WHERE id = ?').get(threadId) as
+        | ChangeRequestThreadRow
+        | undefined;
+      return row ? threadRecord(row) : null;
+    });
+  }
+
+  async updateComment(id: string, patch: { body: string; at: string; deleted?: boolean }): Promise<void> {
+    await this.database.writeTransaction('update change request comment', (connection) => {
+      connection
+        .prepare(
+          `UPDATE change_request_comments
+           SET body = ?, edited_at = CASE WHEN ? THEN edited_at ELSE ? END, deleted = CASE WHEN ? THEN 1 ELSE deleted END
+           WHERE id = ?`,
+        )
+        .run(patch.body, patch.deleted ? 1 : 0, patch.at, patch.deleted ? 1 : 0, id);
+      const row = connection
+        .prepare('SELECT request_id, thread_id FROM change_request_comments WHERE id = ?')
+        .get(id) as { request_id: string; thread_id: string } | undefined;
+      if (row) this.touchThread(connection, row.request_id, row.thread_id, patch.at);
+    });
+  }
+
+  async setThreadResolved(
+    threadId: string,
+    input: { resolved: boolean; actor: ChangeRequestActor; at: string },
+  ): Promise<void> {
+    await this.database.writeTransaction('resolve change request thread', (connection) => {
+      connection
+        .prepare(
+          `UPDATE change_request_threads
+           SET resolved = ?, resolved_by_json = ?, resolved_at = ?, updated_at = ?
+           WHERE id = ?`,
+        )
+        .run(
+          input.resolved ? 1 : 0,
+          input.resolved ? JSON.stringify(input.actor) : null,
+          input.resolved ? input.at : null,
+          input.at,
+          threadId,
+        );
+      const row = connection.prepare('SELECT request_id FROM change_request_threads WHERE id = ?').get(threadId) as
+        | { request_id: string }
+        | undefined;
+      if (row) this.touchThread(connection, row.request_id, threadId, input.at);
+    });
+  }
+
+  /** Marks a thread changed and tells open views to reload; subscriptions never see this event. */
+  private touchThread(connection: HubDatabaseConnection, requestId: string, threadId: string, at: string): void {
+    connection.prepare('UPDATE change_request_threads SET updated_at = ? WHERE id = ?').run(at, threadId);
+    const request = this.readRow(connection, requestId);
+    if (request) {
+      appendChangeRequestOutboxEvent(
+        connection,
+        createChangeRequestDomainEvent(request, 'change_request.comments.changed', at),
+      );
+    }
+  }
+
+  commentCounts(requestId: string): { openThreads: number; comments: number; updatedAt: string | null } {
+    return this.database.read((connection) => {
+      const threads = connection
+        .prepare(
+          `SELECT COALESCE(SUM(resolved = 0), 0) AS open, MAX(updated_at) AS updatedAt
+           FROM change_request_threads WHERE request_id = ?`,
+        )
+        .get(requestId) as { open: number; updatedAt: string | null };
+      const comments = connection
+        .prepare('SELECT COUNT(*) AS count FROM change_request_comments WHERE request_id = ? AND deleted = 0')
+        .get(requestId) as { count: number };
+      return { openThreads: threads.open, comments: comments.count, updatedAt: threads.updatedAt };
     });
   }
 

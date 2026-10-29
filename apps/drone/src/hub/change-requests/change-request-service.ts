@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 
 import { ChangeRequestCapture } from './change-request-capture';
+import { ChangeRequestComments } from './change-request-comments';
 import {
   ChangeRequestCheckouts,
   checkoutId,
@@ -36,6 +37,7 @@ import type {
   ChangeRequestChanges,
   ChangeRequestCheckoutRef,
   ChangeRequestCheckoutView,
+  ChangeRequestCommentInput,
   ChangeRequestCreateInput,
   ChangeRequestDestination,
   ChangeRequestFileChange,
@@ -48,6 +50,7 @@ import type {
   ChangeRequestRevisionView,
   ChangeRequestSourceCommit,
   ChangeRequestStatus,
+  ChangeRequestThreadView,
   ChangeRequestUpdateInput,
   ChangeRequestView,
 } from './change-request-types';
@@ -70,12 +73,6 @@ export type ChangeRequestServiceDependencies = ChangeRequestCheckoutDependencies
     ) => Promise<boolean>;
     /** Starts a stopped drone and waits until commands can run in it. */
     startDrone?: (droneId: string) => Promise<void>;
-    notifyCheckoutChanged?: (input: {
-      checkout: ChangeRequestCheckoutRef;
-      requestNumber: number;
-      branch: string;
-      changedFiles: string[];
-    }) => Promise<void>;
     githubMirrorLifecycle?: {
       syncAfterNativeUpdate: (record: ChangeRequestRecord) => Promise<void>;
       closeAfterNativeCompletion: (record: ChangeRequestRecord) => Promise<void>;
@@ -139,6 +136,7 @@ export class ChangeRequestService {
   private readonly capture: ChangeRequestCapture;
   private readonly landing: ChangeRequestLandingService;
   private readonly reviewWorkspaceService: ChangeRequestReviewWorkspaceService;
+  private readonly comments: ChangeRequestComments;
   private readonly assessmentCache = new Map<string, { conflicted: boolean; conflictFiles: string[] }>();
   private readonly lineStatsCache = new Map<string, ChangeRequestLineStats | null>();
 
@@ -169,7 +167,6 @@ export class ChangeRequestService {
       runHostCommand: deps.runHostCommand,
       storagePath: deps.storagePath,
       now: deps.now,
-      notifyCheckoutChanged: deps.notifyCheckoutChanged,
     });
     this.reviewWorkspaceService = new ChangeRequestReviewWorkspaceService({
       ...deps,
@@ -180,6 +177,11 @@ export class ChangeRequestService {
       buildRevision: (store, input) => this.capture.buildRevision(store, input),
     });
     this.lifecycle = deps.lifecycle ?? new ChangeRequestLifecycle({ repository: deps.repository, now: deps.now });
+    this.comments = new ChangeRequestComments({
+      repository: deps.repository,
+      reviewStore: this.reviewStore,
+      now: deps.now,
+    });
   }
 
   async create(input: ChangeRequestCreateInput): Promise<ChangeRequestView> {
@@ -629,6 +631,52 @@ export class ChangeRequestService {
     });
   }
 
+  /** Comment threads, positioned on the given revision (default: the current one). */
+  async listComments(
+    requestNumberRaw: unknown,
+    options: { revision?: unknown; includeResolved?: boolean; includeOutdated?: boolean } = {},
+  ): Promise<ChangeRequestThreadView[]> {
+    const record = this.requiredRecord(requestNumberRaw);
+    const store = await this.storeFor(record);
+    return await this.comments.list(store, record, this.requiredRevision(record, options.revision), options);
+  }
+
+  /** Comments are allowed on open, merged and closed requests. */
+  async addComment(
+    requestNumberRaw: unknown,
+    input: ChangeRequestCommentInput,
+    actor: ChangeRequestActor,
+  ): Promise<{ thread: ChangeRequestThreadView }> {
+    const record = this.requiredRecord(requestNumberRaw);
+    const store = await this.storeFor(record);
+    const added = await this.comments.add(
+      store,
+      record,
+      (number) => this.requiredRevision(record, number),
+      input,
+      actor,
+    );
+    const threads = await this.comments.list(store, record, this.currentRevision(record));
+    return { thread: threads.find((thread) => thread.threadId === added.threadId)! };
+  }
+
+  async editComment(requestNumberRaw: unknown, commentId: string, body: string, actor: ChangeRequestActor): Promise<void> {
+    await this.comments.edit(this.requiredRecord(requestNumberRaw), commentId, body, actor);
+  }
+
+  async deleteComment(requestNumberRaw: unknown, commentId: string, actor: ChangeRequestActor): Promise<void> {
+    await this.comments.remove(this.requiredRecord(requestNumberRaw), commentId, actor);
+  }
+
+  async resolveThread(
+    requestNumberRaw: unknown,
+    threadId: string,
+    resolved: boolean,
+    actor: ChangeRequestActor,
+  ): Promise<void> {
+    await this.comments.resolve(this.requiredRecord(requestNumberRaw), threadId, resolved, actor);
+  }
+
   async recover(): Promise<void> {
     await this.landing.recover();
   }
@@ -812,6 +860,7 @@ export class ChangeRequestService {
   private async view(record: ChangeRequestRecord, options: { refresh?: boolean } = {}): Promise<ChangeRequestView> {
     const { id: _internalId, githubMirror, ...publicRecord } = record;
     const revision = this.deps.repository.getRevision(record.id, record.revision);
+    const counts = this.deps.repository.commentCounts(record.id);
     const landings = this.deps.repository
       .listLandings(record.id)
       .map(({ requestId: _requestId, ...landing }) => landing);
@@ -830,6 +879,9 @@ export class ChangeRequestService {
       snapshotSha: revision?.snapshotSha ?? null,
       sourceHeadSha: revision?.sourceHeadSha ?? null,
       landings,
+      openThreadCount: counts.openThreads,
+      commentCount: counts.comments,
+      commentsUpdatedAt: counts.updatedAt,
       lineStats: null as ChangeRequestLineStats | null,
       landingOptions: [] as ChangeRequestLandingOption[],
       stale: false,
@@ -904,7 +956,12 @@ export class ChangeRequestService {
     const toOrigin = record.destination.location.kind === 'origin';
     let merge: ChangeRequestLandingOption = { method: 'merge', allowed: true, reason: null };
     if (!toOrigin) {
-      merge = { method: 'merge', allowed: false, reason: 'The destination is a branch in a checkout. Use Commit.' };
+      merge = {
+        method: 'merge',
+        allowed: false,
+        reason:
+          "The destination is a branch in a checkout, so the change lands there by Commit or Stage and isn't pushed to origin. Like Merge, Commit creates one squash commit.",
+      };
     } else if (await this.policy.isProtected(store, record.destination.branch)) {
       merge = {
         method: 'merge',

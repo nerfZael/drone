@@ -53,3 +53,24 @@ test('merge and publish need their own chat permissions', () => {
   expect(() => authorizeDroneHubMcpTool({ principal: permitted } as any, 'merge_change_request', { requestNumber: 1 })).not.toThrow();
   expect(() => authorizeDroneHubMcpTool({ principal: permitted } as any, 'publish_change_request', { requestNumber: 1 })).not.toThrow();
 });
+
+test('comment tools are open to any chat that can read the request', () => {
+  for (const tool of [
+    'list_change_request_comments',
+    'comment_on_change_request',
+    'resolve_change_request_thread',
+    'edit_change_request_comment',
+    'delete_change_request_comment',
+  ]) {
+    expect(() =>
+      authorizeDroneHubMcpTool({ principal } as any, tool, {
+        requestNumber: 1,
+        body: 'Looks off by one.',
+        path: 'src/app.ts',
+        startLine: 3,
+        threadId: 'crc_1',
+        commentId: 'crc_1',
+      }),
+    ).not.toThrow();
+  }
+});

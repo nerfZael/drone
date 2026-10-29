@@ -1,6 +1,18 @@
 import React from 'react';
-import { Decoration, Diff, Hunk, expandFromRawCode, getCollapsedLinesCountBetween, markEdits, parseDiff, tokenize } from 'react-diff-view';
-import type { FileData, HunkData, HunkTokens, RenderGutter } from 'react-diff-view';
+import {
+  Decoration,
+  Diff,
+  Hunk,
+  computeNewLineNumber,
+  computeOldLineNumber,
+  expandFromRawCode,
+  getChangeKey,
+  getCollapsedLinesCountBetween,
+  markEdits,
+  parseDiff,
+  tokenize,
+} from 'react-diff-view';
+import type { ChangeData, FileData, HunkData, HunkTokens, RenderGutter } from 'react-diff-view';
 import 'react-diff-view/style/index.css';
 import refractor from 'refractor';
 import { diffLanguageForPath } from '../code-languages';
@@ -13,6 +25,76 @@ export const DIFF_HIGHLIGHT_MAX_RAW_CHARS = 200_000;
 export const DIFF_HIGHLIGHT_MAX_CHANGED_LINES = 4_000;
 
 type HiddenBlockKind = 'top' | 'middle' | 'bottom';
+
+export type DiffCommentSide = 'new' | 'old';
+
+/**
+ * Inline comments for one file's diff. Threads and the draft render under the
+ * last line they cover; the gutter's "+" starts a comment (shift-click extends
+ * the draft to a range).
+ */
+export type DiffComments = {
+  /** Shown above the diff: file-level threads and a "comment on file" action. */
+  header?: React.ReactNode;
+  threads: Array<{ key: string; side: DiffCommentSide; endLine: number; node: React.ReactNode }>;
+  draft: { side: DiffCommentSide; startLine: number; endLine: number } | null;
+  renderDraft: () => React.ReactNode;
+  onStartComment: (target: { side: DiffCommentSide; line: number; extend: boolean }) => void;
+};
+
+/** The side and line a comment on this diff line refers to: removed lines are old, the rest new. */
+function commentTarget(change: ChangeData): { side: DiffCommentSide; line: number } | null {
+  if (change.type === 'delete') {
+    const line = computeOldLineNumber(change);
+    return line > 0 ? { side: 'old', line } : null;
+  }
+  const line = computeNewLineNumber(change);
+  return line > 0 ? { side: 'new', line } : null;
+}
+
+/**
+ * Widgets per rendered file, keyed by change, plus the threads whose lines no
+ * shown hunk contains; those render above the diff so they don't vanish.
+ */
+function commentLayout(
+  files: FileData[],
+  comments: DiffComments,
+): { widgets: Array<Record<string, React.ReactNode>>; unplaced: React.ReactNode[] } {
+  const keyByTarget = files.map((file) => {
+    const keys = new Map<string, string>();
+    for (const hunk of file.hunks) {
+      for (const change of hunk.changes) {
+        const target = commentTarget(change);
+        if (target) keys.set(`${target.side}:${target.line}`, getChangeKey(change));
+      }
+    }
+    return keys;
+  });
+  const nodes = files.map(() => new Map<string, React.ReactNode[]>());
+  const add = (side: DiffCommentSide, line: number, node: React.ReactNode): boolean => {
+    const fileIndex = keyByTarget.findIndex((keys) => keys.has(`${side}:${line}`));
+    if (fileIndex < 0) return false;
+    const changeKey = keyByTarget[fileIndex].get(`${side}:${line}`)!;
+    nodes[fileIndex].set(changeKey, [...(nodes[fileIndex].get(changeKey) ?? []), node]);
+    return true;
+  };
+  const unplaced: React.ReactNode[] = [];
+  for (const thread of comments.threads) {
+    const node = <React.Fragment key={thread.key}>{thread.node}</React.Fragment>;
+    if (!add(thread.side, thread.endLine, node)) unplaced.push(node);
+  }
+  if (comments.draft) {
+    add(comments.draft.side, comments.draft.endLine, <React.Fragment key="draft">{comments.renderDraft()}</React.Fragment>);
+  }
+  return {
+    widgets: nodes.map((byKey) =>
+      Object.fromEntries(
+        [...byKey].map(([changeKey, list]) => [changeKey, <div className="dh-diff-comment-widget">{list}</div>]),
+      ),
+    ),
+    unplaced,
+  };
+}
 
 type HiddenBlockAction = {
   key: string;
@@ -224,6 +306,39 @@ function GapRow({
   );
 }
 
+function renderCommentableGutter(
+  comments: DiffComments,
+): RenderGutter {
+  return (options) => {
+    const target = commentTarget(options.change);
+    const content = renderDiffGutter(options);
+    // One button per diff line: on the new gutter, or the old gutter for removed lines.
+    if (!target || target.side !== options.side) return content;
+    const inDraft =
+      comments.draft?.side === target.side &&
+      target.line >= comments.draft.startLine &&
+      target.line <= comments.draft.endLine;
+    return (
+      <span className={`dh-diff-comment-gutter${inDraft ? ' dh-diff-comment-gutter-selected' : ''}`}>
+        <button
+          type="button"
+          className="dh-diff-comment-add"
+          title="Comment on this line (shift-click to extend a comment to a range)"
+          aria-label={`Comment on ${target.side === 'old' ? 'old ' : ''}line ${target.line}`}
+          onClick={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            comments.onStartComment({ ...target, extend: event.shiftKey });
+          }}
+        >
+          +
+        </button>
+        {content}
+      </span>
+    );
+  };
+}
+
 const renderDiffGutter: RenderGutter = ({ change, side, renderDefault, wrapInAnchor }) => {
   const marker =
     change.type === 'insert' ? (side === 'new' ? '+' : '') : change.type === 'delete' ? (side === 'old' ? '-' : '') : '';
@@ -249,6 +364,7 @@ export function DiffBlock({
   loadExpansionSource,
   expansionRanges = EMPTY_EXPANSION_RANGES,
   onAddExpansionRange,
+  comments = null,
 }: {
   state: DiffState | undefined;
   filePath?: string | null;
@@ -257,6 +373,7 @@ export function DiffBlock({
   loadExpansionSource?: (() => Promise<string | null>) | null;
   expansionRanges?: DiffExpansionRange[];
   onAddExpansionRange?: ((range: DiffExpansionRange) => void) | null;
+  comments?: DiffComments | null;
 }) {
   const rawText = state?.status === 'loaded' ? state.text : '';
   const parsed = React.useMemo<FileData[]>(() => {
@@ -324,6 +441,11 @@ export function DiffBlock({
   );
 
   const highlightDiff = React.useMemo(() => shouldHighlightDiff(rawText, renderedFiles), [rawText, renderedFiles]);
+  const gutter = React.useMemo(() => (comments ? renderCommentableGutter(comments) : renderDiffGutter), [comments]);
+  const commentsLayout = React.useMemo(
+    () => (comments ? commentLayout(renderedFiles, comments) : null),
+    [comments, renderedFiles],
+  );
 
   const tokensByFile = React.useMemo<Array<HunkTokens | null>>(() => {
     if (!highlightDiff) return renderedFiles.map(() => null);
@@ -471,6 +593,13 @@ export function DiffBlock({
 
   return (
     <div className="rdv-wrapper">
+      {comments?.header ?? null}
+      {commentsLayout && commentsLayout.unplaced.length > 0 ? (
+        <div className="grid gap-2 border-b border-[var(--border-subtle)] px-3 py-2">
+          <div className="text-10 text-[var(--muted)]">On lines outside the shown diff</div>
+          {commentsLayout.unplaced}
+        </div>
+      ) : null}
       {expansionError ? (
         <div className="m-2 px-2 py-1 rounded border border-[var(--red-border)] bg-[var(--red-subtle)] text-10 text-[var(--red)]">
           {expansionError}
@@ -486,7 +615,8 @@ export function DiffBlock({
             diffType={file.type}
             hunks={file.hunks}
             tokens={tokensByFile[fileIndex] ?? null}
-            renderGutter={renderDiffGutter}
+            renderGutter={gutter}
+            widgets={commentsLayout?.widgets[fileIndex]}
           >
             {(hunks) => {
               const elements: React.ReactElement[] = [];

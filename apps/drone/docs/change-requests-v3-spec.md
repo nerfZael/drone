@@ -364,9 +364,11 @@ anything else is failed with `concurrent_update`. Recovery never pushes.
    - **new branch:** `git update-ref refs/heads/<branch> M <zero-sha>`, which only creates and
      fails if the branch already exists.
 5. Record the before/after refs in the review store and mark the landing done.
-6. ✏️ When the branch moved was checked out, every chat whose current worktree is that checkout gets
+6. ~~✏️ When the branch moved was checked out, every chat whose current worktree is that checkout gets
    a short notice in its next turn: "CR #N landed in this checkout; these files changed". Agents in
-   container B otherwise find files changing under them without warning.
+   container B otherwise find files changing under them without warning.~~ ✏️ *Removed 2026-10-29:*
+   chats are only ever notified through subscriptions (§11, §14.6). A chat that cares about its
+   checkout changing subscribes to `workspace.files_changed`, which already exists.
 
 ✏️ *Added 2026-10-29 (decision Q4):* the squash commit is authored and committed with **that
 checkout's own Git identity**: `user.name` and `user.email` as resolved inside the checkout, so a
@@ -652,6 +654,9 @@ repositories; start numbering at 1. No compatibility code.
 - **Capturing uncommitted work.** Rebasing, stashing, resetting or cleaning anyone's checkout.
 - **Credentials in containers.**
 - **Glob patterns** for protected branches. Add them if exact names ever become painful.
+- ✏️ **Notifying chats any way other than subscriptions** (added 2026-10-29). Nothing in change
+  requests wakes or messages a chat on its own. A chat hears about a CR only through a subscription
+  it holds, including the one it gets automatically when it creates the CR (§14.6).
 
 ## 12. Open questions
 
@@ -698,8 +703,189 @@ and simulated containers. The other change-request tests were updated.
 
 Not done yet:
 
-- **§4.4 step 6, the notice to chats in a changed checkout.** The `notifyCheckoutChanged` hook exists
-  but nothing is connected to it, because DroneHub has no "note for the next turn" mechanism yet.
+- ~~**§4.4 step 6, the notice to chats in a changed checkout.** The `notifyCheckoutChanged` hook exists
+  but nothing is connected to it, because DroneHub has no "note for the next turn" mechanism yet.~~
+  ✏️ Dropped (§11). The unconnected `notifyCheckoutChanged` hook is to be deleted from the code.
 - **No run against real Docker containers or a real GitHub repository.** Containers are simulated by
   running their commands on host folders.
+
+## 14. ✏️ Comments on change requests (built 2026-10-29, branch `feat/change-request-comments`)
+
+~~Not built yet.~~ ✏️ Built as planned, with the differences listed in §14.11. Like GitHub pull-request comments, but every comment is pinned to an exact immutable
+revision, so "outdated" is computed rather than guessed. Agents leaving review comments is one of the
+main use cases.
+
+### 14.1 What can be commented on
+
+- **The change request** as a whole.
+- **A file** in a revision.
+- **A line or a range of lines**, on the new side (added or unchanged lines) or the old side (removed
+  lines) of the diff.
+
+Every comment can be replied to, which makes it a thread. A thread can be resolved and reopened.
+Comments are allowed on open, merged and closed change requests.
+
+### 14.2 Model
+
+```ts
+type ChangeRequestComment = {
+  id: string;
+  requestNumber: number;
+  threadId: string; // the id of the first comment in the thread
+  revision: number; // the revision the thread was started on
+  anchor:
+    | { kind: 'request' }
+    | { kind: 'file'; path: string }
+    | {
+        kind: 'lines';
+        path: string;
+        side: 'new' | 'old';
+        startLine: number;
+        endLine: number;
+        /** The commented lines as they were, shown when the thread is outdated. */
+        excerpt: string;
+      };
+  body: string; // Markdown
+  author: Actor; // a user or a chat
+  createdAt: string;
+  editedAt: string | null;
+};
+
+type ChangeRequestThreadState = {
+  threadId: string;
+  resolved: boolean;
+  resolvedBy: Actor | null;
+  resolvedAt: string | null;
+};
+```
+
+Stored in `change_request_comments` and `change_request_threads`. Only the first comment of a thread
+carries the anchor; replies inherit it.
+
+### 14.3 Outdated threads
+
+Anchors are computed against a revision when a CR is read, never rewritten in storage:
+
+- **Request** threads never go out of date.
+- **File** threads go out of date when the file is deleted or renamed away in the current revision.
+- **Line** threads: DroneHub diffs the file between the thread's revision snapshot and the current
+  revision snapshot (both are in the review store) and maps the line range through the hunks.
+  - If no hunk touches the range, the thread moves to the mapped line numbers and stays current.
+  - If any hunk touches it, or the file is gone, the thread is **outdated**. It stays in the
+    conversation with its `excerpt` and revision number, and no longer appears inline in the diff.
+- The result is cached per (thread, current revision), like assessments.
+
+### 14.4 Permissions
+
+- **Anyone can comment**, users and agents alike. Read access to the CR is enough, the same rule as
+  the review tools.
+- **Anyone can resolve and reopen** a thread.
+- **Only the author** can edit or delete their own comment. Deleting the first comment of a thread
+  that has replies keeps the thread and shows "comment deleted".
+
+### 14.5 Agent tools
+
+```ts
+list_change_request_comments({ requestNumber, revision?, includeResolved?, includeOutdated? })
+// Threads with their comments, each with current/outdated state and current line numbers.
+
+comment_on_change_request({
+  requestNumber,
+  body,
+  path?, // file or line comment
+  side?: 'new' | 'old',
+  startLine?, endLine?,
+  revision?, // defaults to the current revision; the anchor is checked against it
+  replyTo?, // a comment or thread id: adds a reply instead of a new thread
+})
+
+resolve_change_request_thread({ requestNumber, threadId, resolved: boolean })
+edit_change_request_comment({ requestNumber, commentId, body }) // own comments only
+delete_change_request_comment({ requestNumber, commentId }) // own comments only
+```
+
+`get_change_request` reports the number of open (unresolved, current) threads, so a reviewer or
+author sees at a glance whether there is feedback.
+
+### 14.6 Notifications: subscriptions only
+
+- A new subscription event, **`change_request.comment.created`**, fires for every new comment and
+  reply. Its payload names the thread, the anchor (path and current lines, or outdated), the author
+  and the comment body.
+- **A chat never hears its own comments**: events authored by the subscribing chat are not delivered
+  to it.
+- Comments are **not** CR updates: they do not bump the CR's state version and do not fire
+  `change_request.updated`, so subscribers to updates aren't notified twice.
+- Resolving, editing and deleting fire no events in the first version.
+- **Auto-subscribe on creation:** when a chat creates a CR (including a revert), it is subscribed to
+  that CR's `change_request.comment.created`, `change_request.merged` and `change_request.closed`
+  events, like a chat is subscribed to chats it creates. `change_request.updated` is left out because
+  it also fires for routine refreshes. `create_change_request` and `revert_change_request` take
+  `subscribe: false` to opt out. The subscription ends on merged or closed, as CR subscriptions
+  already do, so merged and closed CRs can still be commented on but the author no longer hears
+  about it.
+- Nothing else notifies chats (§11).
+
+### 14.7 UI
+
+- **Files changed:** a "+" in the diff gutter starts a line thread (drag across lines for a range);
+  file headers get a "comment on file" action and show the file's thread count. Current threads
+  show inline under their last line, with reply, resolve and reopen.
+- **Overview:** a **Conversation** section merges request-level threads, file and line threads (with
+  their file and lines), outdated threads (collapsed, marked outdated, showing the excerpt and
+  revision) and the existing landing timeline, in time order. A box at the bottom adds a request
+  comment.
+- The CR list and chat cards show the count of open threads.
+
+### 14.8 Not included
+
+- **Syncing comments with GitHub pull requests**, in either direction. Not planned.
+- Suggested changes ("apply this suggestion"), reactions, review approvals and required reviews.
+- Mentions that notify someone: notifications stay with subscriptions.
+
+### 14.9 Build order
+
+1. Tables, routes, the outdated mapping and its tests (moved, outdated by edit, deleted file, renamed
+   file, old-side lines).
+2. MCP tools, the `change_request.comment.created` event with self-filtering, and auto-subscribe on
+   create and revert.
+3. UI: inline threads in the diff, file actions, the Conversation section, counts.
+4. Remove the unused `notifyCheckoutChanged` hook (§4.4 step 6).
+
+### 14.10 Decisions (2026-10-29)
+
+- Agents can comment; that is a main use case.
+- New comments never wake a chat by themselves; notifications only come through subscriptions.
+- The CR's creator is auto-subscribed to comments, merged and closed (not updated), with an opt-out.
+- A chat's own comments are not delivered to it.
+- Only new comments and replies are events in v1; resolving is not.
+- The checkout-changed notice (§4.4 step 6) is dropped.
+- Anyone can resolve or reopen; only authors edit or delete their comments; merged and closed CRs
+  accept comments.
+- No GitHub comment sync, now or later.
+
+### 14.11 ✏️ Implementation notes (2026-10-29)
+
+- **Ranges are selected by shift-click**, not drag: click "+" on the first line, then shift-click "+"
+  on the last.
+- **Counts:** `openThreadCount` on a request counts unresolved threads, including outdated ones, so
+  list views stay cheap. File rows count unresolved threads that are current on the viewed revision.
+- **Delivery needed two rules in the subscription fan-out.** Comment events skip the "already seen
+  this state version" baseline that change-request subscriptions use, because comments don't bump the
+  version. They are also not delivered to the chat that wrote them.
+- **Event payload:** it carries the thread's anchor as written on its revision. The agent calls
+  `list_change_request_comments` for current line numbers.
+- **Open views refresh on every thread change.**
+  - Edits, deletes, resolves and reopens queue an internal `change_request.comments.changed` event.
+  - That event only refreshes open Hub views; it is never a subscription event.
+  - The request view carries `commentsUpdatedAt`, and the thread list reloads when it changes.
+- **Threads on lines the diff doesn't show** are listed above the file's diff, under "On lines outside the
+  shown diff", instead of disappearing.
+- **The `notifyCheckoutChanged` hook is removed.**
+- **Tests:**
+  - `tests/node/change-request-comments.test.ts`: line mapping, and delivery with the self-filter and
+    baseline exemption.
+  - A comments scenario in `tests/node/change-requests-v3.test.ts`: anchors, threads moving or going
+    outdated across revisions, replies, resolve, and author-only edit and delete.
+  - Authorization tests for the comment tools.
 

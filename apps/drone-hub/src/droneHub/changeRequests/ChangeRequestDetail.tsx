@@ -3,6 +3,7 @@ import type {
   ChangeRequestChanges,
   ChangeRequestCheckoutView,
   ChangeRequestRevisionView,
+  ChangeRequestThreadView,
   ChangeRequestView,
 } from '@drone/hub-model/change-requests';
 
@@ -24,7 +25,10 @@ import { requestJson } from '../http';
 import { RequestOverview } from '../requests/RequestOverview';
 import { ChangeRequestGithubMirrorPanel } from './ChangeRequestGithubMirrorPanel';
 import { ChangeRequestLandPanel } from './ChangeRequestLandPanel';
+import { CommentComposer, CommentThread, useChangeRequestThreads } from './ChangeRequestComments';
+import type { DiffComments, DiffCommentSide } from '../changes/DiffBlock';
 import {
+  addChangeRequestComment,
   closeChangeRequest,
   getRepositoryChangeRequestByNumber,
   listRepositoryCheckouts,
@@ -101,6 +105,18 @@ export function ChangeRequestDetail({
   const [revisions, setRevisions] = React.useState<ChangeRequestRevisionView[]>([]);
   const [selectedRevisionNumber, setSelectedRevisionNumber] = React.useState(request.revision);
   const [branchOptions, setBranchOptions] = React.useState<string[]>([]);
+  const { threads, reload: reloadThreads } = useChangeRequestThreads(
+    request.number,
+    selectedRevisionNumber,
+    `${request.commentCount}:${request.commentsUpdatedAt ?? ''}`,
+  );
+  const [commentDraft, setCommentDraft] = React.useState<{
+    path: string;
+    side: DiffCommentSide;
+    startLine: number;
+    endLine: number;
+  } | null>(null);
+  const [fileCommentPath, setFileCommentPath] = React.useState<string | null>(null);
   const [branchesLoading, setBranchesLoading] = React.useState(false);
 
   React.useEffect(() => {
@@ -686,6 +702,107 @@ export function ChangeRequestDetail({
     [changes?.counts.changed, detailTab, request, request.lineStats?.files, request.number],
   );
 
+  // One object per file until threads or drafts change, so diffs don't re-render for nothing.
+  const diffCommentsCache = React.useMemo(
+    () => new Map<string, DiffComments>(),
+    [commentDraft, fileCommentPath, request.number, selectedRevisionNumber, threads],
+  );
+  const diffComments = React.useCallback(
+    (path: string): DiffComments => {
+      const cached = diffCommentsCache.get(path);
+      if (cached) return cached;
+      const current = threads.filter(
+        (thread) =>
+          thread.anchor.kind !== 'request' && thread.anchor.path === path && thread.position.status === 'current',
+      );
+      const fileThreads = current.filter((thread) => thread.anchor.kind === 'file');
+      const lineThreads = current.filter((thread) => thread.anchor.kind === 'lines');
+      const draft = commentDraft?.path === path ? commentDraft : null;
+      const built: DiffComments = {
+        header: (
+          <div className="grid gap-2 border-b border-[var(--border-subtle)] px-3 py-2 text-10">
+            <div className="flex items-center gap-2 text-[var(--muted)]">
+              <span>
+                {current.length === 0
+                  ? 'No comments on this file.'
+                  : `${current.length} ${current.length === 1 ? 'thread' : 'threads'} on this file`}
+              </span>
+              <button
+                type="button"
+                className="ml-auto text-[var(--link)] hover:text-[var(--link-hover)]"
+                onClick={() => setFileCommentPath(path)}
+              >
+                Comment on file
+              </button>
+            </div>
+            {fileThreads.map((thread) => (
+              <CommentThread key={thread.threadId} thread={thread} showLocation={false} onChanged={reloadThreads} />
+            ))}
+            {fileCommentPath === path ? (
+              <CommentComposer
+                autoFocus
+                placeholder={`Comment on ${path}`}
+                onCancel={() => setFileCommentPath(null)}
+                onSubmit={async (body) => {
+                  await addChangeRequestComment(request.number, { body, path, revision: selectedRevisionNumber });
+                  setFileCommentPath(null);
+                  reloadThreads();
+                }}
+              />
+            ) : null}
+          </div>
+        ),
+        threads: lineThreads.map((thread) => {
+          const anchor = thread.anchor as Extract<ChangeRequestThreadView['anchor'], { kind: 'lines' }>;
+          const endLine =
+            thread.position.status === 'current' && thread.position.endLine ? thread.position.endLine : anchor.endLine;
+          return {
+            key: thread.threadId,
+            side: anchor.side,
+            endLine,
+            node: <CommentThread thread={thread} showLocation={false} onChanged={reloadThreads} />,
+          };
+        }),
+        draft,
+        renderDraft: () =>
+          draft ? (
+            <CommentComposer
+              autoFocus
+              placeholder={`Comment on ${draft.side === 'old' ? 'old ' : ''}line${
+                draft.startLine === draft.endLine ? ` ${draft.startLine}` : `s ${draft.startLine}-${draft.endLine}`
+              }`}
+              onCancel={() => setCommentDraft(null)}
+              onSubmit={async (body) => {
+                await addChangeRequestComment(request.number, {
+                  body,
+                  path: draft.path,
+                  side: draft.side,
+                  startLine: draft.startLine,
+                  endLine: draft.endLine,
+                  revision: selectedRevisionNumber,
+                });
+                setCommentDraft(null);
+                reloadThreads();
+              }}
+            />
+          ) : null,
+        onStartComment: ({ side, line, extend }) =>
+          setCommentDraft((current) =>
+            extend && current && current.path === path && current.side === side
+              ? {
+                  ...current,
+                  startLine: Math.min(current.startLine, line),
+                  endLine: Math.max(current.endLine, line),
+                }
+              : { path, side, startLine: line, endLine: line },
+          ),
+      };
+      diffCommentsCache.set(path, built);
+      return built;
+    },
+    [commentDraft, diffCommentsCache, fileCommentPath, reloadThreads, request.number, selectedRevisionNumber, threads],
+  );
+
   const reviewOverride = React.useMemo<DroneChangesReviewOverride>(
     () => ({
       kind: 'change-request',
@@ -703,8 +820,19 @@ export function ChangeRequestDetail({
       ),
       loadingLabel: 'Loading change request…',
       loadDiff: loadReviewDiff,
+      diffComments,
+      openThreadCount: (path: string) =>
+        threads.filter(
+          (thread) =>
+            !thread.resolved &&
+            thread.position.status === 'current' &&
+            thread.anchor.kind !== 'request' &&
+            thread.anchor.path === path,
+        ).length,
     }),
     [
+      threads,
+      diffComments,
       changes?.revision.snapshotSha,
       changesError,
       changesLoading,
@@ -725,7 +853,14 @@ export function ChangeRequestDetail({
       <UiPanel flush surface="alternate" className="h-full w-full">
         {header}
         {renderTabs()}
-        <ChangeRequestOverview request={request} showChatName={showChatName} />
+        <ChangeRequestOverview
+          request={request}
+          showChatName={showChatName}
+          threads={threads}
+          revision={selectedRevisionNumber}
+          onThreadsChanged={reloadThreads}
+          onOpenFiles={() => setDetailTab('files')}
+        />
       </UiPanel>
     );
   }
@@ -754,10 +889,23 @@ export function ChangeRequestDetail({
 function ChangeRequestOverview({
   request,
   showChatName,
+  threads,
+  revision,
+  onThreadsChanged,
+  onOpenFiles,
 }: {
   request: ChangeRequestView;
   showChatName: boolean;
+  threads: ChangeRequestThreadView[];
+  revision: number;
+  onThreadsChanged: () => void;
+  onOpenFiles: () => void;
 }) {
+  // Threads and landings in one conversation, oldest first.
+  const items = [
+    ...threads.map((thread) => ({ at: thread.createdAt, thread, landing: null })),
+    ...request.landings.map((landing) => ({ at: landing.createdAt, thread: null, landing })),
+  ].sort((left, right) => left.at.localeCompare(right.at));
   return (
     <RequestOverview
       id={`change-request-${request.number}-overview-panel`}
@@ -795,11 +943,18 @@ function ChangeRequestOverview({
         { label: 'Updated', value: formatDetailTime(request.updatedAt) },
       ]}
     >
-      {request.landings.length > 0 ? (
-        <section className="mt-6">
-          <h3 className="text-10 font-[var(--weight-semibold)] text-[var(--muted)]">Timeline</h3>
-          <ol className="mt-2 grid gap-1.5 text-10">
-            {request.landings.map((landing) => (
+      <section className="mt-6">
+        <h3 className="text-10 font-[var(--weight-semibold)] text-[var(--muted)]">
+          Conversation
+          {request.openThreadCount > 0 ? ` · ${request.openThreadCount} open` : ''}
+        </h3>
+        <ol className="mt-2 grid gap-2 text-10">
+          {items.map(({ thread, landing }) =>
+            thread ? (
+              <li key={thread.threadId}>
+                <CommentThread thread={thread} showLocation onChanged={onThreadsChanged} onOpenLocation={onOpenFiles} />
+              </li>
+            ) : landing ? (
               <li key={landing.id} className="flex min-w-0 items-baseline gap-2">
                 <span className="shrink-0 text-[var(--muted-dim)]">{formatDetailTime(landing.createdAt)}</span>
                 <span className="min-w-0 text-[var(--fg-secondary)]">
@@ -818,10 +973,19 @@ function ChangeRequestOverview({
                 </span>
                 <span className="ml-auto shrink-0 text-[var(--muted-dim)]">{landing.actor.label}</span>
               </li>
-            ))}
-          </ol>
-        </section>
-      ) : null}
+            ) : null,
+          )}
+        </ol>
+        <div className="mt-3">
+          <CommentComposer
+            placeholder="Comment on this change request"
+            onSubmit={async (body) => {
+              await addChangeRequestComment(request.number, { body, revision });
+              onThreadsChanged();
+            }}
+          />
+        </div>
+      </section>
     </RequestOverview>
   );
 }

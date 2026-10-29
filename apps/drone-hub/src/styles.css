@@ -3965,6 +3965,51 @@ select:disabled optgroup {
   text-align: right;
 }
 
+/* Change-request comments: a "+" that shows when hovering a diff row. */
+.dh-changes-dock .rdv-wrapper .diff .diff-gutter .dh-diff-comment-gutter {
+  position: relative;
+  display: block;
+}
+
+.dh-changes-dock .rdv-wrapper .diff .diff-gutter .dh-diff-comment-add {
+  position: absolute;
+  left: -0.25ch;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1.6em;
+  height: 1.6em;
+  border-radius: var(--radius-small, 4px);
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-weight: var(--weight-bold);
+  line-height: 1;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.dh-changes-dock .rdv-wrapper .diff tr:hover .dh-diff-comment-add,
+.dh-changes-dock .rdv-wrapper .diff .dh-diff-comment-add:focus-visible {
+  opacity: 1;
+}
+
+.dh-changes-dock .rdv-wrapper .diff .diff-gutter .dh-diff-comment-gutter-selected {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.dh-changes-dock .rdv-wrapper .diff .diff-widget-content {
+  padding: 0;
+}
+
+.dh-diff-comment-widget {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-block: 1px solid var(--border-subtle);
+  background: var(--surface-soft);
+  font-family: var(--font-sans, inherit);
+  white-space: normal;
+}
+
 .dh-changes-dock .rdv-wrapper .diff .diff-code,
 .dh-changes-dock .rdv-wrapper .diff .diff-code pre,
 .dh-changes-dock .rdv-wrapper .diff .diff-code-edit,

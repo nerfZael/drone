@@ -206,6 +206,65 @@ export function registerChangeRequestRoutes(
     json(200, { ok: true, ...result });
   });
 
+  route.get('/api/change-requests/:requestNumber/comments', async ({ params, url, json }) => {
+    const threads = await service().listComments(params.requestNumber, {
+      revision: url.searchParams.get('revision') || undefined,
+      includeResolved: url.searchParams.get('includeResolved') !== '0',
+      includeOutdated: url.searchParams.get('includeOutdated') !== '0',
+    });
+    json(200, { ok: true, threads });
+  });
+
+  route.post('/api/change-requests/:requestNumber/comments', async ({ params, readJson, json }) => {
+    const body = await readJson<Record<string, unknown>>();
+    const result = await service().addComment(
+      params.requestNumber,
+      {
+        body: String(body.body ?? ''),
+        path: optionalString(body.path),
+        side: body.side === 'old' ? 'old' : body.side === 'new' ? 'new' : undefined,
+        startLine: typeof body.startLine === 'number' ? body.startLine : undefined,
+        endLine: typeof body.endLine === 'number' ? body.endLine : undefined,
+        revision: typeof body.revision === 'number' ? body.revision : undefined,
+        replyTo: optionalString(body.replyTo),
+      },
+      requestActor(body.actor),
+    );
+    json(201, { ok: true, ...result });
+  });
+
+  route.patch(
+    '/api/change-requests/:requestNumber/comments/:commentId',
+    async ({ params, readJson, json }) => {
+      const body = await readJson<Record<string, unknown>>();
+      if (body.deleted === true) {
+        await service().deleteComment(params.requestNumber, params.commentId, requestActor(body.actor));
+      } else {
+        await service().editComment(
+          params.requestNumber,
+          params.commentId,
+          String(body.body ?? ''),
+          requestActor(body.actor),
+        );
+      }
+      json(200, { ok: true });
+    },
+  );
+
+  route.post(
+    '/api/change-requests/:requestNumber/threads/:threadId/resolve',
+    async ({ params, readJson, json }) => {
+      const body = await readJson<Record<string, unknown>>();
+      await service().resolveThread(
+        params.requestNumber,
+        params.threadId,
+        body.resolved !== false,
+        requestActor(body.actor),
+      );
+      json(200, { ok: true });
+    },
+  );
+
   route.post('/api/change-requests/:requestNumber/revert', async ({ params, readJson, json }) => {
     const body = await readJson<Record<string, unknown>>();
     const request = await service().createRevert(params.requestNumber, requestActor(body.actor));

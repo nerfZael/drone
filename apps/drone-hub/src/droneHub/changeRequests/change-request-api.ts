@@ -4,6 +4,7 @@ import type {
   ChangeRequestLanding,
   ChangeRequestPolicyView,
   ChangeRequestRevisionView,
+  ChangeRequestThreadView,
   ChangeRequestView,
 } from '@drone/hub-model/change-requests';
 
@@ -118,6 +119,59 @@ export function landChangeRequest(
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ ...input, actor: userActor() }),
+  });
+}
+
+export function listChangeRequestComments(
+  requestNumber: number,
+  revision?: number,
+): Promise<ChangeRequestThreadView[]> {
+  const query = revision ? `?revision=${encodeURIComponent(revision)}` : '';
+  return requestJson<{ ok: true; threads: ChangeRequestThreadView[] }>(
+    `${requestPath(requestNumber)}/comments${query}`,
+  ).then((payload) => payload.threads);
+}
+
+export function addChangeRequestComment(
+  requestNumber: number,
+  input: {
+    body: string;
+    path?: string;
+    side?: 'new' | 'old';
+    startLine?: number;
+    endLine?: number;
+    revision?: number;
+    replyTo?: string;
+  },
+): Promise<ChangeRequestThreadView> {
+  return requestJson<{ ok: true; thread: ChangeRequestThreadView }>(`${requestPath(requestNumber)}/comments`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...input, actor: userActor() }),
+  }).then((payload) => payload.thread);
+}
+
+export async function editChangeRequestComment(
+  requestNumber: number,
+  commentId: string,
+  input: { body?: string; deleted?: boolean },
+): Promise<void> {
+  await requestJson(`${requestPath(requestNumber)}/comments/${encodeURIComponent(commentId)}`, {
+    method: 'PATCH',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...input, actor: userActor() }),
+  });
+}
+
+export async function resolveChangeRequestThread(
+  requestNumber: number,
+  threadId: string,
+  resolved: boolean,
+): Promise<void> {
+  await requestJson(`${requestPath(requestNumber)}/threads/${encodeURIComponent(threadId)}/resolve`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ resolved, actor: userActor() }),
   });
 }
 

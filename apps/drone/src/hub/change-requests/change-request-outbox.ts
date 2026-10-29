@@ -18,7 +18,12 @@ export function appendChangeRequestOutboxEvent(
     aggregateId: String(event.requestNumber),
     payload: event,
     occurredAt: event.occurredAt,
-    deduplicationKey: `change-request:${event.requestNumber}:v${event.stateVersion}`,
+    // Comments don't change the request's state version, so they need keys of their own.
+    deduplicationKey: event.comment
+      ? `change-request:${event.requestNumber}:comment:${event.comment.commentId}`
+      : event.eventType === 'change_request.comments.changed'
+        ? `change-request:${event.requestNumber}:comments:${event.id}`
+        : `change-request:${event.requestNumber}:v${event.stateVersion}`,
   });
 }
 

@@ -1074,6 +1074,7 @@ export class ResourceSubscriptionRepository {
     for (const row of subscriptions) {
       if (!parseEvents(row.events_json).includes(event.eventType)) continue;
       if (isChangeRequestEventAtOrBeforeBaseline(row, event)) continue;
+      if (isOwnChangeRequestComment(row, event)) continue;
       if (
         event.resourceType === 'custom_event' &&
         !customEventMatchesSource(parseObject(row.resource_config_json), event)
@@ -1745,11 +1746,22 @@ export class ResourceSubscriptionRepository {
   }
 }
 
+/** A chat is never told about comments it wrote itself. */
+function isOwnChangeRequestComment(row: SubscriptionRow, event: ResourceEvent): boolean {
+  return (
+    event.eventType === 'change_request.comment.created' &&
+    typeof event.providerContent.authorChatId === 'string' &&
+    event.providerContent.authorChatId === row.subscriber_chat_id
+  );
+}
+
 function isChangeRequestEventAtOrBeforeBaseline(
   row: SubscriptionRow,
   event: ResourceEvent,
 ): boolean {
   if (event.provider !== 'drone-hub' || event.resourceType !== 'change_request') return false;
+  // Comments don't advance the request's state version; each one is new.
+  if (event.eventType === 'change_request.comment.created') return false;
   const baseline = Number(parseObject(row.resource_config_json).stateVersion);
   const eventVersion = Number(event.providerContent.stateVersion);
   return (

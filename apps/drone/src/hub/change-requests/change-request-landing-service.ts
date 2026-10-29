@@ -42,13 +42,6 @@ export type ChangeRequestLandingDependencies = {
   runHostCommand: RunHostCommand;
   storagePath: (...segments: string[]) => string;
   now: () => string;
-  /** Tells chats working in a checkout that a landing changed their files. */
-  notifyCheckoutChanged?: (input: {
-    checkout: ChangeRequestCheckoutRef;
-    requestNumber: number;
-    branch: string;
-    changedFiles: string[];
-  }) => Promise<void>;
 };
 
 export type ReviewPins = {
@@ -275,16 +268,6 @@ export class ChangeRequestLandingService {
         this.deps.now(),
       );
       await this.deps.reviewStore.setRef(store, reviewRefs.track(location, context.branch), commitSha);
-      if (placement.kind === 'here') {
-        await this.deps
-          .notifyCheckoutChanged?.({
-            checkout: context.checkout,
-            requestNumber: record.number,
-            branch: context.branch,
-            changedFiles,
-          })
-          .catch(() => {});
-      }
       return this.deps.repository.getLanding(landing.id)!;
     });
   }

@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 
 import type {
+  ChangeRequestActor,
   ChangeRequestAssessment,
+  ChangeRequestCommentAnchor,
   ChangeRequestLineStats,
   ChangeRequestRecord,
 } from './change-request-types';
@@ -11,6 +13,9 @@ export const CHANGE_REQUEST_DOMAIN_EVENT_TYPES = [
   'change_request.updated',
   'change_request.merged',
   'change_request.closed',
+  'change_request.comment.created',
+  // Internal: a comment was edited or deleted, or a thread resolved. Refreshes open views; never a subscription event.
+  'change_request.comments.changed',
 ] as const;
 
 export type ChangeRequestDomainEventType = (typeof CHANGE_REQUEST_DOMAIN_EVENT_TYPES)[number];
@@ -23,6 +28,18 @@ export type ChangeRequestDomainEvent = {
   occurredAt: string;
   request: ChangeRequestRecord &
     Partial<ChangeRequestAssessment> & { lineStats?: ChangeRequestLineStats | null };
+  /** Set on change_request.comment.created. */
+  comment?: ChangeRequestCommentEventDetail;
+};
+
+export type ChangeRequestCommentEventDetail = {
+  commentId: string;
+  threadId: string;
+  replyTo: string | null;
+  revision: number;
+  anchor: ChangeRequestCommentAnchor;
+  body: string;
+  author: ChangeRequestActor;
 };
 
 export function createChangeRequestDomainEvent(

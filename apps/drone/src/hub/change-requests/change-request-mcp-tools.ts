@@ -12,6 +12,8 @@ type ChangeRequestMcpDependencies = {
   context: ChangeRequestMcpContext;
   requestJson: (pathname: string, init?: RequestInit, timeoutMs?: number) => Promise<any>;
   toolResult: (value: Record<string, unknown>) => any;
+  /** Subscribes the calling chat to comments, merge and close of a request it created. */
+  subscribeCreator?: (requestNumber: unknown, subscribe: boolean | undefined) => Promise<Record<string, unknown>>;
 };
 
 const sha = z.string().regex(/^[0-9a-fA-F]{40}$/);
@@ -26,7 +28,7 @@ export function registerChangeRequestMcpTools(
   server: McpServer,
   dependencies: ChangeRequestMcpDependencies,
 ): void {
-  const { context, requestJson, toolResult } = dependencies;
+  const { context, requestJson, toolResult, subscribeCreator } = dependencies;
   const requestPath = (requestNumber: number, suffix = '') =>
     `/api/change-requests/${encodeURIComponent(requestNumber)}${suffix}`;
 
@@ -169,7 +171,7 @@ export function registerChangeRequestMcpTools(
     {
       title: 'Create change request',
       description:
-        "Capture committed work as a native DroneHub change request. sourceCheckout is a checkout id from list_repository_checkouts; it defaults to this chat's current worktree (set_current_worktree) or its drone's checkout, which must be clean and on a branch. The destination is destinationBranch at destinationLocation: 'origin' (default when the repository has one) or a checkout id, so a branch inside another drone or on the host works too. If the destination branch doesn't exist yet, pass createFrom to create it from that branch when landing. This does not create a GitHub pull request. After creation, reference the returned number as CR #<number> in chat so DroneHub renders a linked change-request card.",
+        "Capture committed work as a native DroneHub change request. sourceCheckout is a checkout id from list_repository_checkouts; it defaults to this chat's current worktree (set_current_worktree) or its drone's checkout, which must be clean and on a branch. The destination is destinationBranch at destinationLocation: 'origin' (default when the repository has one) or a checkout id, so a branch inside another drone or on the host works too. A checkout destination lands only by commit or stage in that checkout, and nothing is pushed; to merge on origin or publish a pull request, use an origin destination. If the destination branch doesn't exist yet, pass createFrom to create it from that branch when landing. This does not create a GitHub pull request. After creation, reference the returned number as CR #<number> in chat so DroneHub renders a linked change-request card.",
       inputSchema: {
         title: z.string(),
         description: z.string().optional(),
@@ -180,6 +182,12 @@ export function registerChangeRequestMcpTools(
         createFrom: z.string().optional(),
         drone: z.string().optional(),
         chat: z.string().optional(),
+        subscribe: z
+          .boolean()
+          .optional()
+          .describe(
+            'Default true: this chat is subscribed to comments on the request and to its merge or close. Pass false to opt out.',
+          ),
       },
     },
     async (args) => {
@@ -208,6 +216,7 @@ export function registerChangeRequestMcpTools(
       return toolResult({
         ...response,
         request: reviewRequest(response?.request),
+        ...((await subscribeCreator?.(response?.request?.number, args.subscribe)) ?? {}),
         instructions: LINK_INSTRUCTION(response?.request?.number),
       });
     },
@@ -388,7 +397,13 @@ export function registerChangeRequestMcpTools(
       title: 'Revert change request',
       description:
         'Open a new change request that undoes a merged one on top of its destination as it is now. It is reviewed and landed like any other change request; nothing is reset.',
-      inputSchema: { requestNumber: z.number().int().positive() },
+      inputSchema: {
+        requestNumber: z.number().int().positive(),
+        subscribe: z
+          .boolean()
+          .optional()
+          .describe('Default true: subscribe this chat to comments on the revert and to its merge or close.'),
+      },
     },
     async (args) => {
       const response = await requestJson(
@@ -399,9 +414,124 @@ export function registerChangeRequestMcpTools(
       return toolResult({
         ...response,
         request: reviewRequest(response?.request),
+        ...((await subscribeCreator?.(response?.request?.number, args.subscribe)) ?? {}),
         instructions: LINK_INSTRUCTION(response?.request?.number),
       });
     },
+  );
+
+  server.registerTool(
+    'list_change_request_comments',
+    {
+      title: 'List change request comments',
+      description:
+        "List a change request's comment threads with their comments. Each thread says where it is attached (the whole request, a file, or lines on the 'new' or 'old' side of the diff), its position on the viewed revision (current, with current line numbers, or outdated because the lines changed), and whether it is resolved. Omit revision for the current revision.",
+      inputSchema: {
+        requestNumber: z.number().int().positive(),
+        revision: z.number().int().positive().optional(),
+        includeResolved: z.boolean().optional(),
+        includeOutdated: z.boolean().optional(),
+      },
+    },
+    async (args) => {
+      const query = new URLSearchParams();
+      if (args.revision) query.set('revision', String(args.revision));
+      if (args.includeResolved === false) query.set('includeResolved', '0');
+      if (args.includeOutdated === false) query.set('includeOutdated', '0');
+      const suffix = query.toString() ? `?${query.toString()}` : '';
+      const response = await requestJson(requestPath(args.requestNumber, `/comments${suffix}`), { method: 'GET' });
+      return toolResult({ ok: true, threads: response?.threads ?? [] });
+    },
+  );
+
+  server.registerTool(
+    'comment_on_change_request',
+    {
+      title: 'Comment on a change request',
+      description:
+        "Start a comment thread on a change request, or reply with replyTo (a thread or comment id). Without path the comment is on the whole request; with path only, on that file; with startLine (and endLine for a range), on those lines of the 'new' side (the proposed file, default) or the 'old' side (the file before the change), numbered as in that revision's file. The path must be one the revision changes. Comments never notify anyone directly; chats that subscribe to change_request.comment.created hear about them.",
+      inputSchema: {
+        requestNumber: z.number().int().positive(),
+        body: z.string().min(1),
+        path: z.string().optional(),
+        side: z.enum(['new', 'old']).optional(),
+        startLine: z.number().int().positive().optional(),
+        endLine: z.number().int().positive().optional(),
+        revision: z.number().int().positive().optional(),
+        replyTo: z.string().optional(),
+      },
+    },
+    async (args) => {
+      const { requestNumber, ...comment } = args;
+      return toolResult(
+        await requestJson(requestPath(requestNumber, '/comments'), {
+          method: 'POST',
+          body: JSON.stringify({ ...comment, actor: changeRequestActor(context) }),
+        }, 60_000),
+      );
+    },
+  );
+
+  server.registerTool(
+    'resolve_change_request_thread',
+    {
+      title: 'Resolve change request thread',
+      description: 'Resolve a comment thread on a change request, or reopen it with resolved: false.',
+      inputSchema: {
+        requestNumber: z.number().int().positive(),
+        threadId: z.string().min(1),
+        resolved: z.boolean().optional(),
+      },
+    },
+    async (args) =>
+      toolResult(
+        await requestJson(
+          requestPath(args.requestNumber, `/threads/${encodeURIComponent(args.threadId)}/resolve`),
+          {
+            method: 'POST',
+            body: JSON.stringify({ resolved: args.resolved !== false, actor: changeRequestActor(context) }),
+          },
+        ),
+      ),
+  );
+
+  server.registerTool(
+    'edit_change_request_comment',
+    {
+      title: 'Edit change request comment',
+      description: 'Change the text of a comment this chat wrote.',
+      inputSchema: {
+        requestNumber: z.number().int().positive(),
+        commentId: z.string().min(1),
+        body: z.string().min(1),
+      },
+    },
+    async (args) =>
+      toolResult(
+        await requestJson(requestPath(args.requestNumber, `/comments/${encodeURIComponent(args.commentId)}`), {
+          method: 'PATCH',
+          body: JSON.stringify({ body: args.body, actor: changeRequestActor(context) }),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    'delete_change_request_comment',
+    {
+      title: 'Delete change request comment',
+      description: 'Delete a comment this chat wrote. Replies to it stay.',
+      inputSchema: {
+        requestNumber: z.number().int().positive(),
+        commentId: z.string().min(1),
+      },
+    },
+    async (args) =>
+      toolResult(
+        await requestJson(requestPath(args.requestNumber, `/comments/${encodeURIComponent(args.commentId)}`), {
+          method: 'PATCH',
+          body: JSON.stringify({ deleted: true, actor: changeRequestActor(context) }),
+        }),
+      ),
   );
 
   server.registerTool(

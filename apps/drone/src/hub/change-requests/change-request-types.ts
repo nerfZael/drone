@@ -2,6 +2,9 @@ export type {
   ChangeRequestActor,
   ChangeRequestAssessment,
   ChangeRequestChanges,
+  ChangeRequestComment,
+  ChangeRequestCommentAnchor,
+  ChangeRequestCommentInput,
   ChangeRequestCheckoutRef,
   ChangeRequestCheckoutView,
   ChangeRequestCreateInput,
@@ -25,6 +28,7 @@ export type {
   ChangeRequestSource,
   ChangeRequestSourceCommit,
   ChangeRequestStatus,
+  ChangeRequestThreadView,
   ChangeRequestUpdateInput,
   ChangeRequestView,
 } from '@drone/hub-model';

@@ -1565,6 +1565,41 @@ async function subscribeCreatorToCreatedChat(
   }
 }
 
+const CREATED_CHANGE_REQUEST_SUBSCRIPTION_INTENT =
+  'You created this change request. When someone comments, read the comment with list_change_request_comments and address it: change the code and refresh the request, reply, or resolve the thread. When it is merged or closed, continue or wrap up the work it was part of.';
+
+/**
+ * Subscribes the calling chat to comments on, and the merge or close of, a
+ * change request it just created. This is the only way the creator hears
+ * about its request; opting out with subscribe: false leaves it to the chat.
+ */
+async function subscribeCreatorToChangeRequest(
+  context: McpToolRegistrationContext,
+  requestNumber: unknown,
+  subscribe: boolean | undefined,
+): Promise<Record<string, unknown>> {
+  const resourceId = cleanString(requestNumber);
+  if (subscribe === false || !chatPrincipal(context) || !resourceId) return {};
+  try {
+    const response = await requestJson('/api/resource-subscriptions', {
+      method: 'POST',
+      body: JSON.stringify({
+        provider: 'drone-hub',
+        resourceType: 'change_request',
+        resourceId,
+        events: ['change_request.comment.created', 'change_request.merged', 'change_request.closed'],
+        intent: CREATED_CHANGE_REQUEST_SUBSCRIPTION_INTENT,
+        subscriber: subscriptionSubscriber(context),
+      }),
+    });
+    return { subscription: mcpSubscription(response?.subscription) };
+  } catch (error: any) {
+    return {
+      subscriptionWarning: `The change request was created, but this chat is not subscribed to it: ${error?.message ?? String(error)}. Call subscribe_to_resource_events with resourceType change_request and resourceId ${resourceId} to hear about comments.`,
+    };
+  }
+}
+
 async function authorizeChangeRequestSubscriptionResource(
   context: McpToolRegistrationContext,
   resourceId: string,
@@ -1951,7 +1986,13 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
     },
   );
 
-  registerChangeRequestMcpTools(server, { context, requestJson, toolResult });
+  registerChangeRequestMcpTools(server, {
+    context,
+    requestJson,
+    toolResult,
+    subscribeCreator: (requestNumber, subscribe) =>
+      subscribeCreatorToChangeRequest(context, requestNumber, subscribe),
+  });
 
   server.registerTool(
     'list_groups',
@@ -3860,7 +3901,7 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
     {
       title: 'Subscribe to resource events',
       description:
-        'Subscribe this conversation to events. DroneHub chat IDs support chat.idle, chat.failed, and chat.questions_asked (the chat asked new questions with ask_questions; answer them with answer_questions or leave them for the user). Chat subscriptions also return idle, the current idle status; the subscription remains active for future events. If already idle, read_chat can retrieve its reply now. Native DroneHub change-request numbers support change_request.updated, change_request.merged, and change_request.closed. Chat idle subscriptions do not require target-drone read access; without it, delivery includes status only, not message content. Chat failure, chat question, and change-request subscriptions require read access to their target drone. GitHub owner/repository supports pull_request.opened, pull_request.comment.created, pull_request.merged, and pull_request.closed. GitHub owner/repository#number supports pull_request.comment.created, pull_request.merged, and pull_request.closed. GitHub resources are validated directly with the Hub GitHub identity and do not need to be registered in DroneHub. DroneHub workspaces (resourceType workspace, resourceId a workspace id, name or link from list_workspaces this chat can read) support workspace.files_changed: each event lists the changed paths relative to the workspace root, marking removed ones; paths narrows it to glob patterns. Inside a git repository only files git does not ignore are reported. Changes this chat makes itself are reported too. Delivery uses the global or per-event queued/ASAP setting in DroneHub. Cursors are managed by DroneHub.',
+        'Subscribe this conversation to events. DroneHub chat IDs support chat.idle, chat.failed, and chat.questions_asked (the chat asked new questions with ask_questions; answer them with answer_questions or leave them for the user). Chat subscriptions also return idle, the current idle status; the subscription remains active for future events. If already idle, read_chat can retrieve its reply now. Native DroneHub change-request numbers support change_request.updated, change_request.merged, change_request.closed, and change_request.comment.created (a new comment or reply; comments you write yourself are not delivered to you). Chat idle subscriptions do not require target-drone read access; without it, delivery includes status only, not message content. Chat failure, chat question, and change-request subscriptions require read access to their target drone. GitHub owner/repository supports pull_request.opened, pull_request.comment.created, pull_request.merged, and pull_request.closed. GitHub owner/repository#number supports pull_request.comment.created, pull_request.merged, and pull_request.closed. GitHub resources are validated directly with the Hub GitHub identity and do not need to be registered in DroneHub. DroneHub workspaces (resourceType workspace, resourceId a workspace id, name or link from list_workspaces this chat can read) support workspace.files_changed: each event lists the changed paths relative to the workspace root, marking removed ones; paths narrows it to glob patterns. Inside a git repository only files git does not ignore are reported. Changes this chat makes itself are reported too. Delivery uses the global or per-event queued/ASAP setting in DroneHub. Cursors are managed by DroneHub.',
       inputSchema: {
         provider: z.enum(['drone-hub', 'github']),
         resourceType: z.enum(['chat', 'repository', 'pull_request', 'change_request', 'workspace']),

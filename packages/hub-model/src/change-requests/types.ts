@@ -188,6 +188,12 @@ export type ChangeRequestView = Omit<ChangeRequestRecord, 'id' | 'githubMirror'>
     lineStats?: ChangeRequestLineStats | null;
     landingOptions: ChangeRequestLandingOption[];
     landings: ChangeRequestLanding[];
+    /** Comment threads that are not resolved. */
+    openThreadCount: number;
+    /** Every comment, including replies; changes whenever a comment is added or deleted. */
+    commentCount: number;
+    /** When a thread last got a comment, edit, delete, resolve or reopen; null without threads. */
+    commentsUpdatedAt: string | null;
   };
 
 export type ChangeRequestFileChange = {
@@ -267,4 +273,64 @@ export type ChangeRequestUpdateInput = {
   createFrom?: string | null;
   refreshSnapshot?: boolean;
   actor?: ChangeRequestActor;
+};
+
+/** Where a comment thread is attached, as written on its revision. */
+export type ChangeRequestCommentAnchor =
+  | { kind: 'request' }
+  | { kind: 'file'; path: string }
+  | {
+      kind: 'lines';
+      path: string;
+      /** 'new' = lines of the proposed file; 'old' = lines of the file before the change. */
+      side: 'new' | 'old';
+      startLine: number;
+      endLine: number;
+      /** The commented lines as they were, shown once the thread is outdated. */
+      excerpt: string;
+    };
+
+export type ChangeRequestComment = {
+  id: string;
+  threadId: string;
+  /** Set on replies: the comment this one answers. */
+  replyTo: string | null;
+  body: string;
+  author: ChangeRequestActor;
+  createdAt: string;
+  editedAt: string | null;
+  deleted: boolean;
+};
+
+export type ChangeRequestThreadView = {
+  threadId: string;
+  requestNumber: number;
+  /** The revision the thread was started on. */
+  revision: number;
+  anchor: ChangeRequestCommentAnchor;
+  /**
+   * Where the anchor is on the revision being viewed. Line threads move with
+   * unchanged lines; a thread whose lines (or file) changed is outdated.
+   */
+  position:
+    | { status: 'current'; startLine?: number; endLine?: number }
+    | { status: 'outdated'; reason: 'lines_changed' | 'file_removed' };
+  resolved: boolean;
+  resolvedBy: ChangeRequestActor | null;
+  resolvedAt: string | null;
+  comments: ChangeRequestComment[];
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ChangeRequestCommentInput = {
+  body: string;
+  path?: string;
+  side?: 'new' | 'old';
+  startLine?: number;
+  endLine?: number;
+  /** The revision the anchor refers to; defaults to the current revision. */
+  revision?: number;
+  /** A comment or thread id: adds a reply to that thread instead of a new thread. */
+  replyTo?: string;
 };

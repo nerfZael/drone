@@ -9,6 +9,7 @@ export const CHANGE_REQUEST_SUBSCRIPTION_EVENTS = [
   'change_request.updated',
   'change_request.merged',
   'change_request.closed',
+  'change_request.comment.created',
 ] as const;
 
 export type ChangeRequestSubscriptionEventType =
@@ -51,15 +52,24 @@ export function changeRequestSubscriptionEvent(event: ChangeRequestDomainEvent):
   const request = event.request;
   return {
     id: event.id,
-    providerEventId: `drone-hub:change-request:${event.requestNumber}:v${event.stateVersion}:${event.eventType}`,
+    providerEventId: event.comment
+      ? `drone-hub:change-request:${event.requestNumber}:comment:${event.comment.commentId}`
+      : `drone-hub:change-request:${event.requestNumber}:v${event.stateVersion}:${event.eventType}`,
     provider: 'drone-hub',
     resourceType: 'change_request',
     resourceId: String(event.requestNumber),
     parentResourceId: null,
     eventType: event.eventType,
     occurredAt: event.occurredAt,
-    summary: changeRequestEventSummary(event.requestNumber, event.eventType),
+    summary: changeRequestEventSummary(event),
     providerContent: {
+      ...(event.comment
+        ? {
+            comment: event.comment,
+            // The chat that wrote the comment; it is not told about its own comments.
+            authorChatId: event.comment.author.kind === 'chat' ? event.comment.author.id : null,
+          }
+        : {}),
       requestNumber: event.requestNumber,
       stateVersion: event.stateVersion,
       title: request.title,
@@ -88,11 +98,19 @@ export function changeRequestSubscriptionEvent(event: ChangeRequestDomainEvent):
   };
 }
 
-function changeRequestEventSummary(
-  requestNumber: number,
-  eventType: ChangeRequestSubscriptionEventType,
-): string {
-  if (eventType === 'change_request.merged') return `Change request #${requestNumber} was merged.`;
-  if (eventType === 'change_request.closed') return `Change request #${requestNumber} was closed.`;
+function changeRequestEventSummary(event: ChangeRequestDomainEvent): string {
+  const requestNumber = event.requestNumber;
+  if (event.eventType === 'change_request.merged') return `Change request #${requestNumber} was merged.`;
+  if (event.eventType === 'change_request.closed') return `Change request #${requestNumber} was closed.`;
+  if (event.eventType === 'change_request.comment.created' && event.comment) {
+    const { anchor, author, replyTo } = event.comment;
+    const where =
+      anchor.kind === 'lines'
+        ? ` on ${anchor.path}:${anchor.startLine}${anchor.endLine !== anchor.startLine ? `-${anchor.endLine}` : ''}`
+        : anchor.kind === 'file'
+          ? ` on ${anchor.path}`
+          : '';
+    return `${author.label} ${replyTo ? 'replied' : 'commented'}${where} in change request #${requestNumber}.`;
+  }
   return `Change request #${requestNumber} was updated.`;
 }

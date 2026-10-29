@@ -60,7 +60,7 @@ import {
   selectedPullRequestForDrone,
 } from './navigation';
 import { AgentRunHistoricalChangesView } from './AgentRunHistoricalChangesView';
-import { DiffBlock } from './DiffBlock';
+import { DiffBlock, type DiffComments } from './DiffBlock';
 import { diffZoomStyle } from './diff-zoom-style';
 import { useEditorZoomLevel } from '../files/editor-zoom';
 import { CommitInspectionView } from './CommitInspectionView';
@@ -138,6 +138,10 @@ export type DroneChangesReviewOverride = {
   renderHeader: (controls: React.ReactNode) => React.ReactNode;
   loadingLabel?: string;
   loadDiff: (path: string) => Promise<{ diff: string; truncated: boolean; isBinary?: boolean }>;
+  /** Inline comments for a file's diff, when the reviewed thing supports them. */
+  diffComments?: (path: string) => DiffComments;
+  /** Unresolved comment threads on a file, shown on its row even while collapsed. */
+  openThreadCount?: (path: string) => number;
 };
 type ChangesWorkspaceUiSnapshot = {
   pullRequestNumber: number | null;
@@ -3568,6 +3572,14 @@ const LiveDroneChangesDock = React.memo(function LiveDroneChangesDock({
                       <span className="text-11 text-[var(--fg-secondary)] font-mono truncate flex-1" title={entry.path}>
                         {fileNameForChangesPath(entry.path)}
                       </span>
+                      {dataMode === 'pull-request' && (reviewOverride?.openThreadCount?.(entry.path) ?? 0) > 0 ? (
+                        <span
+                          className="shrink-0 rounded-full bg-[var(--accent-subtle)] px-1.5 py-0.5 text-9 text-[var(--accent)]"
+                          title="Unresolved comment threads on this file"
+                        >
+                          {reviewOverride!.openThreadCount!(entry.path)} open
+                        </span>
+                      ) : null}
                       {renderFileQuickActions(entry)}
                       <button
                         type="button"
@@ -3604,6 +3616,7 @@ const LiveDroneChangesDock = React.memo(function LiveDroneChangesDock({
                         loadExpansionSource={pullExpansionSourceLoader(entry)}
                         expansionRanges={expandedRangesByDiffKey[key] ?? []}
                         onAddExpansionRange={(range) => addExpandedRangeForDiff(key, range)}
+                        comments={dataMode === 'pull-request' ? (reviewOverride?.diffComments?.(entry.path) ?? null) : null}
                       />
                     ) : null}
                   </section>
@@ -3677,6 +3690,9 @@ const LiveDroneChangesDock = React.memo(function LiveDroneChangesDock({
                 }
                 filePath={selectedEntry.path}
                 viewType={diffViewType}
+                comments={
+                  dataMode === 'pull-request' ? (reviewOverride?.diffComments?.(selectedEntry.path) ?? null) : null
+                }
                 expansionSourceId={pullExpansionSourceId(selectedEntry)}
                 loadExpansionSource={pullExpansionSourceLoader(selectedEntry)}
                 expansionRanges={

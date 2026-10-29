@@ -289,6 +289,16 @@ function LinkedChangeRequestCard({
                 ·
               </span>
               <span>revision {request.revision}</span>
+              {request.openThreadCount > 0 ? (
+                <>
+                  <span aria-hidden="true" className="text-[var(--border)]">
+                    ·
+                  </span>
+                  <span>
+                    {request.openThreadCount} open {request.openThreadCount === 1 ? 'thread' : 'threads'}
+                  </span>
+                </>
+              ) : null}
             </div>
           ) : null}
           {error ? (
