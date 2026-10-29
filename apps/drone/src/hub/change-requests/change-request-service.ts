@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 
+import { guessImageMimeType, guessVideoMimeType } from '../filesystem-media';
+
 import { ChangeRequestCapture } from './change-request-capture';
 import { ChangeRequestComments } from './change-request-comments';
 import {
@@ -57,6 +59,9 @@ import type {
 import { prepareChangeRequestCandidate } from './prepare-change-request-candidate';
 
 export { ChangeRequestError } from './change-request-error';
+
+const MAX_REVISION_MEDIA_BYTES = 200 * 1024 * 1024;
+const MEDIA_CACHE_BYTES = 256 * 1024 * 1024;
 
 export type ChangeRequestServiceDependencies = ChangeRequestCheckoutDependencies & {
     repository: ChangeRequestRepository;
@@ -139,6 +144,7 @@ export class ChangeRequestService {
   private readonly comments: ChangeRequestComments;
   private readonly assessmentCache = new Map<string, { conflicted: boolean; conflictFiles: string[] }>();
   private readonly lineStatsCache = new Map<string, ChangeRequestLineStats | null>();
+  private readonly mediaCache = new Map<string, Buffer>();
 
   constructor(private readonly deps: ChangeRequestServiceDependencies) {
     this.operationLock = deps.operationLock ?? new ChangeRequestOperationLock();
@@ -679,6 +685,53 @@ export class ChangeRequestService {
 
   async recover(): Promise<void> {
     await this.landing.recover();
+  }
+
+  /**
+   * An image or video as it is in a revision's proposed tree, so Markdown in
+   * the description and comments can show media that lives in the repository.
+   * Revisions never change, so recent files stay cached for a video's range requests.
+   */
+  async revisionMedia(
+    requestNumberRaw: unknown,
+    revisionNumberRaw: unknown,
+    pathRaw: unknown,
+  ): Promise<{ bytes: Buffer; contentType: string }> {
+    const record = this.requiredRecord(requestNumberRaw);
+    const revision = this.requiredRevision(record, revisionNumberRaw);
+    const filePath = String(pathRaw ?? '').trim().replace(/^\.\//, '').replace(/^\/+/, '');
+    if (!filePath || filePath.split('/').some((part) => part === '..')) {
+      throw new ChangeRequestError('A valid repository-relative path is required.');
+    }
+    const image = guessImageMimeType(filePath);
+    const contentType = image.startsWith('image/') ? image : guessVideoMimeType(filePath);
+    if (!contentType.startsWith('image/') && !contentType.startsWith('video/')) {
+      throw new ChangeRequestError(`${filePath} is not an image or video.`, 415, 'not_media');
+    }
+    const key = `${record.repositoryId}:${revision.snapshotSha}:${filePath}`;
+    const cached = this.mediaCache.get(key);
+    if (cached) {
+      this.mediaCache.delete(key);
+      this.mediaCache.set(key, cached);
+      return { bytes: cached, contentType };
+    }
+    const store = await this.storeFor(record);
+    const bytes = await this.reviewStore.readBlob(store, revision.snapshotSha, filePath, MAX_REVISION_MEDIA_BYTES);
+    if (!bytes) {
+      throw new ChangeRequestError(
+        `${filePath} isn't in revision ${revision.number}, or is larger than ${MAX_REVISION_MEDIA_BYTES / 1024 / 1024} MB.`,
+        404,
+        'file_not_found',
+      );
+    }
+    this.mediaCache.set(key, bytes);
+    let total = [...this.mediaCache.values()].reduce((sum, value) => sum + value.length, 0);
+    for (const [oldKey, value] of this.mediaCache) {
+      if (total <= MEDIA_CACHE_BYTES || oldKey === key) break;
+      this.mediaCache.delete(oldKey);
+      total -= value.length;
+    }
+    return { bytes, contentType };
   }
 
   async changes(requestNumberRaw: unknown, revisionNumberRaw?: unknown): Promise<ChangeRequestChanges> {

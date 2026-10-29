@@ -206,6 +206,40 @@ export function registerChangeRequestRoutes(
     json(200, { ok: true, ...result });
   });
 
+  route.get('/api/change-requests/:requestNumber/media', async ({ req, params, url, res }) => {
+    const { bytes, contentType } = await service().revisionMedia(
+      params.requestNumber,
+      url.searchParams.get('revision') || undefined,
+      url.searchParams.get('path'),
+    );
+    const headers: Record<string, string> = {
+      'Content-Type': contentType,
+      'Accept-Ranges': 'bytes',
+      // SVGs may carry scripts; opened directly they must not run.
+      'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'private, max-age=300',
+    };
+    // Video players seek with byte ranges.
+    const range = byteRange(req.headers.range, bytes.length);
+    if (range === 'unsatisfiable') {
+      res.writeHead(416, { ...headers, 'Content-Range': `bytes */${bytes.length}` });
+      res.end();
+      return;
+    }
+    if (range) {
+      res.writeHead(206, {
+        ...headers,
+        'Content-Range': `bytes ${range.start}-${range.end}/${bytes.length}`,
+        'Content-Length': String(range.end - range.start + 1),
+      });
+      res.end(bytes.subarray(range.start, range.end + 1));
+      return;
+    }
+    res.writeHead(200, { ...headers, 'Content-Length': String(bytes.length) });
+    res.end(bytes);
+  });
+
   route.get('/api/change-requests/:requestNumber/comments', async ({ params, url, json }) => {
     const threads = await service().listComments(params.requestNumber, {
       revision: url.searchParams.get('revision') || undefined,
@@ -425,6 +459,27 @@ function requestActor(value: unknown): ChangeRequestActor {
     id: typeof input.id === 'string' && input.id.trim() ? input.id.trim() : null,
     label: String(input.label ?? '').trim() || 'DroneHub user',
   };
+}
+
+/** A single "bytes=start-end" range; anything else is served whole. */
+export function byteRange(
+  header: string | undefined,
+  size: number,
+): { start: number; end: number } | 'unsatisfiable' | null {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(String(header ?? '').trim());
+  if (!match || (!match[1] && !match[2])) return null;
+  let start: number;
+  let end: number;
+  if (!match[1]) {
+    const suffix = Number(match[2]);
+    start = Math.max(0, size - suffix);
+    end = size - 1;
+  } else {
+    start = Number(match[1]);
+    end = match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+  }
+  if (start >= size || end < start) return 'unsatisfiable';
+  return { start, end };
 }
 
 function statusFilter(value: string | null): ChangeRequestStatus | undefined {

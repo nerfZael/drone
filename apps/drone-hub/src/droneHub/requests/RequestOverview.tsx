@@ -13,12 +13,15 @@ export function RequestOverview({
   labelledBy,
   description,
   facts,
+  resolveImageSrc,
   children,
 }: {
   id: string;
   labelledBy: string;
   description: string;
   facts: RequestOverviewFact[];
+  /** Rewrites image and video sources in the description, such as relative paths into a repository. */
+  resolveImageSrc?: (src: string) => string | null;
   /** Extra content under the description, such as a timeline. */
   children?: React.ReactNode;
 }) {
@@ -36,6 +39,7 @@ export function RequestOverview({
             <MarkdownMessage
               text={normalizedDescription}
               className="dh-markdown text-11"
+              resolveImageSrc={resolveImageSrc}
             />
           ) : (
             <p className="text-11 italic text-[var(--muted)]">

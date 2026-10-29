@@ -261,3 +261,25 @@ function githubPath(requestNumber: number): string {
 function userActor() {
   return { kind: 'user' as const, id: null, label: 'DroneHub user' };
 }
+
+/**
+ * Serves relative Markdown images and videos from a revision's files:
+ * `![](docs/shot.png)` loads docs/shot.png as the revision proposes it. URLs
+ * with a scheme are left alone.
+ */
+export function changeRequestImageResolver(requestNumber: number, revision: number): (src: string) => string | null {
+  return (src) => {
+    if (/^[a-z][a-z0-9+.-]*:/i.test(src) || src.startsWith('//') || src.startsWith('#')) return null;
+    let filePath = src.split(/[?#]/)[0] ?? '';
+    try {
+      filePath = decodeURIComponent(filePath);
+    } catch {
+      // Keep it as written.
+    }
+    filePath = filePath.replace(/^\.\//, '').replace(/^\/+/, '');
+    if (!filePath) return null;
+    return `/api/change-requests/${encodeURIComponent(requestNumber)}/media?revision=${encodeURIComponent(
+      revision,
+    )}&path=${encodeURIComponent(filePath)}`;
+  };
+}

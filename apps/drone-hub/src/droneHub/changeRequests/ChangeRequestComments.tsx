@@ -6,6 +6,7 @@ import { UiToolbarButton } from '../../ui/components';
 import { MarkdownMessage } from '../chat/MarkdownMessage';
 import {
   addChangeRequestComment,
+  changeRequestImageResolver,
   editChangeRequestComment,
   listChangeRequestComments,
   resolveChangeRequestThread,
@@ -112,13 +113,20 @@ export function CommentComposer({
 
 function CommentItem({
   requestNumber,
+  revision,
   comment,
   onChanged,
 }: {
   requestNumber: number;
+  /** The thread's revision; relative images load from its files. */
+  revision: number;
   comment: ChangeRequestComment;
   onChanged: () => void;
 }) {
+  const resolveImageSrc = React.useMemo(
+    () => changeRequestImageResolver(requestNumber, revision),
+    [requestNumber, revision],
+  );
   const confirm = useAppConfirmDialog();
   const [editing, setEditing] = React.useState(false);
   // The Hub UI writes as the user; only those comments are editable here.
@@ -174,7 +182,7 @@ function CommentItem({
           }}
         />
       ) : (
-        <MarkdownMessage text={comment.body} className="dh-markdown text-11" />
+        <MarkdownMessage text={comment.body} className="dh-markdown text-11" resolveImageSrc={resolveImageSrc} />
       )}
     </div>
   );
@@ -253,7 +261,13 @@ export function CommentThread({
             </pre>
           ) : null}
           {thread.comments.map((comment) => (
-            <CommentItem key={comment.id} requestNumber={thread.requestNumber} comment={comment} onChanged={onChanged} />
+            <CommentItem
+              key={comment.id}
+              requestNumber={thread.requestNumber}
+              revision={thread.revision}
+              comment={comment}
+              onChanged={onChanged}
+            />
           ))}
           {replying ? (
             <CommentComposer

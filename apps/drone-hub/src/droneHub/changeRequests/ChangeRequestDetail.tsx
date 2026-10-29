@@ -29,6 +29,7 @@ import { CommentComposer, CommentThread, useChangeRequestThreads } from './Chang
 import type { DiffComments, DiffCommentSide } from '../changes/DiffBlock';
 import {
   addChangeRequestComment,
+  changeRequestImageResolver,
   closeChangeRequest,
   getRepositoryChangeRequestByNumber,
   listRepositoryCheckouts,
@@ -901,6 +902,10 @@ function ChangeRequestOverview({
   onThreadsChanged: () => void;
   onOpenFiles: () => void;
 }) {
+  const resolveImageSrc = React.useMemo(
+    () => changeRequestImageResolver(request.number, revision),
+    [request.number, revision],
+  );
   // Threads and landings in one conversation, oldest first.
   const items = [
     ...threads.map((thread) => ({ at: thread.createdAt, thread, landing: null })),
@@ -911,6 +916,7 @@ function ChangeRequestOverview({
       id={`change-request-${request.number}-overview-panel`}
       labelledBy={`change-request-${request.number}-overview-tab`}
       description={request.description}
+      resolveImageSrc={resolveImageSrc}
       facts={[
         { label: 'Created by', value: request.droneName },
         ...(showChatName ? [{ label: 'Chat', value: request.chatName }] : []),

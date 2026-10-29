@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -93,6 +94,20 @@ export class ChangeRequestReviewStore {
       timeoutMs: options.timeoutMs ?? GIT_TIMEOUT_MS,
       ...(options.env ? { env: { ...process.env, ...options.env } } : {}),
       ...(options.input !== undefined ? { input: options.input } : {}),
+    });
+  }
+
+  /** A file's bytes at a commit, or null when it is missing or larger than maxBytes. */
+  async readBlob(store: ReviewStore, commit: string, filePath: string, maxBytes: number): Promise<Buffer | null> {
+    const size = await this.raw(store, ['cat-file', '-s', `${commit}:${filePath}`]);
+    if (size.code !== 0 || Number(size.stdout.trim()) > maxBytes) return null;
+    return await new Promise((resolve) => {
+      execFile(
+        'git',
+        ['-C', store.path, 'cat-file', 'blob', `${commit}:${filePath}`],
+        { encoding: 'buffer', maxBuffer: maxBytes + 1, timeout: GIT_TIMEOUT_MS },
+        (error, stdout) => resolve(error ? null : stdout),
+      );
     });
   }
 

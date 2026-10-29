@@ -2229,6 +2229,15 @@ li.dh-md-status-item,
   background: var(--surface-softest);
 }
 .dh-markdown p > img:only-child { margin: .2rem 0; }
+.dh-markdown video {
+  display: block;
+  max-width: 100%;
+  max-height: 70vh;
+  margin: .72rem 0;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-softest);
+}
 
 .dh-markdown blockquote {
   margin: .9rem 0;

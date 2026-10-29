@@ -587,6 +587,11 @@ export type MarkdownMessageProps = {
   renderBlockCopyAction?: MarkdownBlockCopyActionRenderer;
   renderCodeBlock?: MarkdownCodeBlockRenderer;
   preferOpenLinkBeforeModifiedClick?: boolean;
+  /**
+   * Rewrites the src of an image (or a video written as one), for example to
+   * serve relative paths from a repository. Returning null keeps the src as written.
+   */
+  resolveImageSrc?: (src: string) => string | null;
 };
 
 type PreparedTextMentionLink = MarkdownTextMentionLink & {
@@ -812,6 +817,7 @@ type MarkdownCodeRenderContextValue = {
   tableSorts: Record<string, TableSortState>;
   setTableSort: (tableId: string, sort: TableSortState | null) => void;
   openExpandedTable: (table: ExpandedTableState) => void;
+  resolveImageSrc: MarkdownMessageProps['resolveImageSrc'];
 };
 
 const MarkdownCodeRenderContext = React.createContext<MarkdownCodeRenderContextValue | null>(null);
@@ -1159,6 +1165,29 @@ function StableMarkdownTable({
   );
 }
 
+const MARKDOWN_VIDEO_PATTERN = /\.(mp4|m4v|webm|mov|ogv)$/i;
+
+/** Image syntax pointing at a video file (`![demo](demo.mp4)`) shows a player, as on GitHub. */
+function StableMarkdownImage({ node: _node, src, alt, ...props }: React.ComponentProps<'img'> & { node?: unknown }) {
+  const context = React.useContext(MarkdownCodeRenderContext);
+  const written = typeof src === 'string' ? src : '';
+  const resolved = (written && context?.resolveImageSrc?.(written)) || written;
+  if (MARKDOWN_VIDEO_PATTERN.test(written.split(/[?#]/)[0] ?? '')) {
+    return (
+      <video
+        src={resolved || undefined}
+        title={alt || undefined}
+        aria-label={alt || undefined}
+        controls
+        preload="metadata"
+        playsInline
+      />
+    );
+  }
+  // Remote images load lazily and don't tell their host which page showed them.
+  return <img {...props} src={resolved || undefined} alt={alt ?? ''} loading="lazy" referrerPolicy="no-referrer" />;
+}
+
 // React uses component identity during reconciliation. Keep this map and every
 // renderer in it module-stable so a timer or data poll cannot replace unchanged
 // Markdown DOM nodes and destroy the user's browser text selection.
@@ -1180,6 +1209,7 @@ const STABLE_MARKDOWN_COMPONENTS: NonNullable<
   blockquote: StableMarkdownBlockquote,
   pre: StableMarkdownPre,
   table: StableMarkdownTable,
+  img: StableMarkdownImage,
 };
 
 const MARKDOWN_REMARK_PLUGINS = [remarkGfm, remarkBreaks];
@@ -1196,6 +1226,7 @@ export function MarkdownMessage({
   renderBlockCopyAction,
   renderCodeBlock,
   preferOpenLinkBeforeModifiedClick = false,
+  resolveImageSrc,
 }: MarkdownMessageProps) {
   const handleAnchorClick = React.useCallback(
     (event: React.MouseEvent<HTMLAnchorElement>, hrefText: string) => {
@@ -1268,6 +1299,7 @@ export function MarkdownMessage({
       tableSorts,
       setTableSort,
       openExpandedTable,
+      resolveImageSrc,
     }),
     [
       handleAnchorClick,
@@ -1277,6 +1309,7 @@ export function MarkdownMessage({
       renderBlockCopyAction,
       renderCodeBlock,
       renderMentionChildren,
+      resolveImageSrc,
       sourceLineOffset,
       setTableMode,
       setTableSort,

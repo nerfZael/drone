@@ -9,6 +9,7 @@ import {
   stableSortTableRows,
 } from '../../../packages/assistant-markdown/src/table-sort';
 import { MarkdownMessage } from '../src/droneHub/chat/MarkdownMessage';
+import { changeRequestImageResolver } from '../src/droneHub/changeRequests/change-request-api';
 
 function renderMarkdown(
   text: string,
@@ -356,4 +357,23 @@ describe('MarkdownMessage', () => {
     expect(/\.output-collapse\s*\{[^}]*overflow: hidden/.test(styles)).toBe(true);
   });
 
+  test('relative images load from a change request revision; remote ones stay as written', () => {
+    const html = renderMarkdown(
+      '![shot](./docs/my%20shot.png)\n\n![remote](https://example.com/a.png)',
+      { resolveImageSrc: changeRequestImageResolver(4, 2) },
+    );
+    expect(html).toContain('src="/api/change-requests/4/media?revision=2&amp;path=docs%2Fmy%20shot.png"');
+    expect(html).toContain('src="https://example.com/a.png"');
+    expect(html).toContain('referrerPolicy="no-referrer"');
+    expect(renderMarkdown('![shot](docs/a.png)')).toContain('src="docs/a.png"');
+  });
+
+  test('image syntax pointing at a video shows a player', () => {
+    const html = renderMarkdown('![demo](docs/demo.mp4)\n\n![remote](https://example.com/clip.webm?x=1)', {
+      resolveImageSrc: changeRequestImageResolver(4, 2),
+    });
+    expect(html).toContain('<video src="/api/change-requests/4/media?revision=2&amp;path=docs%2Fdemo.mp4" title="demo"');
+    expect(html).toContain('<video src="https://example.com/clip.webm?x=1"');
+    expect(html).not.toContain('<img');
+  });
 });

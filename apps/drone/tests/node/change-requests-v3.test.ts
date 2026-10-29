@@ -10,6 +10,7 @@ import { SqliteChangeRequestRepository } from '../../src/hub/change-requests/cha
 import { ChangeRequestPolicy } from '../../src/hub/change-requests/change-request-policy';
 import { ChangeRequestService } from '../../src/hub/change-requests/change-request-service';
 import type { ChangeRequestActor } from '../../src/hub/change-requests/change-request-types';
+import { byteRange } from '../../src/hub/routes/change-request-routes';
 import { memoryHubDatabase } from './helpers/memory-hub-database';
 
 const user: ChangeRequestActor = { kind: 'user', id: null, label: 'Tester' };
@@ -757,4 +758,43 @@ test('comments: anchors, threads that move or go outdated across revisions, and 
   } finally {
     await f.close();
   }
+});
+
+test('images and videos in a revision are served byte for byte for Markdown, and only media', async () => {
+  const f = await fixture();
+  try {
+    await git(f.alpha, 'checkout', '-q', '-b', 'feature', 'origin/main');
+    // A PNG signature plus bytes that aren't valid UTF-8, so a text round trip would corrupt them.
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0xff, 0xfe, 0x00, 0x80]);
+    const mp4 = Buffer.from([0x00, 0x00, 0x00, 0x18, 0x66, 0x74, 0x79, 0x70, 0xff, 0x80]);
+    await fs.mkdir(path.join(f.alpha, 'docs'), { recursive: true });
+    await fs.writeFile(path.join(f.alpha, 'docs/shot.png'), png);
+    await fs.writeFile(path.join(f.alpha, 'docs/demo.mp4'), mp4);
+    await git(f.alpha, 'add', 'docs');
+    await git(f.alpha, 'commit', '-q', '-m', 'add screenshot and demo');
+    await f.service.create({ droneRef: 'alpha', title: 'With media', actor: chatActor });
+
+    const image = await f.service.revisionMedia(1, undefined, './docs/shot.png');
+    assert.equal(image.contentType, 'image/png');
+    assert.deepEqual(image.bytes, png);
+    const video = await f.service.revisionMedia(1, 1, 'docs/demo.mp4');
+    assert.equal(video.contentType, 'video/mp4');
+    assert.deepEqual(video.bytes, mp4);
+    assert.deepEqual((await f.service.revisionMedia(1, 1, 'docs/demo.mp4')).bytes, mp4, 'served again from the cache');
+    await assert.rejects(f.service.revisionMedia(1, 1, 'docs/missing.png'), (error: any) => error.code === 'file_not_found');
+    await assert.rejects(f.service.revisionMedia(1, 1, 'README.md'), (error: any) => error.code === 'not_media');
+    await assert.rejects(f.service.revisionMedia(1, 1, '../secret.png'), /repository-relative path/);
+  } finally {
+    await f.close();
+  }
+});
+
+test('byte ranges for video seeking', () => {
+  assert.deepEqual(byteRange('bytes=0-', 10), { start: 0, end: 9 });
+  assert.deepEqual(byteRange('bytes=2-4', 10), { start: 2, end: 4 });
+  assert.deepEqual(byteRange('bytes=5-99', 10), { start: 5, end: 9 });
+  assert.deepEqual(byteRange('bytes=-3', 10), { start: 7, end: 9 });
+  assert.equal(byteRange('bytes=10-', 10), 'unsatisfiable');
+  assert.equal(byteRange(undefined, 10), null);
+  assert.equal(byteRange('bytes=0-1,4-5', 10), null);
 });
