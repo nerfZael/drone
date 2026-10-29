@@ -1,5 +1,4 @@
 import type { ServerResponse } from 'node:http';
-import path from 'node:path';
 
 import { ChangeRequestError } from '../change-requests/change-request-error';
 import type { ChangeRequestGithubMirrorService } from '../change-requests/change-request-github-mirror-service';
@@ -56,7 +55,7 @@ export function registerChangeRequestRoutes(
   route.get('/api/change-requests/events', async ({ req, res, url }) => {
     const droneId = url.searchParams.get('droneId')?.trim();
     if (!droneId) throw new ChangeRequestError('droneId is required');
-    const repoRoot = await service().repositoryRootForDrone(droneId);
+    const { repositoryId } = await service().repositoryForDrone(droneId);
     openHubSseStream({
       request: req,
       response: res,
@@ -64,11 +63,7 @@ export function registerChangeRequestRoutes(
       connectedData: { ok: true, droneId, at: deps.nowIso() },
       subscribe: () =>
         deps.subscribeToChanges?.((event) => {
-          if (
-            path.resolve(event.request.repoRoot) !== repoRoot ||
-            res.destroyed ||
-            res.writableEnded
-          ) {
+          if (event.request.repositoryId !== repositoryId || res.destroyed || res.writableEnded) {
             return;
           }
           deps.writeSseEvent(res, 'change_request_changed', {
@@ -82,16 +77,38 @@ export function registerChangeRequestRoutes(
     });
   });
 
+  route.get('/api/change-requests/checkouts', async ({ url, json }) => {
+    const checkouts = await service().checkoutsForDrone(url.searchParams.get('droneId'));
+    json(200, { ok: true, checkouts });
+  });
+
+  route.get('/api/change-requests/policy', async ({ url, json }) => {
+    const policy = await service().policyFor(policyScope(url));
+    json(200, { ok: true, policy });
+  });
+
+  route.patch('/api/change-requests/policy', async ({ url, readJson, json }) => {
+    const body = await readJson<Record<string, unknown>>();
+    const policy = await service().updatePolicy(policyScope(url), {
+      protectedOriginBranches: body.protectedOriginBranches,
+      acceptRisk: body.acceptRisk,
+      deployKey: body.deployKey,
+    });
+    json(200, { ok: true, policy });
+  });
+
   route.post('/api/change-requests', async ({ readJson, json }) => {
     const body = await readJson<Record<string, unknown>>();
     const request = await service().create({
       droneRef: String(body.droneRef ?? body.droneId ?? ''),
-      chatName: typeof body.chatName === 'string' ? body.chatName : undefined,
+      chatName: optionalString(body.chatName),
       chatId: typeof body.chatId === 'string' ? body.chatId : null,
       title: String(body.title ?? ''),
-      description: typeof body.description === 'string' ? body.description : undefined,
-      destinationBranch:
-        typeof body.destinationBranch === 'string' ? body.destinationBranch : undefined,
+      description: optionalString(body.description),
+      source: optionalString(body.source),
+      destinationBranch: optionalString(body.destinationBranch),
+      destinationLocation: optionalString(body.destinationLocation),
+      createFrom: optionalString(body.createFrom),
       actor: requestActor(body.actor),
     });
     json(201, { ok: true, request });
@@ -99,9 +116,10 @@ export function registerChangeRequestRoutes(
 
   route.get('/api/change-requests/:requestNumber', async ({ params, url, json }) => {
     const droneId = url.searchParams.get('droneId');
+    const refresh = url.searchParams.get('refresh') === '1';
     const request = droneId
-      ? await service().getByNumber(params.requestNumber, droneId)
-      : await service().get(params.requestNumber);
+      ? await service().getForDrone(params.requestNumber, droneId, { refresh })
+      : await service().get(params.requestNumber, { refresh });
     json(200, { ok: true, request });
   });
 
@@ -145,10 +163,12 @@ export function registerChangeRequestRoutes(
   route.patch('/api/change-requests/:requestNumber', async ({ params, readJson, json }) => {
     const body = await readJson<Record<string, unknown>>();
     const request = await service().update(params.requestNumber, {
-      title: typeof body.title === 'string' ? body.title : undefined,
-      description: typeof body.description === 'string' ? body.description : undefined,
-      destinationBranch:
-        typeof body.destinationBranch === 'string' ? body.destinationBranch : undefined,
+      title: optionalString(body.title),
+      description: optionalString(body.description),
+      destinationBranch: optionalString(body.destinationBranch),
+      destinationLocation: optionalString(body.destinationLocation),
+      createFrom:
+        body.createFrom === null ? null : typeof body.createFrom === 'string' ? body.createFrom : undefined,
       refreshSnapshot: typeof body.refreshSnapshot === 'boolean' ? body.refreshSnapshot : undefined,
       actor: requestActor(body.actor),
     });
@@ -160,48 +180,53 @@ export function registerChangeRequestRoutes(
     json(200, { ok: true, request });
   });
 
-  route.post(
-    '/api/change-requests/:requestNumber/apply-to-host',
-    async ({ params, readJson, json }) => {
-      const body = await readJson<Record<string, unknown>>();
-      const application = await service().applyToHostCheckout(params.requestNumber, {
-        droneId: body.droneId,
-        expectedRevision:
-          typeof body.expectedRevision === 'number' ? body.expectedRevision : undefined,
-      });
-      json(200, { ok: true, application });
-    },
-  );
-
-  route.post('/api/change-requests/:requestNumber/merge', async ({ params, readJson, json }) => {
+  route.post('/api/change-requests/:requestNumber/land', async ({ params, readJson, json }) => {
     const body = await readJson<Record<string, unknown>>();
-    const request = await service().merge(params.requestNumber, {
+    const method = body.method;
+    if (method !== 'merge' && method !== 'commit' && method !== 'stage') {
+      throw new ChangeRequestError('method must be merge, commit or stage');
+    }
+    const pins = body.pins && typeof body.pins === 'object' ? (body.pins as Record<string, unknown>) : null;
+    const result = await service().land(params.requestNumber, {
+      method,
+      checkout: optionalString(body.checkout),
+      branch: optionalString(body.branch),
+      message: optionalString(body.message),
+      pins: pins
+        ? {
+            revision: Number(pins.revision),
+            destinationSha: String(pins.destinationSha ?? ''),
+            candidateTreeSha: String(pins.candidateTreeSha ?? ''),
+          }
+        : undefined,
       actor: requestActor(body.actor),
-      commitMessage: typeof body.commitMessage === 'string' ? body.commitMessage : undefined,
-      expectedRevision:
-        typeof body.expectedRevision === 'number' ? body.expectedRevision : undefined,
-      expectedDestinationBranch:
-        typeof body.expectedDestinationBranch === 'string'
-          ? body.expectedDestinationBranch
-          : undefined,
-      expectedDestinationSha:
-        typeof body.expectedDestinationSha === 'string' ? body.expectedDestinationSha : undefined,
-      expectedCandidateTreeSha:
-        typeof body.expectedCandidateTreeSha === 'string'
-          ? body.expectedCandidateTreeSha
-          : undefined,
+      chat: requestChat(body.chat),
+      startDrone: body.startDrone === true,
     });
-    json(200, { ok: true, request });
+    json(200, { ok: true, ...result });
+  });
+
+  route.post('/api/change-requests/:requestNumber/revert', async ({ params, readJson, json }) => {
+    const body = await readJson<Record<string, unknown>>();
+    const request = await service().createRevert(params.requestNumber, requestActor(body.actor));
+    json(201, { ok: true, request });
   });
 
   route.post(
     '/api/change-requests/:requestNumber/github/publish',
     async ({ params, readJson, json }) => {
       const body = await readJson<Record<string, unknown>>();
-      await githubMirrorService().publish(params.requestNumber, {
-        merge: body.merge === true,
-        mergeMethod: mergeMethod(body.mergeMethod),
-      });
+      const current = await service().get(params.requestNumber);
+      if (current.githubMirror?.state === 'open') {
+        await githubMirrorService().sync(params.requestNumber);
+      } else {
+        await githubMirrorService().publish(params.requestNumber, {
+          merge: body.merge === true,
+          mergeMethod: mergeMethod(body.mergeMethod),
+          draft: body.draft === true,
+          actor: requestActor(body.actor),
+        });
+      }
       const request = await service().get(params.requestNumber);
       json(201, { ok: true, request });
     },
@@ -262,9 +287,9 @@ export function registerChangeRequestRoutes(
       mode: 'change-request',
       branchContext: {
         hostCurrent: request.destinationBranch,
-        droneCurrent: null,
+        droneCurrent: request.source?.branch ?? null,
         droneConfigured: null,
-        droneFromRef: request.baseBranch,
+        droneFromRef: request.destinationBranch,
       },
       request,
     });
@@ -314,6 +339,24 @@ function changeRequestRouter(apiRouter: HubRouter) {
     patch: (path: string, handler: HubRouteHandler) => apiRouter.patch(path, wrap(handler)),
     post: (path: string, handler: HubRouteHandler) => apiRouter.post(path, wrap(handler)),
   };
+}
+
+function policyScope(url: URL): { droneId?: string; repoPath?: string } {
+  return {
+    droneId: url.searchParams.get('droneId')?.trim() || undefined,
+    repoPath: url.searchParams.get('repoPath')?.trim() || undefined,
+  };
+}
+
+function requestChat(value: unknown): { droneId: string; chatName: string } | undefined {
+  const input = value && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+  const droneId = typeof input.droneId === 'string' ? input.droneId.trim() : '';
+  const chatName = typeof input.chatName === 'string' ? input.chatName.trim() : '';
+  return droneId && chatName ? { droneId, chatName } : undefined;
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
 }
 
 function requestActor(value: unknown): ChangeRequestActor {

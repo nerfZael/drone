@@ -300,7 +300,7 @@ describe('Drone Hub MCP principal authorization', () => {
     });
     expect(promoted.instructions).toContain('Prepare a fresh review workspace');
     expect(requests).toEqual([
-      { pathname: '/api/change-requests/8', method: 'GET', body: undefined },
+      { pathname: '/api/change-requests/8?refresh=1', method: 'GET', body: undefined },
       { pathname: '/api/change-requests/8/changes', method: 'GET', body: undefined },
       {
         pathname: '/api/change-requests/8/review-workspace',

@@ -1,43 +1,48 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
 
-import type { RunResult } from '../../host/dvm';
-import { ChangeRequestCheckoutApplier } from './change-request-checkout-applier';
+import { ChangeRequestCapture } from './change-request-capture';
 import {
-  ChangeRequestDirectMerger,
-  type ChangeRequestDirectMergerDependencies,
-} from './change-request-direct-merger';
+  ChangeRequestCheckouts,
+  checkoutId,
+  parseCheckoutId,
+  parseLocation,
+  sameLocation,
+  type ChangeRequestCheckoutDependencies,
+} from './change-request-checkouts';
+import { ChangeRequestDestinations } from './change-request-destinations';
 import { ChangeRequestError } from './change-request-error';
+import { normalizeChangeRequestBranch, type RunHostCommand } from './change-request-git';
 import {
-  normalizeChangeRequestBranch,
-  resolveChangeRequestBranch,
-  resolveChangeRequestCommit,
-  runChangeRequestGit,
-  type RunHostCommand,
-} from './change-request-git';
+  ChangeRequestLandingService,
+  originLock,
+  type ReviewPins,
+} from './change-request-landing-service';
 import { ChangeRequestLifecycle, normalizeChangeRequestActor } from './change-request-lifecycle';
-import type { ChangeRequestRepository } from './change-request-repository';
 import { ChangeRequestOperationLock } from './change-request-operation-lock';
-import { ChangeRequestObjectStore } from './change-request-object-store';
-import { prepareChangeRequestCandidate } from './prepare-change-request-candidate';
+import { ChangeRequestPolicy, githubRepositoryFromUrl } from './change-request-policy';
+import type {
+  ChangeRequestLandingRecord,
+  ChangeRequestRepository,
+  ChangeRequestRevisionInsert,
+} from './change-request-repository';
+import { ChangeRequestReviewStore, type ReviewStore } from './change-request-review-store';
 import {
   ChangeRequestReviewWorkspaceService,
-  type ChangeRequestReviewPromotion,
   type ChangeRequestReviewWorkspace,
-  type ChangeRequestReviewWorkspaceDependencies,
 } from './change-request-review-workspace';
-import {
-  ChangeRequestSnapshotService,
-  type ChangeRequestSnapshot,
-  type ChangeRequestSnapshotDependencies,
-} from './change-request-snapshot-service';
 import type {
   ChangeRequestActor,
-  ChangeRequestCheckoutApplication,
   ChangeRequestChanges,
+  ChangeRequestCheckoutRef,
+  ChangeRequestCheckoutView,
   ChangeRequestCreateInput,
+  ChangeRequestDestination,
   ChangeRequestFileChange,
+  ChangeRequestLanding,
+  ChangeRequestLandingOption,
   ChangeRequestLineStats,
+  ChangeRequestPolicyView,
   ChangeRequestRecord,
   ChangeRequestRevisionRecord,
   ChangeRequestRevisionView,
@@ -46,27 +51,59 @@ import type {
   ChangeRequestUpdateInput,
   ChangeRequestView,
 } from './change-request-types';
+import { prepareChangeRequestCandidate } from './prepare-change-request-candidate';
 
 export { ChangeRequestError } from './change-request-error';
 
-export type ChangeRequestServiceDependencies = ChangeRequestSnapshotDependencies &
-  ChangeRequestDirectMergerDependencies & {
+export type ChangeRequestServiceDependencies = ChangeRequestCheckoutDependencies & {
     repository: ChangeRequestRepository;
     runHostCommand: RunHostCommand;
     now: () => string;
     operationLock?: ChangeRequestOperationLock;
     lifecycle?: ChangeRequestLifecycle;
+    githubApi?: (apiPath: string) => Promise<any>;
+    /** Whether an agent chat may read or write the workspace holding a checkout. */
+    canChatAccessCheckout?: (
+      chat: { droneId: string; chatName: string },
+      checkout: ChangeRequestCheckoutRef,
+      access: 'read' | 'write',
+    ) => Promise<boolean>;
+    /** Starts a stopped drone and waits until commands can run in it. */
+    startDrone?: (droneId: string) => Promise<void>;
+    notifyCheckoutChanged?: (input: {
+      checkout: ChangeRequestCheckoutRef;
+      requestNumber: number;
+      branch: string;
+      changedFiles: string[];
+    }) => Promise<void>;
     githubMirrorLifecycle?: {
       syncAfterNativeUpdate: (record: ChangeRequestRecord) => Promise<void>;
       closeAfterNativeCompletion: (record: ChangeRequestRecord) => Promise<void>;
       refreshAfterNativeAssessment: (record: ChangeRequestRecord) => Promise<void>;
     };
-  } & Pick<ChangeRequestReviewWorkspaceDependencies, 'copyToContainer' | 'runCommandInDrone'>;
+  };
+
+export type ChangeRequestLandInput = {
+  method: 'merge' | 'commit' | 'stage';
+  /** Checkout id; required for stage, and for commit when the destination isn't a checkout. */
+  checkout?: string;
+  /** Branch to commit to; defaults to the destination branch. */
+  branch?: string;
+  message?: string;
+  pins?: ReviewPins;
+  actor: ChangeRequestActor;
+  /** The calling agent chat; its workspace access decides where it may commit or stage. */
+  chat?: { droneId: string; chatName: string };
+  /** User only: start a stopped destination drone first. */
+  startDrone?: boolean;
+};
+
+type PolicyScope = { droneId?: unknown; repoPath?: unknown };
 
 const MAX_TITLE_LENGTH = 240;
 const MAX_DESCRIPTION_LENGTH = 20_000;
-const MERGE_TIMEOUT_MS = 120_000;
 const ASSESSMENT_CONCURRENCY = 4;
+const ASSESSMENT_CACHE_LIMIT = 2_000;
 
 function requiredText(value: unknown, label: string, maxLength: number): string {
   const text = String(value ?? '').trim();
@@ -93,59 +130,104 @@ function statusType(statusCharRaw: string): ChangeRequestFileChange['statusType'
 }
 
 export class ChangeRequestService {
+  readonly checkouts: ChangeRequestCheckouts;
+  readonly reviewStore: ChangeRequestReviewStore;
+  readonly policy: ChangeRequestPolicy;
   private readonly operationLock: ChangeRequestOperationLock;
   private readonly lifecycle: ChangeRequestLifecycle;
-  private readonly snapshotService: ChangeRequestSnapshotService;
-  private readonly directMerger: ChangeRequestDirectMerger;
-  private readonly checkoutApplier: ChangeRequestCheckoutApplier;
-  private readonly objectStore: ChangeRequestObjectStore;
+  private readonly destinations: ChangeRequestDestinations;
+  private readonly capture: ChangeRequestCapture;
+  private readonly landing: ChangeRequestLandingService;
   private readonly reviewWorkspaceService: ChangeRequestReviewWorkspaceService;
+  private readonly assessmentCache = new Map<string, { conflicted: boolean; conflictFiles: string[] }>();
+  private readonly lineStatsCache = new Map<string, ChangeRequestLineStats | null>();
 
   constructor(private readonly deps: ChangeRequestServiceDependencies) {
     this.operationLock = deps.operationLock ?? new ChangeRequestOperationLock();
-    this.snapshotService = new ChangeRequestSnapshotService(deps);
-    this.objectStore = new ChangeRequestObjectStore(deps);
-    this.directMerger = new ChangeRequestDirectMerger(deps);
-    this.checkoutApplier = new ChangeRequestCheckoutApplier(deps);
-    this.reviewWorkspaceService = new ChangeRequestReviewWorkspaceService(deps);
-    this.lifecycle =
-      deps.lifecycle ??
-      new ChangeRequestLifecycle({
-        repository: deps.repository,
-        deleteHostRefBestEffort: deps.deleteHostRefBestEffort,
-        now: deps.now,
-      });
+    this.checkouts = new ChangeRequestCheckouts(deps);
+    this.reviewStore = new ChangeRequestReviewStore({ ...deps, operationLock: this.operationLock });
+    this.destinations = new ChangeRequestDestinations({
+      repository: deps.repository,
+      reviewStore: this.reviewStore,
+      checkouts: this.checkouts,
+      now: deps.now,
+    });
+    this.policy = new ChangeRequestPolicy(deps);
+    this.capture = new ChangeRequestCapture({
+      reviewStore: this.reviewStore,
+      checkouts: this.checkouts,
+      destinations: this.destinations,
+      now: deps.now,
+    });
+    this.landing = new ChangeRequestLandingService({
+      repository: deps.repository,
+      reviewStore: this.reviewStore,
+      checkouts: this.checkouts,
+      destinations: this.destinations,
+      policy: this.policy,
+      operationLock: this.operationLock,
+      runHostCommand: deps.runHostCommand,
+      storagePath: deps.storagePath,
+      now: deps.now,
+      notifyCheckoutChanged: deps.notifyCheckoutChanged,
+    });
+    this.reviewWorkspaceService = new ChangeRequestReviewWorkspaceService({
+      ...deps,
+      checkouts: this.checkouts,
+      reviewStore: this.reviewStore,
+      destinations: this.destinations,
+      storeFor: (record) => this.storeFor(record),
+      buildRevision: (store, input) => this.capture.buildRevision(store, input),
+    });
+    this.lifecycle = deps.lifecycle ?? new ChangeRequestLifecycle({ repository: deps.repository, now: deps.now });
   }
 
   async create(input: ChangeRequestCreateInput): Promise<ChangeRequestView> {
-    const id = crypto.randomUUID();
     const title = requiredText(input.title, 'title', MAX_TITLE_LENGTH);
     const description = optionalText(input.description, MAX_DESCRIPTION_LENGTH);
-    const source = await this.snapshotService.captureSource(input.droneRef, input.chatName);
-    const destinationBranch = await this.validBranch(
-      source.repoRoot,
-      input.destinationBranch || source.baseBranch,
-    );
-    const snapshot = await this.snapshotService.capture(id, 1, source);
-    const now = this.deps.now();
+    const chatName = String(input.chatName ?? '').trim() || 'default';
+    const { root, drone, droneId } = await this.checkouts.repositoryRootForDrone(input.droneRef);
+    const store = await this.storeForRoot(root);
+    const sourceCheckout = input.source
+      ? parseCheckoutId(input.source)
+      : await this.checkouts.defaultCheckoutForChat(droneId, chatName);
+    // An agent may only capture a checkout it can read; its own is the default.
+    if (input.source && input.actor.kind === 'chat') {
+      await this.assertChatAccess({ droneId, chatName }, sourceCheckout, 'read');
+    }
+    const destination = await this.validDestination(store, {
+      branch: input.destinationBranch || normalizeChangeRequestBranch(drone?.repo?.baseRef),
+      location: input.destinationLocation,
+      createFrom: input.createFrom,
+    });
+    const id = crypto.randomUUID();
     const actor = normalizeChangeRequestActor(input.actor);
-    let created: ChangeRequestRecord;
+    const source = await this.capture.captureSource(store, sourceCheckout);
+    let revision: ChangeRequestRevisionInsert | null = null;
     try {
-      created = await this.deps.repository.insert(
+      revision = await this.capture.buildRevision(store, {
+        requestId: id,
+        revisionNumber: 1,
+        sourceHeadSha: source.headSha,
+        destination,
+        origin: { kind: 'checkout', checkout: source.checkout, branch: source.branch },
+        actor,
+      });
+      const now = this.deps.now();
+      const chat = drone?.chats?.[chatName];
+      const created = await this.deps.repository.insert(
         {
           id,
           status: 'open',
-          droneId: snapshot.droneId,
-          droneName: snapshot.droneName,
-          chatId: input.chatId ?? snapshot.chatId,
-          chatName: snapshot.chatName,
-          repoRoot: snapshot.repoRoot,
-          baseBranch: snapshot.baseBranch,
-          baseSha: snapshot.baseSha,
-          destinationBranch,
-          snapshotRef: snapshot.snapshotRef,
-          snapshotSha: snapshot.snapshotSha,
-          sourceHeadSha: snapshot.sourceHeadSha,
+          repositoryId: store.repositoryId,
+          repoRoot: store.repoRoot,
+          droneId,
+          droneName: String(drone?.name ?? droneId),
+          chatId: input.chatId ?? (typeof chat?.id === 'string' ? chat.id : null),
+          chatName,
+          source: { checkout: source.checkout, branch: source.branch },
+          destination,
+          destinationBranch: destination.branch,
           revision: 1,
           title,
           description,
@@ -159,28 +241,345 @@ export class ChangeRequestService {
           closedAt: null,
           githubMirror: null,
         },
-        {
-          number: 1,
-          baseBranch: snapshot.baseBranch,
-          baseSha: snapshot.baseSha,
-          snapshotRef: snapshot.snapshotRef,
-          snapshotSha: snapshot.snapshotSha,
-          sourceRef: snapshot.sourceRef,
-          sourceHeadSha: snapshot.sourceHeadSha,
-          objectStorePath: snapshot.objectStorePath,
-          createdBy: actor,
-          createdAt: now,
-        },
+        revision,
       );
+      return await this.view(created);
     } catch (error) {
-      await this.snapshotService.discard(id, snapshot);
+      if (revision) await this.capture.discard(store, revision);
       throw error;
+    } finally {
+      await this.reviewStore.deleteRefsBestEffort(store, [source.tempRef]);
     }
-    return await this.view(created);
   }
 
-  async get(requestNumberRaw: unknown): Promise<ChangeRequestView> {
-    return await this.view(this.requiredRecord(requestNumberRaw));
+  async get(requestNumberRaw: unknown, options: { refresh?: boolean } = {}): Promise<ChangeRequestView> {
+    return await this.view(this.requiredRecord(requestNumberRaw), options);
+  }
+
+  /** A request, only when it belongs to the repository of the given drone. */
+  async getForDrone(
+    numberRaw: unknown,
+    droneIdRaw: unknown,
+    options: { refresh?: boolean } = {},
+  ): Promise<ChangeRequestView> {
+    const number = Number(numberRaw);
+    if (!Number.isSafeInteger(number) || number <= 0) {
+      throw new ChangeRequestError('change request number must be a positive integer');
+    }
+    const { repositoryId } = await this.repositoryForDrone(droneIdRaw);
+    const record = this.deps.repository.getByNumber(number);
+    if (!record || record.repositoryId !== repositoryId) {
+      throw new ChangeRequestError(`unknown change request: #${number}`, 404, 'not_found');
+    }
+    return await this.view(record, options);
+  }
+
+  async repositoryForDrone(droneIdRaw: unknown): Promise<{ repositoryId: string; repoRoot: string }> {
+    const droneId = String(droneIdRaw ?? '').trim();
+    if (!droneId) throw new ChangeRequestError('droneId is required');
+    const { root } = await this.checkouts.repositoryRootForDrone(droneId);
+    return { repositoryId: await this.deps.repository.repositoryId(root), repoRoot: root };
+  }
+
+  async list(
+    filters: { droneId?: string; chatName?: string; status?: ChangeRequestStatus } = {},
+  ): Promise<ChangeRequestView[]> {
+    const repositoryId = filters.droneId
+      ? (await this.repositoryForDrone(filters.droneId)).repositoryId
+      : undefined;
+    const records = this.deps.repository.list({
+      repositoryId,
+      chatName: filters.chatName,
+      status: filters.status,
+    });
+    return await mapWithConcurrency(records, ASSESSMENT_CONCURRENCY, (record) => this.view(record));
+  }
+
+  async checkoutsForDrone(droneId: unknown): Promise<ChangeRequestCheckoutView[]> {
+    const { repoRoot } = await this.repositoryForDrone(droneId);
+    return await this.checkouts.list(repoRoot);
+  }
+
+  async revisions(requestNumberRaw: unknown): Promise<ChangeRequestRevisionView[]> {
+    const record = this.requiredRecord(requestNumberRaw);
+    const store = await this.storeFor(record);
+    return await Promise.all(
+      this.deps.repository.listRevisions(record.id).map((revision) => this.revisionView(store, revision)),
+    );
+  }
+
+  async refreshAssessment(requestNumberRaw: unknown): Promise<ChangeRequestView> {
+    const id = this.requiredRecord(requestNumberRaw).id;
+    return await this.withLock(id, async () => {
+      const view = await this.view(this.requiredRecord(id), { refresh: true });
+      await this.deps.githubMirrorLifecycle?.refreshAfterNativeAssessment(this.requiredRecord(id));
+      await this.deps.repository.emitEvent(id, 'change_request.updated', this.deps.now());
+      return { ...view, ...(await this.view(this.requiredRecord(id))) };
+    });
+  }
+
+  async update(requestNumberRaw: unknown, input: ChangeRequestUpdateInput): Promise<ChangeRequestView> {
+    const id = this.requiredRecord(requestNumberRaw).id;
+    return await this.withLock(id, async () => {
+      const current = this.requiredOpenRecord(id);
+      const store = await this.storeFor(current);
+      const destinationChanged =
+        input.destinationBranch !== undefined ||
+        input.destinationLocation !== undefined ||
+        input.createFrom !== undefined;
+      const destination = destinationChanged
+        ? await this.validDestination(store, {
+            branch: input.destinationBranch ?? current.destination.branch,
+            location:
+              input.destinationLocation ??
+              (current.destination.location.kind === 'origin'
+                ? 'origin'
+                : checkoutId(current.destination.location.checkout)),
+            createFrom:
+              input.createFrom === undefined ? current.destination.createFrom : input.createFrom,
+          })
+        : current.destination;
+      const retargeted = destinationChanged && !sameDestination(destination, current.destination);
+      if (
+        retargeted &&
+        destination.location.kind !== 'origin' &&
+        current.githubMirror?.state === 'open'
+      ) {
+        throw new ChangeRequestError(
+          'This change request has an open pull request, which needs an origin branch. Close the pull request before moving the destination into a checkout.',
+          409,
+          'pull_request_open',
+        );
+      }
+      const actor = normalizeChangeRequestActor(input.actor ?? current.createdBy);
+      let revision: ChangeRequestRevisionInsert | null = null;
+      let tempRef: string | null = null;
+      try {
+        if (input.refreshSnapshot === true) {
+          if (!current.source) {
+            throw new ChangeRequestError(
+              'This change request has no source checkout to refresh from.',
+              409,
+              'source_missing',
+            );
+          }
+          const source = await this.capture.captureSource(store, current.source.checkout);
+          tempRef = source.tempRef;
+          if (source.branch !== current.source.branch) {
+            throw new ChangeRequestError(
+              `The source checkout switched from ${current.source.branch} to ${source.branch}. Switch back or open a new change request.`,
+              409,
+              'source_switched',
+            );
+          }
+          revision = await this.capture.buildRevision(store, {
+            requestId: id,
+            revisionNumber: current.revision + 1,
+            sourceHeadSha: source.headSha,
+            destination,
+            origin: { kind: 'checkout', checkout: source.checkout, branch: source.branch },
+            actor,
+          });
+        } else if (retargeted) {
+          const previous = this.currentRevision(current);
+          revision = await this.capture.buildRevision(store, {
+            requestId: id,
+            revisionNumber: current.revision + 1,
+            sourceHeadSha: previous.sourceHeadSha,
+            destination,
+            origin: { kind: 'retarget', fromRevision: previous.number },
+            actor,
+          });
+        }
+        const patch = {
+          destination,
+          ...(revision ? { revision: revision.number } : {}),
+          ...(input.title === undefined ? {} : { title: requiredText(input.title, 'title', MAX_TITLE_LENGTH) }),
+          ...(input.description === undefined
+            ? {}
+            : { description: optionalText(input.description, MAX_DESCRIPTION_LENGTH) }),
+          lastError: null,
+          updatedAt: this.deps.now(),
+        };
+        const updated = revision
+          ? await this.deps.repository.updateWithRevision(id, patch, revision)
+          : await this.deps.repository.update(id, patch);
+        await this.deps.githubMirrorLifecycle?.syncAfterNativeUpdate(updated);
+        return await this.view(this.requiredRecord(id));
+      } catch (error) {
+        if (revision) await this.capture.discard(store, revision);
+        throw error;
+      } finally {
+        if (tempRef) await this.reviewStore.deleteRefsBestEffort(store, [tempRef]);
+      }
+    });
+  }
+
+  async close(requestNumberRaw: unknown): Promise<ChangeRequestView> {
+    const id = this.requiredRecord(requestNumberRaw).id;
+    return await this.withLock(id, async () => {
+      const closed = await this.lifecycle.completeClose(this.requiredOpenRecord(id));
+      await this.deps.githubMirrorLifecycle?.closeAfterNativeCompletion(closed);
+      return await this.view(this.requiredRecord(id));
+    });
+  }
+
+  async land(
+    requestNumberRaw: unknown,
+    input: ChangeRequestLandInput,
+  ): Promise<{ request: ChangeRequestView; landing: ChangeRequestLanding; matchesReviewedDestination?: boolean }> {
+    const id = this.requiredRecord(requestNumberRaw).id;
+    return await this.withLock(id, async () => {
+      const record = this.requiredOpenRecord(id);
+      const revision = this.currentRevision(record);
+      const store = await this.storeFor(record);
+      const actor = normalizeChangeRequestActor(input.actor);
+      const message = String(input.message ?? '').trim() || `${record.title} (CR #${record.number})`;
+      const assertMayWrite = async (checkout: ChangeRequestCheckoutRef) => {
+        if (actor.kind !== 'chat') return;
+        await this.assertChatAccess(input.chat, checkout, 'write');
+      };
+      const run = async (): Promise<{ landing: ChangeRequestLandingRecord; matchesReviewedDestination?: boolean }> => {
+        if (input.method === 'merge') {
+          return { landing: await this.landing.merge({ record, revision, store, actor, message, pins: input.pins }) };
+        }
+        if (input.method === 'stage') {
+          if (!input.checkout) throw new ChangeRequestError('checkout is required to stage');
+          const checkout = parseCheckoutId(input.checkout);
+          await assertMayWrite(checkout);
+          const staged = await this.landing.stage({ record, revision, store, actor, checkout });
+          return { landing: staged, matchesReviewedDestination: staged.matchesReviewedDestination };
+        }
+        const checkout = input.checkout
+          ? parseCheckoutId(input.checkout)
+          : record.destination.location.kind === 'checkout'
+            ? record.destination.location.checkout
+            : null;
+        if (!checkout) {
+          throw new ChangeRequestError(
+            'checkout is required: this change request targets origin, so name the checkout to commit in.',
+          );
+        }
+        await assertMayWrite(checkout);
+        const branch = normalizeChangeRequestBranch(input.branch) || record.destination.branch;
+        return {
+          landing: await this.landing.commit({ record, revision, store, actor, message, pins: input.pins, checkout, branch }),
+        };
+      };
+      let result: { landing: ChangeRequestLandingRecord; matchesReviewedDestination?: boolean };
+      try {
+        result = await run();
+      } catch (error) {
+        const droneId =
+          error instanceof ChangeRequestError && error.code === 'checkout_unavailable'
+            ? String(error.details.droneId ?? '')
+            : '';
+        if (!input.startDrone || !droneId || !this.deps.startDrone || actor.kind === 'chat') throw error;
+        await this.deps.startDrone(droneId);
+        result = await run();
+      }
+      const updated = this.requiredRecord(id);
+      if (updated.status === 'merged') await this.deps.githubMirrorLifecycle?.closeAfterNativeCompletion(updated);
+      const { requestId: _requestId, ...landing } = result.landing;
+      return {
+        request: await this.view(this.requiredRecord(id)),
+        landing,
+        ...(result.matchesReviewedDestination === undefined
+          ? {}
+          : { matchesReviewedDestination: result.matchesReviewedDestination }),
+      };
+    });
+  }
+
+  /** A new change request that undoes a landed one on top of the destination's current tip. */
+  async createRevert(requestNumberRaw: unknown, actorRaw: ChangeRequestActor): Promise<ChangeRequestView> {
+    const original = this.requiredRecord(requestNumberRaw);
+    const landed = this.deps.repository
+      .listLandings(original.id)
+      .find((landing) => landing.completesRequest && landing.status === 'done' && landing.afterSha);
+    if (landed?.method === 'publish') {
+      throw new ChangeRequestError(
+        'This change request was merged through its GitHub pull request. Use Revert on the pull request instead.',
+        409,
+        'not_revertible',
+      );
+    }
+    if (original.status !== 'merged' || !landed?.afterSha || landed.afterSha === landed.beforeSha) {
+      throw new ChangeRequestError('Only a merged change request with its own commit can be reverted.', 409, 'not_revertible');
+    }
+    const store = await this.storeFor(original);
+    const id = crypto.randomUUID();
+    const actor = normalizeChangeRequestActor(actorRaw);
+    const destination: ChangeRequestDestination = {
+      location: original.destination.location,
+      branch: original.destination.branch,
+      createFrom: null,
+    };
+    const revision = await this.capture.buildRevert(store, {
+      requestId: id,
+      landedSha: landed.afterSha,
+      destination,
+      revertsRequest: original.number,
+      actor,
+    });
+    try {
+      const now = this.deps.now();
+      const created = await this.deps.repository.insert(
+        {
+          id,
+          status: 'open',
+          repositoryId: original.repositoryId,
+          repoRoot: original.repoRoot,
+          droneId: original.droneId,
+          droneName: original.droneName,
+          chatId: actor.kind === 'chat' ? actor.id : null,
+          chatName: actor.kind === 'chat' ? original.chatName : 'default',
+          source: null,
+          destination,
+          destinationBranch: destination.branch,
+          revision: 1,
+          title: `Revert CR #${original.number}: ${original.title}`.slice(0, MAX_TITLE_LENGTH),
+          description: `Reverts change request #${original.number} (${landed.afterSha.slice(0, 12)}).`,
+          createdBy: actor,
+          mergedBy: null,
+          mergeCommitSha: null,
+          lastError: null,
+          createdAt: now,
+          updatedAt: now,
+          mergedAt: null,
+          closedAt: null,
+          githubMirror: null,
+        },
+        revision,
+      );
+      return await this.view(created);
+    } catch (error) {
+      await this.capture.discard(store, revision);
+      throw error;
+    }
+  }
+
+  /** The policy of the repository a drone works in, or of a repository path. */
+  async policyFor(scope: PolicyScope): Promise<ChangeRequestPolicyView> {
+    return await this.policy.view(await this.policyStore(scope));
+  }
+
+  async updatePolicy(
+    scope: PolicyScope,
+    input: { protectedOriginBranches?: unknown; acceptRisk?: unknown; deployKey?: unknown },
+  ): Promise<ChangeRequestPolicyView> {
+    const store = await this.policyStore(scope);
+    // Policy writes and origin merges share one lock, so a merge can't pass the
+    // check just before a branch becomes protected.
+    await this.operationLock.withLock(originLock(store.repositoryId), async () => {
+      if (input.protectedOriginBranches !== undefined) {
+        await this.policy.setProtectedBranches(store, input.protectedOriginBranches);
+      }
+      if (input.deployKey === 'create') await this.policy.createDeployKey(store);
+      if (input.deployKey === 'delete') await this.policy.deleteDeployKey(store);
+      if (typeof input.acceptRisk === 'boolean') await this.policy.setAcceptRisk(store, input.acceptRisk);
+    });
+    return await this.policy.view(store);
   }
 
   async prepareReviewWorkspace(input: {
@@ -188,8 +587,14 @@ export class ChangeRequestService {
     revision?: unknown;
     reviewerDroneRef: string;
   }): Promise<ChangeRequestReviewWorkspace> {
-    const id = this.requiredRecord(input.requestNumber).id;
-    return await this.withLock(id, () => this.reviewWorkspaceService.prepare(input));
+    const record = this.requiredOpenRecord(input.requestNumber);
+    return await this.withLock(record.id, () =>
+      this.reviewWorkspaceService.prepare({
+        record,
+        revision: this.requiredRevision(record, input.revision),
+        reviewerDroneRef: input.reviewerDroneRef,
+      }),
+    );
   }
 
   async updateFromReviewWorkspace(input: {
@@ -201,453 +606,43 @@ export class ChangeRequestService {
     const id = this.requiredRecord(input.requestNumber).id;
     return await this.withLock(id, async () => {
       const current = this.requiredOpenRecord(id);
-      let promotion: ChangeRequestReviewPromotion | null = null;
-      let updated: ChangeRequestRecord;
+      const store = await this.storeFor(current);
+      const revision = await this.reviewWorkspaceService.capturePromotion({
+        record: current,
+        revision: this.currentRevision(current),
+        workspaceId: input.workspaceId,
+        reviewerDroneRef: input.reviewerDroneRef,
+        actor: normalizeChangeRequestActor(input.actor),
+      });
       try {
-        promotion = await this.reviewWorkspaceService.capturePromotion({
-          record: current,
-          workspaceId: input.workspaceId,
-          reviewerDroneRef: input.reviewerDroneRef,
-        });
-        const updatedAt = this.deps.now();
-        updated = await this.deps.repository.updateWithRevision(
+        const updated = await this.deps.repository.updateWithRevision(
           id,
-          {
-            baseSha: promotion.baseSha,
-            snapshotRef: promotion.snapshotRef,
-            snapshotSha: promotion.snapshotSha,
-            sourceHeadSha: promotion.sourceHeadSha,
-            revision: current.revision + 1,
-            lastError: null,
-            updatedAt,
-          },
-          {
-            number: current.revision + 1,
-            baseBranch: current.baseBranch,
-            baseSha: promotion.baseSha,
-            snapshotRef: promotion.snapshotRef,
-            snapshotSha: promotion.snapshotSha,
-            sourceRef: promotion.sourceRef,
-            sourceHeadSha: promotion.sourceHeadSha,
-            objectStorePath: promotion.objectStorePath,
-            createdBy: normalizeChangeRequestActor(input.actor),
-            createdAt: updatedAt,
-          },
+          { revision: revision.number, lastError: null, updatedAt: this.deps.now() },
+          revision,
         );
+        await this.deps.githubMirrorLifecycle?.syncAfterNativeUpdate(updated);
       } catch (error) {
-        if (promotion) await this.reviewWorkspaceService.discardPromotion(current, promotion);
+        await this.capture.discard(store, revision);
         throw error;
       }
-      await this.deps.githubMirrorLifecycle?.syncAfterNativeUpdate(updated);
       return await this.view(this.requiredRecord(id));
     });
   }
 
-  async revisions(requestNumberRaw: unknown): Promise<ChangeRequestRevisionView[]> {
+  async recover(): Promise<void> {
+    await this.landing.recover();
+  }
+
+  async changes(requestNumberRaw: unknown, revisionNumberRaw?: unknown): Promise<ChangeRequestChanges> {
     const record = this.requiredRecord(requestNumberRaw);
-    return await Promise.all(
-      this.deps.repository
-        .listRevisions(record.id)
-        .map((revision) => this.revisionView(record, revision)),
-    );
-  }
-
-  async getByNumber(numberRaw: unknown, droneIdRaw: unknown): Promise<ChangeRequestView> {
-    const number = Number(numberRaw);
-    if (!Number.isSafeInteger(number) || number <= 0) {
-      throw new ChangeRequestError('change request number must be a positive integer');
-    }
-    const repoRoot = await this.repositoryRootForDrone(droneIdRaw);
-    const record = this.deps.repository.getByNumber(number);
-    if (!record || path.resolve(record.repoRoot) !== repoRoot) {
-      throw new ChangeRequestError(`unknown change request: #${number}`, 404, 'not_found');
-    }
-    return await this.view(record);
-  }
-
-  async repositoryRootForDrone(droneIdRaw: unknown): Promise<string> {
-    const droneId = String(droneIdRaw ?? '').trim();
-    if (!droneId) throw new ChangeRequestError('droneId is required');
-    const resolved = await this.deps.resolveDrone(droneId);
-    if (!resolved) {
-      throw new ChangeRequestError(`unknown drone: ${droneId}`, 404, 'drone_not_found');
-    }
-    if (resolved.kind !== 'real') {
-      throw new ChangeRequestError(`drone is still starting: ${droneId}`, 409, 'drone_starting');
-    }
-    const repoPath = String(resolved.drone?.repoPath ?? '').trim();
-    if (!repoPath) throw new ChangeRequestError('drone has no attached repository');
-    return path.resolve(await this.deps.gitTopLevel(repoPath));
-  }
-
-  async list(
-    filters: {
-      droneId?: string;
-      chatName?: string;
-      status?: ChangeRequestStatus;
-    } = {},
-  ): Promise<ChangeRequestView[]> {
-    const repoRoot = filters.droneId ? await this.repositoryRootForDrone(filters.droneId) : null;
-    const records = this.deps.repository.list({
-      ...(repoRoot ? {} : { droneId: filters.droneId }),
-      chatName: filters.chatName,
-      status: filters.status,
-    });
-    return await mapWithConcurrency(
-      repoRoot ? records.filter((record) => path.resolve(record.repoRoot) === repoRoot) : records,
-      ASSESSMENT_CONCURRENCY,
-      (record) => this.view(record),
-    );
-  }
-
-  async refreshAssessment(requestNumberRaw: unknown): Promise<ChangeRequestView> {
-    const id = this.requiredRecord(requestNumberRaw).id;
-    return await this.withLock(id, async () => {
-      const current = this.requiredRecord(id);
-      if (current.status === 'open') {
-        const revision = this.currentRevision(current);
-        if (revision.objectStorePath) {
-          await this.objectStore.refreshTargets(revision.objectStorePath, current.repoRoot);
-        } else {
-          await this.git(current.repoRoot, ['fetch', 'origin', '--prune'], MERGE_TIMEOUT_MS);
-        }
-      }
-      await this.deps.githubMirrorLifecycle?.refreshAfterNativeAssessment(this.requiredRecord(id));
-      const updated = await this.deps.repository.emitEvent(
-        id,
-        'change_request.updated',
-        this.deps.now(),
-      );
-      return await this.view(updated);
-    });
-  }
-
-  async update(
-    requestNumberRaw: unknown,
-    input: ChangeRequestUpdateInput,
-  ): Promise<ChangeRequestView> {
-    const id = this.requiredRecord(requestNumberRaw).id;
-    return await this.withLock(id, async () => {
-      const current = this.requiredOpenRecord(id);
-      const destinationBranch = input.destinationBranch
-        ? await this.validBranch(current.repoRoot, input.destinationBranch)
-        : current.destinationBranch;
-      let snapshotPatch: Partial<ChangeRequestRecord> = {};
-      let snapshot: ChangeRequestSnapshot | null = null;
-      if (input.refreshSnapshot !== false) {
-        const source = await this.snapshotService.captureSource(
-          current.droneId,
-          current.chatName,
-          current,
-        );
-        snapshot = await this.snapshotService.capture(id, current.revision + 1, source);
-        snapshotPatch = {
-          baseSha: snapshot.baseSha,
-          snapshotRef: snapshot.snapshotRef,
-          snapshotSha: snapshot.snapshotSha,
-          sourceHeadSha: snapshot.sourceHeadSha,
-          revision: current.revision + 1,
-        };
-      }
-      let updated: ChangeRequestRecord;
-      try {
-        const patch = {
-          ...snapshotPatch,
-          destinationBranch,
-          ...(input.title === undefined
-            ? {}
-            : { title: requiredText(input.title, 'title', MAX_TITLE_LENGTH) }),
-          ...(input.description === undefined
-            ? {}
-            : { description: optionalText(input.description, MAX_DESCRIPTION_LENGTH) }),
-          lastError: null,
-          updatedAt: this.deps.now(),
-        };
-        updated = snapshotPatch.snapshotRef
-          ? await this.deps.repository.updateWithRevision(id, patch, {
-              number: current.revision + 1,
-              baseBranch: current.baseBranch,
-              baseSha: snapshotPatch.baseSha!,
-              snapshotRef: snapshotPatch.snapshotRef,
-              snapshotSha: snapshotPatch.snapshotSha!,
-              sourceRef: snapshot!.sourceRef,
-              sourceHeadSha: snapshotPatch.sourceHeadSha!,
-              objectStorePath: snapshot!.objectStorePath,
-              createdBy: normalizeChangeRequestActor(input.actor ?? current.createdBy),
-              createdAt: patch.updatedAt,
-            })
-          : await this.deps.repository.update(id, patch);
-      } catch (error) {
-        if (snapshot) await this.snapshotService.discard(id, snapshot);
-        throw error;
-      }
-      await this.deps.githubMirrorLifecycle?.syncAfterNativeUpdate(updated);
-      updated = this.requiredRecord(id);
-      return await this.view(updated);
-    });
-  }
-
-  async close(requestNumberRaw: unknown): Promise<ChangeRequestView> {
-    const id = this.requiredRecord(requestNumberRaw).id;
-    return await this.withLock(id, async () => {
-      const current = this.requiredOpenRecord(id);
-      const closed = await this.lifecycle.completeClose(current);
-      await this.deps.githubMirrorLifecycle?.closeAfterNativeCompletion(closed);
-      return await this.view(this.requiredRecord(id));
-    });
-  }
-
-  async applyToHostCheckout(
-    requestNumberRaw: unknown,
-    input: { droneId: unknown; expectedRevision?: number },
-  ): Promise<ChangeRequestCheckoutApplication> {
-    const id = this.requiredRecord(requestNumberRaw).id;
-    return await this.withLock(id, async () => {
-      const current = this.requiredOpenRecord(id);
-      const revision = this.currentRevision(current);
-      if (input.expectedRevision !== undefined && input.expectedRevision !== revision.number) {
-        throw new ChangeRequestError(
-          'The change request revision changed before it could be applied. Review the latest revision and try again.',
-          409,
-          'review_candidate_outdated',
-          { expectedRevision: input.expectedRevision, revision: revision.number },
-        );
-      }
-      const checkoutRoot = await this.repositoryRootForDrone(input.droneId);
-      if (path.resolve(current.repoRoot) !== checkoutRoot) {
-        throw new ChangeRequestError(
-          'The selected host checkout belongs to a different repository.',
-          409,
-          'checkout_repository_mismatch',
-        );
-      }
-      return await this.operationLock.withLock(`checkout:${checkoutRoot}`, async () => {
-        const receipt = await this.checkoutApplier.apply(current, revision, checkoutRoot);
-        return { ...receipt, request: await this.view(this.requiredRecord(id)) };
-      });
-    });
-  }
-
-  async merge(
-    requestNumberRaw: unknown,
-    input: {
-      actor: ChangeRequestActor;
-      commitMessage?: string;
-      expectedRevision?: number;
-      expectedDestinationBranch?: string;
-      expectedDestinationSha?: string;
-      expectedCandidateTreeSha?: string;
-    },
-  ): Promise<ChangeRequestView> {
-    const id = this.requiredRecord(requestNumberRaw).id;
-    return await this.withLock(id, async () => {
-      const current = this.requiredOpenRecord(id);
-      const revision = this.currentRevision(current);
-      const expectedDestinationBranch = input.expectedDestinationBranch
-        ? normalizeChangeRequestBranch(input.expectedDestinationBranch)
-        : '';
-      const expectedDestinationSha = String(input.expectedDestinationSha ?? '')
-        .trim()
-        .toLowerCase();
-      const expectedCandidateTreeSha = String(input.expectedCandidateTreeSha ?? '')
-        .trim()
-        .toLowerCase();
-      const reviewPins = [
-        input.expectedRevision !== undefined,
-        Boolean(expectedDestinationBranch),
-        Boolean(expectedDestinationSha),
-        Boolean(expectedCandidateTreeSha),
-      ];
-      if (reviewPins.some(Boolean) && !reviewPins.every(Boolean)) {
-        throw new ChangeRequestError(
-          'Reviewed merges require expectedRevision, expectedDestinationBranch, expectedDestinationSha, and expectedCandidateTreeSha together.',
-          400,
-          'review_pins_incomplete',
-        );
-      }
-      if (
-        (expectedDestinationSha && !/^[0-9a-f]{40}$/.test(expectedDestinationSha)) ||
-        (expectedCandidateTreeSha && !/^[0-9a-f]{40}$/.test(expectedCandidateTreeSha))
-      ) {
-        throw new ChangeRequestError('Reviewed merge SHAs must be 40 hexadecimal characters.');
-      }
-      if (input.expectedRevision !== undefined && input.expectedRevision !== revision.number) {
-        throw new ChangeRequestError(
-          'The change request revision changed after the reviewed candidate was prepared. Prepare and review it again before merging.',
-          409,
-          'review_candidate_outdated',
-          { expectedRevision: input.expectedRevision, revision: revision.number },
-        );
-      }
-      if (expectedDestinationBranch && expectedDestinationBranch !== current.destinationBranch) {
-        throw new ChangeRequestError(
-          'The destination branch changed after the reviewed candidate was prepared. Prepare and review it again before merging.',
-          409,
-          'review_candidate_outdated',
-          {
-            expectedDestinationBranch,
-            destinationBranch: current.destinationBranch,
-          },
-        );
-      }
-      const destinationLock = `destination:${path.resolve(current.repoRoot)}:${current.destinationBranch}`;
-      return await this.operationLock.withLock(destinationLock, async () => {
-        let attemptId: string | null = null;
-        let pushed = false;
-        try {
-          const mergeCommitSha = await this.directMerger.merge(
-            current,
-            String(input.commitMessage ?? '').trim() || current.title,
-            revision,
-            async ({ expectedTargetSha, mergeCommitSha }) => {
-              const now = this.deps.now();
-              attemptId = crypto.randomUUID();
-              await this.deps.repository.insertMergeAttempt({
-                id: attemptId,
-                requestId: current.id,
-                revision: revision.number,
-                destinationBranch: current.destinationBranch,
-                expectedTargetSha,
-                mergeCommitSha,
-                actor: normalizeChangeRequestActor(input.actor),
-                status: 'prepared',
-                error: null,
-                createdAt: now,
-                updatedAt: now,
-              });
-            },
-            expectedDestinationSha || undefined,
-            expectedCandidateTreeSha || undefined,
-          );
-          pushed = true;
-          const merged = await this.lifecycle.completeMerge(current, {
-            actor: input.actor,
-            mergeCommitSha,
-          });
-          if (attemptId) {
-            await this.deps.repository.completeMergeAttempt(
-              attemptId,
-              'completed',
-              null,
-              this.deps.now(),
-            );
-          }
-          await this.deps.githubMirrorLifecycle?.closeAfterNativeCompletion(merged);
-          return await this.view(this.requiredRecord(id));
-        } catch (error: any) {
-          if (attemptId && !pushed) {
-            await this.deps.repository.completeMergeAttempt(
-              attemptId,
-              'failed',
-              error?.message ?? String(error),
-              this.deps.now(),
-            );
-          }
-          await this.deps.repository.update(id, {
-            lastError: error?.message ?? String(error),
-            updatedAt: this.deps.now(),
-          });
-          throw error;
-        }
-      });
-    });
-  }
-
-  async recoverPendingMerges(): Promise<void> {
-    for (const attempt of this.deps.repository.listPreparedMergeAttempts()) {
-      await this.withLock(attempt.requestId, async () => {
-        const current = this.deps.repository.get(attempt.requestId);
-        if (!current) {
-          await this.deps.repository.completeMergeAttempt(
-            attempt.id,
-            'failed',
-            'Change request no longer exists.',
-            this.deps.now(),
-          );
-          return;
-        }
-        if (current.status === 'merged' && current.mergeCommitSha === attempt.mergeCommitSha) {
-          await this.deps.repository.completeMergeAttempt(
-            attempt.id,
-            'completed',
-            null,
-            this.deps.now(),
-          );
-          return;
-        }
-        if (current.status !== 'open' || current.revision !== attempt.revision) {
-          await this.deps.repository.completeMergeAttempt(
-            attempt.id,
-            'failed',
-            'Change request changed before merge recovery.',
-            this.deps.now(),
-          );
-          return;
-        }
-        const revision = this.currentRevision(current);
-        const gitRoot = this.revisionGitRoot(current, revision);
-        if (revision.objectStorePath) {
-          await this.objectStore.refreshTargets(revision.objectStorePath, current.repoRoot);
-        } else {
-          await this.git(gitRoot, ['fetch', 'origin', '--prune'], MERGE_TIMEOUT_MS);
-        }
-        const destinationRef = await resolveChangeRequestBranch(
-          this.deps.runHostCommand,
-          gitRoot,
-          attempt.destinationBranch,
-        );
-        const destinationSha = destinationRef
-          ? await resolveChangeRequestCommit(this.deps.runHostCommand, gitRoot, destinationRef)
-          : null;
-        if (destinationSha !== attempt.mergeCommitSha) {
-          await this.deps.repository.completeMergeAttempt(
-            attempt.id,
-            'failed',
-            destinationSha === attempt.expectedTargetSha
-              ? 'Prepared merge was not pushed.'
-              : 'Destination changed before merge recovery.',
-            this.deps.now(),
-          );
-          return;
-        }
-        const merged = await this.lifecycle.completeMerge(current, {
-          actor: attempt.actor,
-          mergeCommitSha: attempt.mergeCommitSha,
-        });
-        await this.deps.repository.completeMergeAttempt(
-          attempt.id,
-          'completed',
-          null,
-          this.deps.now(),
-        );
-        await this.deps.githubMirrorLifecycle?.closeAfterNativeCompletion(merged);
-      }).catch(async (error) => {
-        const current = this.deps.repository.get(attempt.requestId);
-        if (current?.status === 'open') {
-          await this.deps.repository.update(current.id, {
-            lastError: `Merge recovery is pending: ${error instanceof Error ? error.message : String(error)}`,
-            updatedAt: this.deps.now(),
-          });
-        }
-        // An inability to inspect the remote is inconclusive. Keep the attempt
-        // prepared so a later startup can reconcile it safely.
-      });
-    }
-  }
-
-  async changes(
-    requestNumberRaw: unknown,
-    revisionNumberRaw?: unknown,
-  ): Promise<ChangeRequestChanges> {
-    const record = this.requiredRecord(requestNumberRaw);
+    const store = await this.storeFor(record);
     const request = await this.view(record);
     const revision = this.requiredRevision(record, revisionNumberRaw);
-    const revisionView = await this.revisionView(record, revision);
-    const gitRoot = this.revisionGitRoot(record, revision);
-    const range = `${revision.baseSha}..${revision.snapshotRef}`;
+    const revisionView = await this.revisionView(store, revision);
+    const range = `${revision.baseSha}..${revision.snapshotSha}`;
     const [names, stats] = await Promise.all([
-      this.git(gitRoot, ['diff', '--name-status', '-M', range]),
-      this.git(gitRoot, ['diff', '--numstat', range]),
+      this.reviewStore.git(store, ['diff', '--name-status', '-M', range]),
+      this.reviewStore.git(store, ['diff', '--numstat', range]),
     ]);
     const statsByPath = new Map<string, { additions: number; deletions: number }>();
     for (const line of stats.stdout.split(/\r?\n/)) {
@@ -655,17 +650,16 @@ export class ChangeRequestService {
       const [addedRaw, deletedRaw, ...pathParts] = line.split('\t');
       const filePath = pathParts.at(-1)?.trim() ?? '';
       if (!filePath) continue;
-      const additions = /^\d+$/.test(addedRaw ?? '') ? Number(addedRaw) : 0;
-      const deletions = /^\d+$/.test(deletedRaw ?? '') ? Number(deletedRaw) : 0;
-      statsByPath.set(filePath, { additions, deletions });
+      statsByPath.set(filePath, {
+        additions: /^\d+$/.test(addedRaw ?? '') ? Number(addedRaw) : 0,
+        deletions: /^\d+$/.test(deletedRaw ?? '') ? Number(deletedRaw) : 0,
+      });
     }
     const entries: ChangeRequestFileChange[] = [];
     for (const line of names.stdout.split(/\r?\n/)) {
       if (!line) continue;
       const [statusRaw, firstPathRaw, secondPathRaw] = line.split('\t');
-      const statusChar = String(statusRaw ?? '')
-        .slice(0, 1)
-        .toUpperCase();
+      const statusChar = String(statusRaw ?? '').slice(0, 1).toUpperCase();
       const renamed = statusChar === 'R' || statusChar === 'C';
       const filePath = String(renamed ? secondPathRaw : firstPathRaw).trim();
       if (!filePath) continue;
@@ -690,10 +684,7 @@ export class ChangeRequestService {
         changed: entries.length,
         additions,
         deletions,
-        modified: entries.reduce(
-          (sum, entry) => sum + Math.min(entry.additions, entry.deletions),
-          0,
-        ),
+        modified: entries.reduce((sum, entry) => sum + Math.min(entry.additions, entry.deletions), 0),
       },
       entries,
     };
@@ -712,21 +703,21 @@ export class ChangeRequestService {
     truncated: boolean;
   }> {
     const record = this.requiredRecord(requestNumberRaw);
+    const store = await this.storeFor(record);
     const request = await this.view(record);
     const revision = this.requiredRevision(record, revisionNumberRaw);
-    const revisionView = await this.revisionView(record, revision);
-    const gitRoot = this.revisionGitRoot(record, revision);
+    const revisionView = await this.revisionView(store, revision);
     const filePath = String(filePathRaw ?? '').trim();
     if (!filePath || path.isAbsolute(filePath) || filePath.split(/[\\/]+/).includes('..')) {
       throw new ChangeRequestError('A valid repository-relative path is required.');
     }
     const contextLines = Math.min(200, Math.max(0, Math.floor(Number(contextLinesRaw) || 3)));
-    const result = await this.git(gitRoot, [
+    const result = await this.reviewStore.git(store, [
       'diff',
       '--no-color',
       '--no-ext-diff',
       `-U${contextLines}`,
-      `${revision.baseSha}..${revision.snapshotRef}`,
+      `${revision.baseSha}..${revision.snapshotSha}`,
       '--',
       filePath,
     ]);
@@ -739,6 +730,238 @@ export class ChangeRequestService {
       diff: bytes.length > maxBytes ? bytes.subarray(0, maxBytes).toString('utf8') : result.stdout,
       truncated: bytes.length > maxBytes,
     };
+  }
+
+  /** Review-store context for the GitHub mirror: where to push from and how. */
+  async mirrorContext(record: ChangeRequestRecord): Promise<{
+    gitRoot: string;
+    snapshotSha: string;
+    pushEnv: Record<string, string>;
+    createFrom: string | null;
+  }> {
+    const store = await this.storeFor(record);
+    const revision = this.currentRevision(record);
+    return {
+      gitRoot: store.path,
+      snapshotSha: revision.snapshotSha,
+      pushEnv: await this.policy.pushEnv(store),
+      createFrom: record.destination.createFrom,
+    };
+  }
+
+  private async assertChatAccess(
+    chat: { droneId: string; chatName: string } | undefined,
+    checkout: ChangeRequestCheckoutRef,
+    access: 'read' | 'write',
+  ): Promise<void> {
+    const allowed =
+      chat && this.deps.canChatAccessCheckout
+        ? await this.deps.canChatAccessCheckout(chat, checkout, access).catch(() => false)
+        : false;
+    if (!allowed) {
+      throw new ChangeRequestError(
+        `This chat has no ${access} access to ${checkoutId(checkout)}. Ask the user to grant it with the Workspaces picker.`,
+        403,
+        access === 'write' ? 'checkout_write_denied' : 'checkout_read_denied',
+      );
+    }
+  }
+
+  private async policyStore(scope: PolicyScope): Promise<ReviewStore> {
+    const repoPath = String(scope.repoPath ?? '').trim();
+    if (repoPath) return await this.storeForRoot(await this.checkouts.hostRepositoryRoot(repoPath));
+    return await this.storeForRoot((await this.repositoryForDrone(scope.droneId)).repoRoot);
+  }
+
+  storeFor(record: ChangeRequestRecord): Promise<ReviewStore> {
+    return this.reviewStore.open(record.repositoryId, record.repoRoot);
+  }
+
+  private async storeForRoot(repoRoot: string): Promise<ReviewStore> {
+    return await this.reviewStore.open(await this.deps.repository.repositoryId(repoRoot), repoRoot);
+  }
+
+  private async validDestination(
+    store: ReviewStore,
+    input: { branch: unknown; location: unknown; createFrom: unknown },
+  ): Promise<ChangeRequestDestination> {
+    const branch = await this.validBranch(input.branch, 'destination branch');
+    const createFromRaw = normalizeChangeRequestBranch(input.createFrom);
+    const createFrom = createFromRaw ? await this.validBranch(createFromRaw, 'createFrom') : null;
+    const location = parseLocation(
+      input.location ?? (store.originUrl ? 'origin' : `host:${store.repoRoot}`),
+    );
+    if (location.kind === 'origin' && !store.originUrl) {
+      throw new ChangeRequestError(
+        'This repository has no origin remote. Choose a checkout as the destination.',
+        409,
+        'origin_missing',
+      );
+    }
+    return { location, branch, createFrom: createFrom && createFrom !== branch ? createFrom : null };
+  }
+
+  private async validBranch(value: unknown, label: string): Promise<string> {
+    const branch = normalizeChangeRequestBranch(value);
+    if (!branch) throw new ChangeRequestError(`${label} is required`);
+    const result = await this.deps.runHostCommand('git', ['check-ref-format', '--branch', branch]);
+    if (result.code !== 0) throw new ChangeRequestError(`Invalid ${label}: ${branch}`);
+    return branch;
+  }
+
+  private async view(record: ChangeRequestRecord, options: { refresh?: boolean } = {}): Promise<ChangeRequestView> {
+    const { id: _internalId, githubMirror, ...publicRecord } = record;
+    const revision = this.deps.repository.getRevision(record.id, record.revision);
+    const landings = this.deps.repository
+      .listLandings(record.id)
+      .map(({ requestId: _requestId, ...landing }) => landing);
+    const mirror = githubMirror
+      ? {
+          ...githubMirror,
+          outOfDate:
+            githubMirror.syncedRevision !== record.revision ||
+            githubMirror.syncedNativeUpdatedAt !== record.updatedAt,
+        }
+      : null;
+    const base = {
+      ...publicRecord,
+      githubMirror: mirror,
+      baseSha: revision?.baseSha ?? null,
+      snapshotSha: revision?.snapshotSha ?? null,
+      sourceHeadSha: revision?.sourceHeadSha ?? null,
+      landings,
+      lineStats: null as ChangeRequestLineStats | null,
+      landingOptions: [] as ChangeRequestLandingOption[],
+      stale: false,
+      conflicted: false,
+      destinationExists: false,
+      destinationSha: null as string | null,
+      destinationAsOf: null as string | null,
+      conflictFiles: [] as string[],
+    };
+    if (!revision) return { ...base, lastError: record.lastError ?? 'Change request revision is unavailable.' };
+    let store: ReviewStore;
+    try {
+      store = await this.storeFor(record);
+    } catch (error) {
+      return { ...base, lastError: error instanceof Error ? error.message : String(error) };
+    }
+    base.lineStats = await this.lineStats(store, revision);
+    if (record.status !== 'open') {
+      return {
+        ...base,
+        destinationExists: record.status === 'merged',
+        destinationSha: record.mergeCommitSha,
+      };
+    }
+    const tip = await this.destinations.tip(store, record.destination, { refresh: options.refresh === true });
+    base.destinationExists = tip.exists;
+    base.destinationSha = tip.sha;
+    base.destinationAsOf = tip.asOf;
+    base.landingOptions = await this.landingOptions(store, record);
+    if (!tip.sha) return base;
+    const assessment = await this.assess(store, revision, tip.sha);
+    return {
+      ...base,
+      stale: tip.sha !== revision.destinationSha,
+      conflicted: assessment.conflicted,
+      conflictFiles: assessment.conflictFiles,
+    };
+  }
+
+  private async assess(
+    store: ReviewStore,
+    revision: ChangeRequestRevisionRecord,
+    tipSha: string,
+  ): Promise<{ conflicted: boolean; conflictFiles: string[] }> {
+    const key = `${store.repositoryId}:${revision.snapshotSha}:${tipSha}`;
+    const cached = this.assessmentCache.get(key);
+    if (cached) return cached;
+    let assessment: { conflicted: boolean; conflictFiles: string[] };
+    try {
+      const candidate = await prepareChangeRequestCandidate(this.deps.runHostCommand, {
+        gitRoot: store.path,
+        baseSha: tipSha,
+        snapshotRef: revision.snapshotRef,
+        timeoutMs: 30_000,
+      });
+      assessment =
+        candidate.status === 'conflicted'
+          ? { conflicted: true, conflictFiles: candidate.conflictFiles }
+          : { conflicted: false, conflictFiles: [] };
+    } catch {
+      return { conflicted: false, conflictFiles: [] };
+    }
+    if (this.assessmentCache.size >= ASSESSMENT_CACHE_LIMIT) this.assessmentCache.clear();
+    this.assessmentCache.set(key, assessment);
+    return assessment;
+  }
+
+  private async landingOptions(
+    store: ReviewStore,
+    record: ChangeRequestRecord,
+  ): Promise<ChangeRequestLandingOption[]> {
+    const toOrigin = record.destination.location.kind === 'origin';
+    let merge: ChangeRequestLandingOption = { method: 'merge', allowed: true, reason: null };
+    if (!toOrigin) {
+      merge = { method: 'merge', allowed: false, reason: 'The destination is a branch in a checkout. Use Commit.' };
+    } else if (await this.policy.isProtected(store, record.destination.branch)) {
+      merge = {
+        method: 'merge',
+        allowed: false,
+        reason: `Direct DroneHub merges are disabled for ${record.destination.branch}. Publish a pull request or apply the changes locally.`,
+      };
+    } else {
+      const gate = await this.policy.gate(store).catch(() => ({ state: 'closed' as const, reasons: ['Unable to check the remote rules.'] }));
+      if (gate.state === 'closed') merge = { method: 'merge', allowed: false, reason: `Direct merge is off: ${gate.reasons.join(' ')}` };
+      if (gate.state === 'no-origin') merge = { method: 'merge', allowed: false, reason: 'This repository has no origin remote.' };
+    }
+    const github = githubRepositoryFromUrl(store.originUrl);
+    return [
+      merge,
+      { method: 'commit', allowed: true, reason: null },
+      { method: 'stage', allowed: true, reason: null },
+      {
+        method: 'publish',
+        allowed: toOrigin && Boolean(github),
+        reason: !toOrigin
+          ? 'Pull requests need an origin branch as the destination.'
+          : github
+            ? null
+            : 'Pull requests need a GitHub origin.',
+      },
+    ];
+  }
+
+  private async lineStats(store: ReviewStore, revision: ChangeRequestRevisionRecord): Promise<ChangeRequestLineStats | null> {
+    const key = `${store.repositoryId}:${revision.baseSha}:${revision.snapshotSha}`;
+    if (this.lineStatsCache.has(key)) return this.lineStatsCache.get(key) ?? null;
+    const result = await this.reviewStore
+      .raw(store, ['diff', '--numstat', `${revision.baseSha}..${revision.snapshotSha}`])
+      .catch(() => null);
+    if (!result || result.code !== 0) return null;
+    let files = 0;
+    let additions = 0;
+    let modifications = 0;
+    let deletions = 0;
+    for (const line of result.stdout.split(/\r?\n/)) {
+      if (!line) continue;
+      const [addedRaw, deletedRaw, ...pathParts] = line.split('\t');
+      if (!pathParts.some((part) => part.trim())) continue;
+      files += 1;
+      // Git reports binary files as "-\t-": they count as files without line totals.
+      if (!/^\d+$/.test(addedRaw ?? '') || !/^\d+$/.test(deletedRaw ?? '')) continue;
+      const added = Number(addedRaw);
+      const deleted = Number(deletedRaw);
+      const modified = Math.min(added, deleted);
+      additions += added - modified;
+      modifications += modified;
+      deletions += deleted - modified;
+    }
+    const stats = { files, additions, modifications, deletions, total: additions + modifications + deletions };
+    if (this.lineStatsCache.size >= ASSESSMENT_CACHE_LIMIT) this.lineStatsCache.clear();
+    this.lineStatsCache.set(key, stats);
+    return stats;
   }
 
   private requiredRecord(requestNumberRaw: unknown): ChangeRequestRecord {
@@ -764,275 +987,77 @@ export class ChangeRequestService {
     return record;
   }
 
-  private async validBranch(repoRoot: string, value: unknown): Promise<string> {
-    const branch = normalizeChangeRequestBranch(value);
-    if (!branch) throw new ChangeRequestError('destination branch is required');
-    const result = await this.deps.runHostCommand('git', [
-      '-C',
-      repoRoot,
-      'check-ref-format',
-      '--branch',
-      branch,
-    ]);
-    if (result.code !== 0) throw new ChangeRequestError(`Invalid destination branch: ${branch}`);
-    return branch;
-  }
-
-  private async view(record: ChangeRequestRecord): Promise<ChangeRequestView> {
-    const { id: _internalId, ...publicRecord } = record;
-    const githubMirror = this.githubMirrorView(record);
-    const revision = this.currentRevisionOrNull(record);
-    const lineStats = revision ? await this.lineStats(record, revision) : null;
-    if (record.status !== 'open') {
-      return {
-        ...publicRecord,
-        githubMirror,
-        lineStats,
-        stale: false,
-        conflicted: false,
-        destinationExists: record.status === 'merged',
-        destinationSha: record.mergeCommitSha,
-        conflictFiles: [],
-      };
-    }
-    if (!revision) {
-      return {
-        ...publicRecord,
-        githubMirror,
-        lineStats,
-        stale: false,
-        conflicted: false,
-        destinationExists: false,
-        destinationSha: null,
-        conflictFiles: [],
-        lastError: 'Change request revision is unavailable.',
-      };
-    }
-    const gitRoot = this.revisionGitRoot(record, revision);
-    const snapshot = await resolveChangeRequestCommit(
-      this.deps.runHostCommand,
-      gitRoot,
-      revision.snapshotRef,
-    );
-    if (!snapshot || snapshot !== revision.snapshotSha) {
-      return {
-        ...publicRecord,
-        githubMirror,
-        lineStats,
-        stale: false,
-        conflicted: false,
-        destinationExists: false,
-        destinationSha: null,
-        conflictFiles: [],
-        lastError: 'Change request snapshot is unavailable.',
-      };
-    }
-    const destinationRef = await resolveChangeRequestBranch(
-      this.deps.runHostCommand,
-      gitRoot,
-      record.destinationBranch,
-    );
-    const baseRef = await resolveChangeRequestBranch(
-      this.deps.runHostCommand,
-      gitRoot,
-      record.baseBranch,
-    );
-    const targetRef = destinationRef ?? baseRef;
-    const destinationSha = targetRef
-      ? await resolveChangeRequestCommit(this.deps.runHostCommand, gitRoot, targetRef)
-      : null;
-    if (!destinationSha) {
-      return {
-        ...publicRecord,
-        githubMirror,
-        lineStats,
-        stale: false,
-        conflicted: false,
-        destinationExists: Boolean(destinationRef),
-        destinationSha: null,
-        conflictFiles: [],
-        lastError: `Base branch is unavailable: ${record.baseBranch}`,
-      };
-    }
-    const candidate = await prepareChangeRequestCandidate(this.deps.runHostCommand, {
-      gitRoot,
-      baseSha: destinationSha,
-      snapshotRef: revision.snapshotRef,
-      timeoutMs: 30_000,
-    });
-    return {
-      ...publicRecord,
-      githubMirror,
-      lineStats,
-      stale: destinationSha !== revision.baseSha,
-      conflicted: candidate.status === 'conflicted',
-      destinationExists: Boolean(destinationRef),
-      destinationSha,
-      conflictFiles: candidate.status === 'conflicted' ? candidate.conflictFiles : [],
-    };
-  }
-
-  private async lineStats(
-    record: ChangeRequestRecord,
-    revision: ChangeRequestRevisionRecord,
-  ): Promise<ChangeRequestLineStats | null> {
-    try {
-      const result = await this.git(this.revisionGitRoot(record, revision), [
-        'diff',
-        '--numstat',
-        `${revision.baseSha}..${revision.snapshotSha}`,
-      ]);
-      if (result.code !== 0) return null;
-      let files = 0;
-      let additions = 0;
-      let modifications = 0;
-      let deletions = 0;
-      for (const line of result.stdout.split(/\r?\n/)) {
-        if (!line) continue;
-        const [addedRaw, deletedRaw, ...pathParts] = line.split('\t');
-        if (!pathParts.some((part) => part.trim())) continue;
-        files += 1;
-        // Git reports binary files as "-\t-". They still count as changed
-        // files even though a meaningful line total is unavailable.
-        if (!/^\d+$/.test(addedRaw ?? '') || !/^\d+$/.test(deletedRaw ?? '')) continue;
-        const added = Number(addedRaw);
-        const deleted = Number(deletedRaw);
-        const modified = Math.min(added, deleted);
-        additions += added - modified;
-        modifications += modified;
-        deletions += deleted - modified;
-      }
-      return {
-        files,
-        additions,
-        modifications,
-        deletions,
-        total: additions + modifications + deletions,
-      };
-    } catch {
-      return null;
-    }
-  }
-
-  private currentRevisionOrNull(record: ChangeRequestRecord): ChangeRequestRevisionRecord | null {
-    return this.deps.repository.getRevision(record.id, record.revision);
-  }
-
   private currentRevision(record: ChangeRequestRecord): ChangeRequestRevisionRecord {
-    const revision = this.currentRevisionOrNull(record);
+    const revision = this.deps.repository.getRevision(record.id, record.revision);
     if (!revision) {
-      throw new ChangeRequestError(
-        'Change request revision is unavailable.',
-        409,
-        'revision_missing',
-      );
+      throw new ChangeRequestError('Change request revision is unavailable.', 409, 'revision_missing');
     }
     return revision;
   }
 
-  private requiredRevision(
-    record: ChangeRequestRecord,
-    revisionNumberRaw?: unknown,
-  ): ChangeRequestRevisionRecord {
-    const requested = Number(revisionNumberRaw);
+  private requiredRevision(record: ChangeRequestRecord, revisionNumberRaw?: unknown): ChangeRequestRevisionRecord {
     const revisionNumber =
       revisionNumberRaw === undefined || revisionNumberRaw === null || revisionNumberRaw === ''
         ? record.revision
-        : requested;
+        : Number(revisionNumberRaw);
     if (!Number.isSafeInteger(revisionNumber) || revisionNumber <= 0) {
       throw new ChangeRequestError('revision must be a positive integer');
     }
     const revision = this.deps.repository.getRevision(record.id, revisionNumber);
     if (!revision) {
-      throw new ChangeRequestError(
-        `unknown change request revision: ${revisionNumber}`,
-        404,
-        'revision_not_found',
-      );
+      throw new ChangeRequestError(`unknown change request revision: ${revisionNumber}`, 404, 'revision_not_found');
     }
     return revision;
   }
 
-  private revisionGitRoot(
-    record: ChangeRequestRecord,
-    revision: ChangeRequestRevisionRecord,
-  ): string {
-    return revision.objectStorePath || record.repoRoot;
+  private async revisionView(store: ReviewStore, revision: ChangeRequestRevisionRecord): Promise<ChangeRequestRevisionView> {
+    const { requestId: _requestId, snapshotRef: _snapshotRef, sourceRef: _sourceRef, ...publicRevision } = revision;
+    return { ...publicRevision, commits: await this.sourceCommits(store, revision) };
   }
 
-  private async revisionView(
-    record: ChangeRequestRecord,
-    revision: ChangeRequestRevisionRecord,
-  ): Promise<ChangeRequestRevisionView> {
-    const {
-      requestId: _requestId,
-      snapshotRef: _snapshotRef,
-      sourceRef: _sourceRef,
-      objectStorePath: _objectStorePath,
-      ...publicRevision
-    } = revision;
-    return {
-      ...publicRevision,
-      commits: await this.sourceCommits(record, revision),
-    };
-  }
-
-  private async sourceCommits(
-    record: ChangeRequestRecord,
-    revision: ChangeRequestRevisionRecord,
-  ): Promise<ChangeRequestSourceCommit[]> {
-    if (revision.sourceRef === revision.snapshotRef) return [];
-    try {
-      const result = await this.git(this.revisionGitRoot(record, revision), [
+  private async sourceCommits(store: ReviewStore, revision: ChangeRequestRevisionRecord): Promise<ChangeRequestSourceCommit[]> {
+    if (revision.origin.kind === 'revert') return [];
+    const result = await this.reviewStore
+      .raw(store, [
         'log',
         '--reverse',
         '--max-count=500',
         '--format=%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%s%x1e',
         `${revision.baseSha}..${revision.sourceRef}`,
-      ]);
-      return result.stdout
-        .split('\x1e')
-        .map((entry) => entry.trim())
-        .filter(Boolean)
-        .flatMap((entry) => {
-          const [sha, parents, authorName, authorEmail, authoredAt, subject] = entry.split('\x1f');
-          if (!/^[0-9a-f]{40}$/.test(sha ?? '')) return [];
-          return [
-            {
-              sha: sha!,
-              parentShas: String(parents ?? '')
-                .split(/\s+/)
-                .filter(Boolean),
-              authorName: String(authorName ?? ''),
-              authorEmail: String(authorEmail ?? ''),
-              authoredAt: String(authoredAt ?? ''),
-              subject: String(subject ?? ''),
-            },
-          ];
-        });
-    } catch {
-      return [];
-    }
-  }
-
-  private githubMirrorView(record: ChangeRequestRecord): ChangeRequestView['githubMirror'] {
-    return record.githubMirror
-      ? {
-          ...record.githubMirror,
-          outOfDate:
-            record.githubMirror.syncedRevision !== record.revision ||
-            record.githubMirror.syncedNativeUpdatedAt !== record.updatedAt,
-        }
-      : null;
-  }
-
-  private async git(repoRoot: string, args: string[], timeoutMs = 30_000): Promise<RunResult> {
-    return await runChangeRequestGit(this.deps.runHostCommand, repoRoot, args, timeoutMs);
+      ])
+      .catch(() => null);
+    if (!result || result.code !== 0) return [];
+    return result.stdout
+      .split('\x1e')
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+      .flatMap((entry) => {
+        const [sha, parents, authorName, authorEmail, authoredAt, subject] = entry.split('\x1f');
+        if (!/^[0-9a-f]{40}$/.test(sha ?? '')) return [];
+        return [
+          {
+            sha: sha!,
+            parentShas: String(parents ?? '').split(/\s+/).filter(Boolean),
+            authorName: String(authorName ?? ''),
+            authorEmail: String(authorEmail ?? ''),
+            authoredAt: String(authoredAt ?? ''),
+            subject: String(subject ?? ''),
+          },
+        ];
+      });
   }
 
   private async withLock<T>(id: string, operation: () => Promise<T>): Promise<T> {
-    return await this.operationLock.withLock(id, operation);
+    return await this.operationLock.withLock(`request:${id}`, operation);
   }
+}
+
+function sameDestination(left: ChangeRequestDestination, right: ChangeRequestDestination): boolean {
+  return (
+    left.branch === right.branch &&
+    left.createFrom === right.createFrom &&
+    sameLocation(left.location, right.location)
+  );
 }
 
 async function mapWithConcurrency<T, Result>(

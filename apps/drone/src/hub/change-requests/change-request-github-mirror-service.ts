@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+
 import {
   closeGithubPullRequestForRepoRoot,
   createGithubPullRequestForRepoRoot,
@@ -13,8 +15,15 @@ import type { ChangeRequestRepository } from './change-request-repository';
 import { ChangeRequestOperationLock } from './change-request-operation-lock';
 import { ChangeRequestError } from './change-request-error';
 import { type RunHostCommand } from './change-request-git';
-import { ChangeRequestMirrorBranchManager } from './change-request-mirror-branch-manager';
-import type { ChangeRequestGithubMirrorRecord, ChangeRequestRecord } from './change-request-types';
+import {
+  ChangeRequestMirrorBranchManager,
+  type ChangeRequestMirrorContext,
+} from './change-request-mirror-branch-manager';
+import type {
+  ChangeRequestActor,
+  ChangeRequestGithubMirrorRecord,
+  ChangeRequestRecord,
+} from './change-request-types';
 
 type GithubMirrorClient = {
   createPullRequest: typeof createGithubPullRequestForRepoRoot;
@@ -27,8 +36,9 @@ type GithubMirrorClient = {
 export type ChangeRequestGithubMirrorServiceDependencies = {
   repository: ChangeRequestRepository;
   runHostCommand: RunHostCommand;
-  deleteHostRefBestEffort: (input: { repoRoot: string; refName: string }) => Promise<void>;
   now: () => string;
+  /** Review-store context for pushes: the snapshot to publish and the push identity. */
+  mirrorContext: (record: ChangeRequestRecord) => Promise<ChangeRequestMirrorContext>;
   operationLock?: ChangeRequestOperationLock;
   lifecycle?: ChangeRequestLifecycle;
   github?: GithubMirrorClient;
@@ -65,7 +75,6 @@ export class ChangeRequestGithubMirrorService {
       deps.lifecycle ??
       new ChangeRequestLifecycle({
         repository: deps.repository,
-        deleteHostRefBestEffort: deps.deleteHostRefBestEffort,
         now: deps.now,
       });
     this.github =
@@ -81,7 +90,12 @@ export class ChangeRequestGithubMirrorService {
 
   async publish(
     idRaw: string,
-    input: { merge?: boolean; mergeMethod?: GithubPullRequestMergeMethod } = {},
+    input: {
+      merge?: boolean;
+      mergeMethod?: GithubPullRequestMergeMethod;
+      draft?: boolean;
+      actor?: ChangeRequestActor;
+    } = {},
   ): Promise<ChangeRequestRecord> {
     const id = this.requiredRecord(idRaw).id;
     return await this.withLock(id, async () => {
@@ -93,18 +107,17 @@ export class ChangeRequestGithubMirrorService {
           'github_mirror_exists',
         );
       }
-      if (!record.snapshotRef || !record.snapshotSha) {
+      if (record.destination.location.kind !== 'origin') {
         throw new ChangeRequestError(
-          'Change request snapshot is unavailable.',
+          'Pull requests need an origin branch as the destination.',
           409,
-          'snapshot_missing',
+          'destination_not_origin',
         );
       }
-
-      await this.branches.fetch(record.repoRoot);
-      await this.branches.ensureDestination(record);
+      const context = await this.deps.mirrorContext(record);
+      await this.branches.ensureDestination(record, context);
       const headBranch = this.branches.newHeadBranch(record);
-      await this.branches.pushNew(record, headBranch);
+      await this.branches.pushNew(record, headBranch, context);
 
       let details: GithubPullRequestDetails;
       try {
@@ -114,19 +127,20 @@ export class ChangeRequestGithubMirrorService {
           body: mirrorBody(record),
           headBranch,
           baseBranch: record.destinationBranch,
+          ...(input.draft ? { draft: true } : {}),
         });
       } catch (error) {
         await this.branches
-          .deleteRemote(record.repoRoot, headBranch, record.snapshotSha)
+          .deleteRemote(context, record, headBranch, context.snapshotSha)
           .catch(() => {});
         throw githubError(error);
       }
       this.deps.onGithubChanged?.(record.repoRoot);
 
       try {
-        this.assertPublishedPullRequest(record, headBranch, details);
+        this.assertPublishedPullRequest(record, context.snapshotSha, headBranch, details);
       } catch (error) {
-        throw await this.cleanupFailedPublish(record, headBranch, details, error);
+        throw await this.cleanupFailedPublish(record, context, headBranch, details, error);
       }
 
       const now = this.deps.now();
@@ -150,8 +164,28 @@ export class ChangeRequestGithubMirrorService {
       };
       try {
         await this.deps.repository.update(id, { githubMirror: mirror });
+        await this.deps.repository.insertLanding({
+          id: crypto.randomUUID(),
+          requestId: record.id,
+          requestNumber: record.number,
+          revision: record.revision,
+          method: 'publish',
+          location: { kind: 'origin' },
+          branch: record.destinationBranch,
+          beforeSha: null,
+          afterSha: context.snapshotSha,
+          candidateTreeSha: null,
+          status: 'done',
+          completesRequest: false,
+          actor: input.actor ?? { kind: 'user', id: null, label: 'DroneHub user' },
+          message: null,
+          error: null,
+          detail: { url: details.htmlUrl },
+          createdAt: now,
+          updatedAt: now,
+        });
       } catch (error) {
-        throw await this.cleanupFailedPublish(record, headBranch, details, error);
+        throw await this.cleanupFailedPublish(record, context, headBranch, details, error);
       }
 
       if (input.merge) {
@@ -219,11 +253,12 @@ export class ChangeRequestGithubMirrorService {
         pullNumber: mirror.pullNumber,
       });
       this.assertLinkedPullRequest(mirror, details);
+      const { snapshotSha } = await this.deps.mirrorContext(current);
       const matchesNative =
         current.status === 'open' &&
         details.state === 'open' &&
         details.headRefName === mirror.headBranch &&
-        details.headSha === current.snapshotSha &&
+        details.headSha === snapshotSha &&
         details.baseRefName === current.destinationBranch &&
         details.title === current.title &&
         details.body === mirrorBody(current);
@@ -264,13 +299,7 @@ export class ChangeRequestGithubMirrorService {
         409,
       );
     }
-    if (!record.snapshotRef || !record.snapshotSha) {
-      throw new ChangeRequestError(
-        'Change request snapshot is unavailable.',
-        409,
-        'snapshot_missing',
-      );
-    }
+    const context = await this.deps.mirrorContext(record);
     try {
       const remote = await this.github.getPullRequest({
         repoRoot: record.repoRoot,
@@ -288,10 +317,9 @@ export class ChangeRequestGithubMirrorService {
     }
     let pushedHeadSha = mirror.headSha;
     try {
-      await this.branches.fetch(record.repoRoot);
-      await this.branches.ensureDestination(record);
-      await this.branches.pushUpdated(record, mirror);
-      pushedHeadSha = record.snapshotSha;
+      await this.branches.ensureDestination(record, context);
+      await this.branches.pushUpdated(record, mirror, context);
+      pushedHeadSha = context.snapshotSha;
       const details = await this.github.updatePullRequest({
         repoRoot: record.repoRoot,
         pullNumber: mirror.pullNumber,
@@ -299,7 +327,7 @@ export class ChangeRequestGithubMirrorService {
         body: mirrorBody(record),
         baseBranch: record.destinationBranch,
       });
-      this.assertSyncedPullRequest(record, mirror, details);
+      this.assertSyncedPullRequest(record, context.snapshotSha, mirror, details);
       this.deps.onGithubChanged?.(record.repoRoot);
       await this.persistPullRequestDetails(record, details, details.state === 'open');
       await this.reconcileTerminalMirror(record.id);
@@ -333,7 +361,7 @@ export class ChangeRequestGithubMirrorService {
         repoRoot: current.repoRoot,
         pullNumber: mirror.pullNumber,
         method,
-        expectedHeadSha: current.snapshotSha,
+        expectedHeadSha: (await this.deps.mirrorContext(current)).snapshotSha,
       });
       if (!merged.merged) {
         throw new ChangeRequestError(
@@ -379,19 +407,38 @@ export class ChangeRequestGithubMirrorService {
     if (mirror.state === 'open') return current;
 
     if (mirror.state === 'merged' && current.status === 'open') {
-      await this.lifecycle.completeMerge(current, {
-        actor: {
-          kind: 'user',
-          id: null,
-          label: 'DroneHub GitHub mirror',
-        },
-        mergeCommitSha: mirror.mergeCommitSha,
+      const actor = { kind: 'user' as const, id: null, label: 'DroneHub GitHub mirror' };
+      const now = this.deps.now();
+      await this.deps.repository.insertLanding({
+        id: crypto.randomUUID(),
+        requestId: current.id,
+        requestNumber: current.number,
+        revision: current.revision,
+        method: 'publish',
+        location: { kind: 'origin' },
+        branch: mirror.baseBranch,
+        beforeSha: null,
+        afterSha: mirror.mergeCommitSha,
+        candidateTreeSha: null,
+        status: 'done',
+        completesRequest: true,
+        actor,
+        message: null,
+        error: null,
+        detail: { url: mirror.htmlUrl },
+        createdAt: now,
+        updatedAt: now,
       });
+      await this.lifecycle.completeMerge(current, { actor, mergeCommitSha: mirror.mergeCommitSha });
       current = this.requiredRecord(id);
       mirror = this.requiredMirror(current);
     }
 
-    const cleanupError = await this.branches.deleteOwned(current, mirror);
+    const cleanupError = await this.branches.deleteOwned(
+      current,
+      mirror,
+      await this.deps.mirrorContext(current),
+    );
     return await this.patchMirror(id, () => ({ lastError: cleanupError }));
   }
 
@@ -419,6 +466,7 @@ export class ChangeRequestGithubMirrorService {
 
   private assertPublishedPullRequest(
     record: ChangeRequestRecord,
+    snapshotSha: string,
     headBranch: string,
     details: GithubPullRequestDetails,
   ): void {
@@ -428,7 +476,7 @@ export class ChangeRequestGithubMirrorService {
       details.state !== 'open' ||
       details.headRefName !== headBranch ||
       details.baseRefName !== record.destinationBranch ||
-      details.headSha !== record.snapshotSha
+      details.headSha !== snapshotSha
     ) {
       throw new ChangeRequestError(
         'GitHub returned pull request data that does not match the published change request.',
@@ -453,12 +501,13 @@ export class ChangeRequestGithubMirrorService {
 
   private assertSyncedPullRequest(
     record: ChangeRequestRecord,
+    snapshotSha: string,
     mirror: ChangeRequestGithubMirrorRecord,
     details: GithubPullRequestDetails,
   ): void {
     this.assertLinkedPullRequest(mirror, details);
     if (
-      details.headSha !== record.snapshotSha ||
+      details.headSha !== snapshotSha ||
       details.baseRefName !== record.destinationBranch
     ) {
       throw new ChangeRequestError(
@@ -471,6 +520,7 @@ export class ChangeRequestGithubMirrorService {
 
   private async cleanupFailedPublish(
     record: ChangeRequestRecord,
+    context: ChangeRequestMirrorContext,
     headBranch: string,
     details: GithubPullRequestDetails,
     cause: unknown,
@@ -495,18 +545,12 @@ export class ChangeRequestGithubMirrorService {
     } else {
       cleanupErrors.push('could not safely identify the pull request to close');
     }
-    if (!record.snapshotSha) {
+    try {
+      await this.branches.deleteRemote(context, record, headBranch, context.snapshotSha);
+    } catch (error) {
       cleanupErrors.push(
-        `could not safely delete mirror branch ${headBranch}: snapshot SHA missing`,
+        `could not delete mirror branch ${headBranch}: ${error instanceof Error ? error.message : String(error)}`,
       );
-    } else {
-      try {
-        await this.branches.deleteRemote(record.repoRoot, headBranch, record.snapshotSha);
-      } catch (error) {
-        cleanupErrors.push(
-          `could not delete mirror branch ${headBranch}: ${error instanceof Error ? error.message : String(error)}`,
-        );
-      }
     }
     const primary = githubError(cause);
     if (cleanupErrors.length === 0) return primary;
@@ -569,6 +613,6 @@ export class ChangeRequestGithubMirrorService {
   }
 
   private async withLock<T>(id: string, operation: () => Promise<T>): Promise<T> {
-    return await this.operationLock.withLock(id, operation);
+    return await this.operationLock.withLock(`request:${id}`, operation);
   }
 }

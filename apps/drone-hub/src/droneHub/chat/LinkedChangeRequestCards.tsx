@@ -7,10 +7,14 @@ import { useAppConfirmDialog } from '../../ui/AppConfirmDialog';
 import {
   closeChangeRequest,
   getRepositoryChangeRequestByNumber,
-  mergeChangeRequest,
+  landChangeRequest,
 } from '../changeRequests/change-request-api';
 import { requestOpenChangeRequest } from '../changeRequests/change-request-navigation';
-import { changeRequestStatusLabel } from '../changeRequests/change-request-presentation';
+import {
+  branchAtLocation,
+  changeRequestRouteLabel,
+  changeRequestStatusLabel,
+} from '../changeRequests/change-request-presentation';
 import { extractChangeRequestNumbers } from './change-request-references';
 import { IconSpinner } from './icons';
 
@@ -86,25 +90,59 @@ function LinkedChangeRequestCard({
     requestOpenChangeRequest({ droneId, requestNumber });
   }, [droneId, requestNumber]);
 
-  const merge = React.useCallback(async () => {
+  // The one-click landing for this request: commit into its destination
+  // checkout, or merge to origin when that is allowed. Anything else opens it.
+  const quickLand: 'commit' | 'merge' | null = !request
+    ? null
+    : request.destination.location.kind === 'checkout'
+      ? 'commit'
+      : request.landingOptions.some((option) => option.method === 'merge' && option.allowed)
+        ? 'merge'
+        : null;
+
+  const land = React.useCallback(async () => {
     if (!request || request.status !== 'open' || request.conflicted || disabled || busy) return;
+    if (!quickLand) {
+      openRequest();
+      return;
+    }
+    const destination = branchAtLocation(request.destination.branch, request.destination.location, request.repoRoot);
     const accepted = await confirm({
-      title: 'Merge change request?',
-      message: `Squash-merge CR #${request.number} into ${request.destinationBranch}?`,
-      confirmLabel: 'Merge directly',
+      title: quickLand === 'merge' ? 'Merge change request?' : 'Commit change request?',
+      message:
+        quickLand === 'merge'
+          ? `Squash-merge CR #${request.number} into ${destination} with a normal push?`
+          : `Add CR #${request.number} as one squash commit to ${destination}? Nothing is pushed.`,
+      confirmLabel: quickLand === 'merge' ? 'Merge' : 'Commit',
     });
     if (!accepted) return;
     setBusy('merge');
     setError(null);
+    const attempt = async (startDrone: boolean) =>
+      setRequest((await landChangeRequest(request.number, { method: quickLand, startDrone })).request);
     try {
-      setRequest(await mergeChangeRequest(request.number));
+      await attempt(false);
     } catch (cause: unknown) {
-      setError(errorMessage(cause));
-      setExpanded(true);
+      const data = (cause as { data?: { code?: string; droneId?: string } }).data;
+      const startAndRetry =
+        data?.code === 'checkout_unavailable' &&
+        data.droneId &&
+        (await confirm({
+          title: 'Start drone?',
+          message: `Drone ${data.droneId} is stopped. Start it and land CR #${request.number}?`,
+          confirmLabel: 'Start drone and land',
+        }));
+      try {
+        if (startAndRetry) await attempt(true);
+        else throw cause;
+      } catch (retryCause: unknown) {
+        setError(errorMessage(retryCause));
+        setExpanded(true);
+      }
     } finally {
       setBusy(null);
     }
-  }, [busy, confirm, disabled, request, setRequest]);
+  }, [busy, confirm, disabled, openRequest, quickLand, request, setRequest]);
 
   const close = React.useCallback(async () => {
     if (!request || request.status !== 'open' || disabled || busy) return;
@@ -214,16 +252,26 @@ function LinkedChangeRequestCard({
             </button>
             <button
               type="button"
-              onClick={() => void merge()}
+              onClick={() => void land()}
               disabled={disabled || request.conflicted || Boolean(busy)}
               className="inline-flex h-6 min-w-[50px] items-center justify-center rounded bg-[var(--green-subtle)] px-2 text-9 font-[var(--weight-semibold)] text-[var(--green)] hover:brightness-125 disabled:cursor-not-allowed disabled:opacity-45"
               title={
                 request.conflicted
-                  ? 'Resolve conflicts before merging'
-                  : `Merge CR #${request.number}`
+                  ? 'Resolve conflicts before landing'
+                  : quickLand
+                    ? `${quickLand === 'merge' ? 'Merge' : 'Commit'} CR #${request.number}`
+                    : 'Open to merge, commit, stage or publish'
               }
             >
-              {busy === 'merge' ? 'Merging…' : request.conflicted ? 'Blocked' : 'Merge'}
+              {busy === 'merge'
+                ? 'Landing…'
+                : request.conflicted
+                  ? 'Blocked'
+                  : quickLand === 'merge'
+                    ? 'Merge'
+                    : quickLand === 'commit'
+                      ? 'Commit'
+                      : 'Land…'}
             </button>
           </span>
         ) : null}
@@ -232,9 +280,7 @@ function LinkedChangeRequestCard({
         <div className="min-w-0 px-3 pb-2.5 pt-0.5 text-10 text-[var(--muted-dim)]">
           {request ? (
             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-              <span className="font-mono">
-                {request.baseBranch} → {request.destinationBranch}
-              </span>
+              <span className="font-mono">{changeRequestRouteLabel(request)}</span>
               <span aria-hidden="true" className="text-[var(--border)]">
                 ·
               </span>

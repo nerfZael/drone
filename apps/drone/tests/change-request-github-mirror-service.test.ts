@@ -8,6 +8,7 @@ import { ChangeRequestOperationLock } from '../src/hub/change-requests/change-re
 import {
   git,
   MemoryChangeRequestRepository,
+  mirrorContextFor,
   runCommand as run,
   snapshotCommit,
 } from './helpers/change-request-test-support';
@@ -69,6 +70,7 @@ describe('ChangeRequestGithubMirrorService', () => {
         baseBranch: 'main',
         baseSha,
         destinationBranch: 'integration/42',
+        destination: { location: { kind: 'origin' }, branch: 'integration/42', createFrom: 'main' },
         snapshotRef,
         snapshotSha: firstSnapshot,
         sourceHeadSha: firstSnapshot,
@@ -92,9 +94,7 @@ describe('ChangeRequestGithubMirrorService', () => {
       const service = new ChangeRequestGithubMirrorService({
         repository,
         runHostCommand: run,
-        deleteHostRefBestEffort: async ({ repoRoot, refName }) => {
-          await run('git', ['-C', repoRoot, 'update-ref', '-d', refName]);
-        },
+        mirrorContext: mirrorContextFor(repository, repoRoot),
         now: () => '2026-01-02T00:00:00.000Z',
         github: {
           createPullRequest: async (input) => {
@@ -272,6 +272,7 @@ describe('ChangeRequestGithubMirrorService', () => {
         baseBranch: 'main',
         baseSha,
         destinationBranch: 'main',
+        destination: { location: { kind: 'origin' }, branch: 'main', createFrom: 'main' },
         snapshotRef: rollbackRef,
         snapshotSha: rollbackSnapshot,
         sourceHeadSha: rollbackSnapshot,
@@ -332,6 +333,7 @@ describe('ChangeRequestGithubMirrorService', () => {
         baseBranch: 'main',
         baseSha,
         destinationBranch: 'main',
+        destination: { location: { kind: 'origin' }, branch: 'main', createFrom: 'main' },
         snapshotRef: null,
         snapshotSha: null,
         sourceHeadSha: baseSha,
@@ -369,7 +371,7 @@ describe('ChangeRequestGithubMirrorService', () => {
       const service = new ChangeRequestGithubMirrorService({
         repository,
         runHostCommand: run,
-        deleteHostRefBestEffort: async () => {},
+        mirrorContext: mirrorContextFor(repository, repoRoot),
         now: () => '2026-01-02T00:00:00.000Z',
         github: {
           createPullRequest: async () => {
@@ -453,6 +455,7 @@ describe('ChangeRequestGithubMirrorService', () => {
       baseBranch: 'main',
       baseSha: oldSha,
       destinationBranch: 'main',
+      destination: { location: { kind: 'origin' }, branch: 'main', createFrom: 'main' },
       snapshotRef,
       snapshotSha,
       sourceHeadSha: snapshotSha,
@@ -501,9 +504,7 @@ describe('ChangeRequestGithubMirrorService', () => {
         }
         return { code: 0, stdout: '', stderr: '' };
       },
-      deleteHostRefBestEffort: async ({ refName }) => {
-        deletedRefs.push(refName);
-      },
+      mirrorContext: mirrorContextFor(repository, '/repo'),
       now: () => '2026-01-03T00:00:00.000Z',
       github: {
         createPullRequest: async () => {

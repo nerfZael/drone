@@ -1,6 +1,7 @@
 import React from 'react';
 import type {
   ChangeRequestChanges,
+  ChangeRequestCheckoutView,
   ChangeRequestRevisionView,
   ChangeRequestView,
 } from '@drone/hub-model/change-requests';
@@ -22,13 +23,15 @@ import {
 import { requestJson } from '../http';
 import { RequestOverview } from '../requests/RequestOverview';
 import { ChangeRequestGithubMirrorPanel } from './ChangeRequestGithubMirrorPanel';
+import { ChangeRequestLandPanel } from './ChangeRequestLandPanel';
 import {
-  applyChangeRequestToHost,
   closeChangeRequest,
+  getRepositoryChangeRequestByNumber,
+  listRepositoryCheckouts,
   loadChangeRequestChanges,
   loadChangeRequestDiff,
   loadChangeRequestRevisions,
-  mergeChangeRequest,
+  revertChangeRequest,
   updateChangeRequest,
 } from './change-request-api';
 import {
@@ -36,8 +39,14 @@ import {
   writePullRequestMergeMethod,
 } from '../pullRequests/pull-request-preferences';
 import {
+  branchAtLocation,
+  changeRequestRouteLabel,
   changeRequestStatusClasses,
   changeRequestStatusLabel,
+  checkoutRefId,
+  checkoutShortLabel,
+  landingSummary,
+  relativeChangeRequestTime,
   shortChangeRequestSha,
 } from './change-request-presentation';
 
@@ -55,6 +64,7 @@ export function ChangeRequestDetail({
   onChange,
   onRevealFileInFiles,
   onOpenFileInEditor,
+  onOpenRequest,
 }: {
   request: ChangeRequestView;
   droneId: string;
@@ -66,6 +76,8 @@ export function ChangeRequestDetail({
   onChange: (request: ChangeRequestView) => void;
   onRevealFileInFiles: (repoRelativePath: string) => void;
   onOpenFileInEditor: (repoRelativePath: string) => void;
+  /** Opens another request, such as a newly created revert. */
+  onOpenRequest?: (request: ChangeRequestView) => void;
 }) {
   const confirm = useAppConfirmDialog();
   const [error, setError] = React.useState<string | null>(null);
@@ -74,10 +86,14 @@ export function ChangeRequestDetail({
   const [editing, setEditing] = React.useState(false);
   const [detailTab, setDetailTab] = React.useState<'overview' | 'files'>('overview');
   const [showMirror, setShowMirror] = React.useState(false);
+  const [showLand, setShowLand] = React.useState(false);
   const [showHistory, setShowHistory] = React.useState(false);
   const [draftTitle, setDraftTitle] = React.useState(request.title);
   const [draftDescription, setDraftDescription] = React.useState(request.description);
   const [draftDestination, setDraftDestination] = React.useState(request.destinationBranch);
+  const [draftLocation, setDraftLocation] = React.useState(destinationLocationId(request));
+  const [draftCreateFrom, setDraftCreateFrom] = React.useState(request.destination.createFrom ?? '');
+  const [checkouts, setCheckouts] = React.useState<ChangeRequestCheckoutView[]>([]);
   const [githubMergeMethod, setGithubMergeMethod] = React.useState(readPullRequestMergeMethod);
   const [changes, setChanges] = React.useState<ChangesPayload | null>(null);
   const [changesLoading, setChangesLoading] = React.useState(false);
@@ -91,14 +107,48 @@ export function ChangeRequestDetail({
     setEditing(false);
     setDetailTab('overview');
     setShowMirror(false);
+    setShowLand(false);
     setShowHistory(false);
     setError(null);
     setNotice(null);
     setDraftTitle(request.title);
     setDraftDescription(request.description);
     setDraftDestination(request.destinationBranch);
+    setDraftLocation(destinationLocationId(request));
+    setDraftCreateFrom(request.destination.createFrom ?? '');
     setSelectedRevisionNumber(request.revision);
   }, [request.number]);
+
+  // Opening a request reads its destination's latest tip once (cheap when unchanged).
+  React.useEffect(() => {
+    if (request.status !== 'open') return;
+    let cancelled = false;
+    getRepositoryChangeRequestByNumber(droneId, request.number, { refresh: true })
+      .then((fresh) => {
+        if (!cancelled) onChange(fresh);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // Only on open: later updates arrive through live events.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [droneId, request.number]);
+
+  React.useEffect(() => {
+    if (!editing) return;
+    let cancelled = false;
+    listRepositoryCheckouts(droneId)
+      .then((loaded) => {
+        if (!cancelled) setCheckouts(loaded);
+      })
+      .catch(() => {
+        if (!cancelled) setCheckouts([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [droneId, editing]);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -123,7 +173,9 @@ export function ChangeRequestDetail({
     setDraftTitle(request.title);
     setDraftDescription(request.description);
     setDraftDestination(request.destinationBranch);
-  }, [editing, request.description, request.destinationBranch, request.title]);
+    setDraftLocation(destinationLocationId(request));
+    setDraftCreateFrom(request.destination.createFrom ?? '');
+  }, [editing, request]);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -206,11 +258,21 @@ export function ChangeRequestDetail({
         title: draftTitle.trim(),
         description: draftDescription,
         destinationBranch: draftDestination.trim(),
+        destinationLocation: draftLocation,
+        createFrom: draftCreateFrom.trim() || null,
         refreshSnapshot: false,
       }),
     );
     if (updated) setEditing(false);
-  }, [draftDescription, draftDestination, draftTitle, mutate, request.number]);
+  }, [
+    draftCreateFrom,
+    draftDescription,
+    draftDestination,
+    draftLocation,
+    draftTitle,
+    mutate,
+    request.number,
+  ]);
 
   const reviewPayload = React.useMemo<ReviewPayload | null>(() => {
     if (!changes) return null;
@@ -231,7 +293,7 @@ export function ChangeRequestDetail({
         state: request.status,
         htmlUrl: request.githubMirror?.htmlUrl ?? null,
         baseRefName: request.destinationBranch,
-        headRefName: request.baseBranch,
+        headRefName: request.source?.branch ?? request.destinationBranch,
         baseSha: selectedRevision.baseSha,
         headSha: selectedRevision.snapshotSha,
       },
@@ -271,46 +333,26 @@ export function ChangeRequestDetail({
     [request.number, selectedRevisionNumber],
   );
 
-  const merge = React.useCallback(async () => {
+  const revert = React.useCallback(async () => {
     if (
       !(await confirm({
-        title: 'Merge change request?',
-        message: `Squash-merge this change request into ${request.destinationBranch}?`,
-        confirmLabel: 'Merge',
+        title: 'Revert change request?',
+        message: `Open a new change request that undoes #${request.number} on top of ${request.destinationBranch} as it is now? Nothing is reset; you review and land the revert like any other change request.`,
+        confirmLabel: 'Open revert',
       }))
     )
       return;
-    void mutate('merge', () => mergeChangeRequest(request.number));
-  }, [confirm, mutate, request.destinationBranch, request.number]);
-
-  const applyToHost = React.useCallback(async () => {
-    if (
-      !(await confirm({
-        title: 'Apply change request to host?',
-        message: `Stage the current revision in the host checkout on ${request.destinationBranch}? No commit will be created and nothing will be pushed.`,
-        confirmLabel: 'Apply to host',
-      }))
-    )
-      return;
-    setBusy('apply-to-host');
+    setBusy('revert');
     setError(null);
-    setNotice(null);
     try {
-      const application = await applyChangeRequestToHost(request.number, {
-        droneId,
-        expectedRevision: request.revision,
-      });
-      setNotice(
-        application.applied
-          ? `Staged ${application.stagedFiles.length} ${application.stagedFiles.length === 1 ? 'file' : 'files'} in ${application.destinationBranch}. No commit was created or pushed.`
-          : `The reviewed changes are already present in ${application.destinationBranch}. No commit was created or pushed.`,
-      );
+      const created = await revertChangeRequest(request.number);
+      onOpenRequest?.(created);
     } catch (cause: unknown) {
       setError(errorMessage(cause));
     } finally {
       setBusy(null);
     }
-  }, [confirm, droneId, request.destinationBranch, request.number, request.revision]);
+  }, [confirm, onOpenRequest, request.destinationBranch, request.number]);
 
   const close = React.useCallback(async () => {
     if (
@@ -373,16 +415,18 @@ export function ChangeRequestDetail({
           >
             History
           </UiToolbarButton>
+          {request.status === 'merged' ? (
+            <UiToolbarButton
+              size="xsmall"
+              loading={busy === 'revert'}
+              disabled={actionDisabled}
+              onClick={() => void revert()}
+            >
+              Revert
+            </UiToolbarButton>
+          ) : null}
           {isOpen ? (
             <>
-              <UiToolbarButton
-                size="xsmall"
-                loading={busy === 'apply-to-host'}
-                disabled={actionDisabled || !repoAttached}
-                onClick={() => void applyToHost()}
-              >
-                Apply to host
-              </UiToolbarButton>
               <UiToolbarButton
                 size="xsmall"
                 onClick={() => setEditing((value) => !value)}
@@ -393,11 +437,12 @@ export function ChangeRequestDetail({
               <UiToolbarButton
                 size="xsmall"
                 tone="success"
-                loading={busy === 'merge'}
+                active={showLand}
                 disabled={actionDisabled || request.conflicted}
-                onClick={() => void merge()}
+                title={request.conflicted ? 'Resolve the conflicts first' : 'Merge, commit, stage or publish'}
+                onClick={() => setShowLand((value) => !value)}
               >
-                Merge
+                Land
               </UiToolbarButton>
               <UiToolbarButton
                 size="xsmall"
@@ -449,12 +494,40 @@ export function ChangeRequestDetail({
               className="mt-1 h-8 w-full rounded-[var(--radius-medium)] border border-[var(--field-border)] bg-[var(--field-bg)] px-2.5 text-11 text-[var(--field-fg)] focus:border-[var(--accent-muted)] focus:outline-none"
             />
           </label>
+          <label className="min-w-0 text-9 text-[var(--muted-dim)]">
+            Destination location
+            <select
+              value={draftLocation}
+              onChange={(event) => setDraftLocation(event.target.value)}
+              className="mt-1 h-8 w-full rounded-[var(--radius-medium)] border border-[var(--field-border)] bg-[var(--field-bg)] px-2 text-11 text-[var(--field-fg)] focus:border-[var(--accent-muted)] focus:outline-none"
+            >
+              <option value="origin">origin</option>
+              {checkouts.map((checkout) => (
+                <option key={checkout.id} value={checkout.id}>
+                  {checkout.label}
+                  {checkout.available ? '' : ' (stopped)'}
+                </option>
+              ))}
+              {draftLocation !== 'origin' && !checkouts.some((checkout) => checkout.id === draftLocation) ? (
+                <option value={draftLocation}>{draftLocation}</option>
+              ) : null}
+            </select>
+          </label>
           <DestinationBranchPicker
             value={draftDestination}
-            options={branchOptions}
+            options={draftLocation === 'origin' ? branchOptions : []}
             loading={branchesLoading}
             onChange={setDraftDestination}
           />
+          <label className="min-w-0 text-9 text-[var(--muted-dim)]">
+            Create from (when the branch doesn't exist yet)
+            <input
+              value={draftCreateFrom}
+              onChange={(event) => setDraftCreateFrom(event.target.value)}
+              placeholder="e.g. main"
+              className="mt-1 h-8 w-full rounded-[var(--radius-medium)] border border-[var(--field-border)] bg-[var(--field-bg)] px-2.5 font-mono text-10 text-[var(--field-fg)] focus:border-[var(--accent-muted)] focus:outline-none"
+            />
+          </label>
           <label className="min-w-0 text-9 text-[var(--muted-dim)] md:col-span-2">
             Description
             <textarea
@@ -536,7 +609,8 @@ export function ChangeRequestDetail({
 
       {request.conflicted ? (
         <UiPanelStatusStrip tone="danger">
-          This request conflicts with {request.destinationBranch}
+          This request conflicts with{' '}
+          {branchAtLocation(request.destination.branch, request.destination.location, request.repoRoot)}
           {request.conflictFiles.length ? `: ${request.conflictFiles.join(', ')}` : '.'}
         </UiPanelStatusStrip>
       ) : null}
@@ -545,6 +619,14 @@ export function ChangeRequestDetail({
       ) : null}
       {error ? <UiPanelStatusStrip tone="danger">{error}</UiPanelStatusStrip> : null}
       {notice ? <UiPanelStatusStrip tone="success">{notice}</UiPanelStatusStrip> : null}
+      {showLand && isOpen ? (
+        <ChangeRequestLandPanel
+          request={request}
+          droneId={droneId}
+          disabled={actionDisabled}
+          onChange={onChange}
+        />
+      ) : null}
       {showMirror ? (
         <div className="border-t border-[var(--border-subtle)] px-2 pb-2">
           <ChangeRequestGithubMirrorPanel
@@ -592,23 +674,16 @@ export function ChangeRequestDetail({
         />
         <div className="ml-auto flex h-8 shrink-0 items-center gap-1.5 pr-1.5">
           <span
-            className="max-w-56 truncate px-1 font-mono text-9 text-[var(--muted-dim)]"
-            title={`${request.baseBranch} → ${request.destinationBranch}`}
+            className="max-w-80 truncate px-1 font-mono text-9 text-[var(--muted-dim)]"
+            title={changeRequestRouteLabel(request)}
           >
-            {request.baseBranch} → {request.destinationBranch}
+            {changeRequestRouteLabel(request)}
           </span>
           {controls}
         </div>
       </div>
     ),
-    [
-      changes?.counts.changed,
-      detailTab,
-      request.baseBranch,
-      request.destinationBranch,
-      request.lineStats?.files,
-      request.number,
-    ],
+    [changes?.counts.changed, detailTab, request, request.lineStats?.files, request.number],
   );
 
   const reviewOverride = React.useMemo<DroneChangesReviewOverride>(
@@ -691,12 +766,70 @@ function ChangeRequestOverview({
       facts={[
         { label: 'Created by', value: request.droneName },
         ...(showChatName ? [{ label: 'Chat', value: request.chatName }] : []),
+        {
+          label: 'Source',
+          value: request.source
+            ? `${request.source.branch} @ ${checkoutShortLabel(request.source.checkout, request.repoRoot)}`
+            : 'None (revert)',
+          mono: true,
+        },
+        {
+          label: 'Destination',
+          value: `${branchAtLocation(request.destination.branch, request.destination.location, request.repoRoot)}${
+            request.destination.createFrom && !request.destinationExists
+              ? ` (new, from ${request.destination.createFrom})`
+              : ''
+          }`,
+          mono: true,
+        },
+        ...(request.status === 'open'
+          ? [
+              {
+                label: 'Destination as of',
+                value: request.destinationAsOf ? relativeChangeRequestTime(request.destinationAsOf) : 'never read',
+              },
+            ]
+          : []),
         { label: 'Revision', value: String(request.revision) },
         { label: 'Created', value: formatDetailTime(request.createdAt) },
         { label: 'Updated', value: formatDetailTime(request.updatedAt) },
       ]}
-    />
+    >
+      {request.landings.length > 0 ? (
+        <section className="mt-6">
+          <h3 className="text-10 font-[var(--weight-semibold)] text-[var(--muted)]">Timeline</h3>
+          <ol className="mt-2 grid gap-1.5 text-10">
+            {request.landings.map((landing) => (
+              <li key={landing.id} className="flex min-w-0 items-baseline gap-2">
+                <span className="shrink-0 text-[var(--muted-dim)]">{formatDetailTime(landing.createdAt)}</span>
+                <span className="min-w-0 text-[var(--fg-secondary)]">
+                  {landingSummary(landing, request.repoRoot)}
+                  {landing.afterSha && landing.method !== 'publish' ? (
+                    <span className="ml-1 font-mono text-[var(--muted-dim)]">
+                      {shortChangeRequestSha(landing.afterSha)}
+                    </span>
+                  ) : null}
+                  {landing.detail.url ? (
+                    <a href={landing.detail.url} target="_blank" rel="noreferrer" className="ml-1 text-[var(--link)]">
+                      open
+                    </a>
+                  ) : null}
+                  {landing.error ? <span className="ml-1 text-[var(--red)]">{landing.error}</span> : null}
+                </span>
+                <span className="ml-auto shrink-0 text-[var(--muted-dim)]">{landing.actor.label}</span>
+              </li>
+            ))}
+          </ol>
+        </section>
+      ) : null}
+    </RequestOverview>
   );
+}
+
+function destinationLocationId(request: ChangeRequestView): string {
+  return request.destination.location.kind === 'origin'
+    ? 'origin'
+    : checkoutRefId(request.destination.location.checkout);
 }
 
 function formatDetailTime(value: string | null): string {
@@ -803,7 +936,7 @@ function DestinationBranchPicker({
       ) : null}
       {normalized ? (
         <span className="mt-1 block text-9 text-[var(--muted-dim)]">
-          {exists ? 'Existing branch' : 'A new branch will be created when merged'}
+          {exists ? 'Existing branch' : 'Not an origin branch: set "Create from", or pick a checkout'}
         </span>
       ) : null}
     </div>

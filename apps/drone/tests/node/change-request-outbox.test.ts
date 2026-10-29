@@ -15,17 +15,18 @@ function requestInput() {
   return {
     id: 'request-internal-id',
     status: 'open' as const,
+    repositoryId: 'repo_1',
+    repoRoot: '/repo',
     droneId: 'drone-b',
     droneName: 'Review worker',
     chatId: 'chat-b',
     chatName: 'default',
-    repoRoot: '/repo',
-    baseBranch: 'main',
-    baseSha: 'base-sha',
+    source: {
+      checkout: { runtime: 'container' as const, droneId: 'drone-b', path: '/work/repo' },
+      branch: 'feature',
+    },
+    destination: { location: { kind: 'origin' as const }, branch: 'main', createFrom: null },
     destinationBranch: 'main',
-    snapshotRef: 'refs/drone/change-request',
-    snapshotSha: 'snapshot-sha',
-    sourceHeadSha: 'source-sha',
     revision: 1,
     title: 'Initial title',
     description: '',
@@ -41,12 +42,28 @@ function requestInput() {
   };
 }
 
+function revisionInput() {
+  return {
+    number: 1,
+    origin: { kind: 'revert' as const, revertsRequest: 0 },
+    sourceHeadSha: 'source-sha',
+    destinationBranch: 'main',
+    destinationSha: 'destination-sha',
+    baseSha: 'base-sha',
+    snapshotSha: 'snapshot-sha',
+    snapshotRef: 'refs/drone/cr/request-internal-id/rev/1',
+    sourceRef: 'refs/drone/cr/request-internal-id/source/1',
+    createdBy: { kind: 'user' as const, id: null, label: 'User' },
+    createdAt: at,
+  };
+}
+
 test('stores state-versioned change request events in the shared outbox', async () => {
   const { database, close } = memoryHubDatabase();
   try {
     const repository = new SqliteChangeRequestRepository(database);
     const outbox = new HubOutboxRepository(database);
-    const created = await repository.insert(requestInput());
+    const created = await repository.insert(requestInput(), revisionInput());
     const updated = await repository.update(created.id, {
       title: 'Updated title',
       updatedAt: '2026-08-12T10:01:00.000Z',
@@ -81,75 +98,12 @@ test('stores state-versioned change request events in the shared outbox', async 
   }
 });
 
-test('migrates pending specialized outbox events into the shared outbox', async () => {
-  const { database, close } = memoryHubDatabase();
-  try {
-    new SqliteChangeRequestRepository(database);
-    const request = { ...requestInput(), number: 7, stateVersion: 4 };
-    await database.writeTransaction('restore legacy outbox state', (connection) => {
-      connection
-        .prepare(
-          "DELETE FROM hub_schema_migrations WHERE scope = 'change-requests' AND version = 4",
-        )
-        .run();
-      connection.exec(`
-        CREATE TABLE change_request_event_outbox (
-          sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-          id TEXT NOT NULL UNIQUE,
-          request_number INTEGER NOT NULL,
-          state_version INTEGER NOT NULL,
-          event_type TEXT NOT NULL,
-          occurred_at TEXT NOT NULL,
-          request_json TEXT NOT NULL,
-          attempt_count INTEGER NOT NULL DEFAULT 0,
-          last_error TEXT,
-          created_at TEXT NOT NULL,
-          UNIQUE (request_number)
-        );
-      `);
-      connection
-        .prepare(
-          `INSERT INTO change_request_event_outbox (
-            id, request_number, state_version, event_type, occurred_at,
-            request_json, attempt_count, last_error, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, 0, NULL, ?)`,
-        )
-        .run(
-          'legacy-event',
-          request.number,
-          request.stateVersion,
-          'change_request.updated',
-          at,
-          JSON.stringify(request),
-          at,
-        );
-    });
-
-    new SqliteChangeRequestRepository(database);
-    const migrated = new HubOutboxRepository(database)
-      .list({ status: 'pending' })
-      .find((event) => event.deduplicationKey === 'change-request:7:v4');
-    assert.equal((migrated?.payload as any)?.id, 'legacy-event');
-    const legacyTable = database.read(
-      (connection) =>
-        connection
-          .prepare(
-            "SELECT COUNT(*) AS count FROM sqlite_master WHERE type = 'table' AND name = 'change_request_event_outbox'",
-          )
-          .get() as { count: number },
-    );
-    assert.equal(legacyTable.count, 0);
-  } finally {
-    close();
-  }
-});
-
 test('uses shared outbox retry semantics for change request delivery', async () => {
   const { database, close } = memoryHubDatabase();
   try {
     const repository = new SqliteChangeRequestRepository(database);
     const outbox = new HubOutboxRepository(database);
-    await repository.insert(requestInput());
+    await repository.insert(requestInput(), revisionInput());
 
     const failing = new HubOutboxDispatcher(
       outbox,
@@ -188,7 +142,7 @@ test('fans shared outbox events into resource subscriptions without polling', as
     const changeRequests = new SqliteChangeRequestRepository(database);
     const outbox = new HubOutboxRepository(database);
     const subscriptions = new ResourceSubscriptionRepository(database);
-    const request = await changeRequests.insert(requestInput());
+    const request = await changeRequests.insert(requestInput(), revisionInput());
     await subscriptions.upsert({
       subscriber: { chatId: 'subscriber-chat', droneId: 'drone-a', chatName: 'default' },
       provider: 'drone-hub',

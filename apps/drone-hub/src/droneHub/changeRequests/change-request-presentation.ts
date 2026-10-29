@@ -1,4 +1,9 @@
-import type { ChangeRequestView } from '@drone/hub-model/change-requests';
+import type {
+  ChangeRequestCheckoutRef,
+  ChangeRequestLanding,
+  ChangeRequestLocation,
+  ChangeRequestView,
+} from '@drone/hub-model/change-requests';
 
 export function changeRequestStatusLabel(request: ChangeRequestView): string {
   if (request.status !== 'open') return request.status;
@@ -31,4 +36,47 @@ export function relativeChangeRequestTime(value: string): string {
   const hours = Math.round(minutes / 60);
   if (hours < 24) return `${hours}h ago`;
   return `${Math.round(hours / 24)}d ago`;
+}
+
+export function checkoutRefId(checkout: ChangeRequestCheckoutRef): string {
+  return checkout.runtime === 'host' ? `host:${checkout.path}` : `drone:${checkout.droneId}:${checkout.path}`;
+}
+
+/** Short name of a checkout: the drone, or "host", plus the worktree folder when it isn't the main checkout. */
+export function checkoutShortLabel(checkout: ChangeRequestCheckoutRef, repoRoot?: string): string {
+  const parts = checkout.path.split('/').filter(Boolean);
+  const folder = parts[parts.length - 1] ?? checkout.path;
+  if (checkout.runtime === 'host') return checkout.path === repoRoot ? 'host' : `host:${folder}`;
+  return folder === 'repo' ? checkout.droneId : `${checkout.droneId}:${folder}`;
+}
+
+export function locationLabel(location: ChangeRequestLocation, repoRoot?: string): string {
+  return location.kind === 'origin' ? 'origin' : checkoutShortLabel(location.checkout, repoRoot);
+}
+
+export function branchAtLocation(branch: string, location: ChangeRequestLocation, repoRoot?: string): string {
+  return `${branch} @ ${locationLabel(location, repoRoot)}`;
+}
+
+/** "branch @ checkout → branch @ location" for list rows and headers. */
+export function changeRequestRouteLabel(request: ChangeRequestView): string {
+  const destination = branchAtLocation(request.destination.branch, request.destination.location, request.repoRoot);
+  if (!request.source) return `→ ${destination}`;
+  return `${request.source.branch} @ ${checkoutShortLabel(request.source.checkout, request.repoRoot)} → ${destination}`;
+}
+
+export function landingSummary(landing: ChangeRequestLanding, repoRoot?: string): string {
+  const where = branchAtLocation(landing.branch, landing.location, repoRoot);
+  const verb =
+    landing.method === 'merge'
+      ? 'Merged into'
+      : landing.method === 'commit'
+        ? 'Committed to'
+        : landing.method === 'stage'
+          ? 'Staged in'
+          : landing.completesRequest
+            ? 'Merged on GitHub into'
+            : 'Published a pull request for';
+  const status = landing.status === 'failed' ? ' (failed)' : landing.status === 'prepared' ? ' (in progress)' : '';
+  return `${verb} ${where}${status}`;
 }

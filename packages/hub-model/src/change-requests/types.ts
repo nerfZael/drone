@@ -6,6 +6,32 @@ export type ChangeRequestActor = {
   label: string;
 };
 
+/**
+ * A Git checkout DroneHub can run Git in: the host main checkout, a host
+ * worktree, or a checkout or worktree inside a drone container. Its id is
+ * derived (`host:<path>` or `drone:<droneId>:<path>`), never registered.
+ */
+export type ChangeRequestCheckoutRef =
+  | { runtime: 'host'; path: string }
+  | { runtime: 'container'; droneId: string; path: string };
+
+/** Where a branch lives: the repository's origin remote, or a checkout. */
+export type ChangeRequestLocation =
+  | { kind: 'origin' }
+  | { kind: 'checkout'; checkout: ChangeRequestCheckoutRef };
+
+export type ChangeRequestSource = {
+  checkout: ChangeRequestCheckoutRef;
+  branch: string;
+};
+
+export type ChangeRequestDestination = {
+  location: ChangeRequestLocation;
+  branch: string;
+  /** Set when the destination branch does not exist yet: it is created from this branch at landing. */
+  createFrom: string | null;
+};
+
 export type ChangeRequestGithubMirrorState = 'open' | 'closed' | 'merged';
 
 export type ChangeRequestGithubMirrorRecord = {
@@ -36,17 +62,19 @@ export type ChangeRequestRecord = {
   number: number;
   stateVersion: number;
   status: ChangeRequestStatus;
-  droneId: string;
+  repositoryId: string;
+  /** Canonical host path of the repository's main checkout. */
+  repoRoot: string;
+  /** Provenance: the drone and chat that created the request, when a chat did. */
+  droneId: string | null;
   droneName: string;
   chatId: string | null;
   chatName: string;
-  repoRoot: string;
-  baseBranch: string;
-  baseSha: string;
+  /** Null for requests without a refreshable source, such as reverts. */
+  source: ChangeRequestSource | null;
+  destination: ChangeRequestDestination;
+  /** Same as destination.branch; kept flat for list views and events. */
   destinationBranch: string;
-  snapshotRef: string | null;
-  snapshotSha: string | null;
-  sourceHeadSha: string;
   revision: number;
   title: string;
   description: string;
@@ -70,16 +98,28 @@ export type ChangeRequestSourceCommit = {
   subject: string;
 };
 
+/** Where an immutable revision came from. */
+export type ChangeRequestRevisionOrigin =
+  | { kind: 'checkout'; checkout: ChangeRequestCheckoutRef; branch: string }
+  | { kind: 'review'; workspaceId: string }
+  | { kind: 'revert'; revertsRequest: number }
+  | { kind: 'retarget'; fromRevision: number };
+
 /**
  * One immutable proposal published to a change request. Revisions are review
  * checkpoints; a revision may contain any number of source commits.
  */
 export type ChangeRequestRevision = {
   number: number;
-  baseBranch: string;
-  baseSha: string;
-  snapshotSha: string;
+  origin: ChangeRequestRevisionOrigin;
   sourceHeadSha: string;
+  destinationBranch: string;
+  /** Destination tip when the revision was captured. */
+  destinationSha: string;
+  /** Merge base of the source and the destination; the snapshot's parent. */
+  baseSha: string;
+  /** Commit whose tree is the proposed source tree and whose parent is baseSha. */
+  snapshotSha: string;
   createdBy: ChangeRequestActor;
   createdAt: string;
 };
@@ -88,11 +128,45 @@ export type ChangeRequestRevisionView = ChangeRequestRevision & {
   commits: ChangeRequestSourceCommit[];
 };
 
+export type ChangeRequestLandingMethod = 'merge' | 'commit' | 'stage' | 'publish';
+export type ChangeRequestLandingStatus = 'prepared' | 'done' | 'failed';
+
+/** One way changes left a change request: a merge, a local commit, a staging, or a PR. */
+export type ChangeRequestLanding = {
+  id: string;
+  requestNumber: number;
+  revision: number;
+  method: ChangeRequestLandingMethod;
+  location: ChangeRequestLocation;
+  branch: string;
+  beforeSha: string | null;
+  afterSha: string | null;
+  candidateTreeSha: string | null;
+  status: ChangeRequestLandingStatus;
+  completesRequest: boolean;
+  actor: ChangeRequestActor;
+  message: string | null;
+  error: string | null;
+  /** Staged or changed paths, or the PR URL for a publish. */
+  detail: { stagedFiles?: string[]; changedFiles?: string[]; url?: string };
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ChangeRequestLandingOption = {
+  method: ChangeRequestLandingMethod;
+  allowed: boolean;
+  /** Why the option is unavailable, in words a person can act on. */
+  reason: string | null;
+};
+
 export type ChangeRequestAssessment = {
   stale: boolean;
   conflicted: boolean;
   destinationExists: boolean;
   destinationSha: string | null;
+  /** When the destination tip was last read from its location; null when never. */
+  destinationAsOf: string | null;
   conflictFiles: string[];
 };
 
@@ -106,8 +180,14 @@ export type ChangeRequestLineStats = {
 
 export type ChangeRequestView = Omit<ChangeRequestRecord, 'id' | 'githubMirror'> &
   ChangeRequestAssessment & {
+    /** Current revision's merge base, snapshot and source head. */
+    baseSha: string | null;
+    snapshotSha: string | null;
+    sourceHeadSha: string | null;
     githubMirror: ChangeRequestGithubMirrorView | null;
     lineStats?: ChangeRequestLineStats | null;
+    landingOptions: ChangeRequestLandingOption[];
+    landings: ChangeRequestLanding[];
   };
 
 export type ChangeRequestFileChange = {
@@ -132,19 +212,36 @@ export type ChangeRequestChanges = {
   entries: ChangeRequestFileChange[];
 };
 
-/**
- * Receipt for materializing the current reviewed revision in a local checkout.
- * Applying never creates a commit, pushes a ref, or completes the request.
- */
-export type ChangeRequestCheckoutApplication = {
-  request: ChangeRequestView;
-  revision: number;
-  checkoutRoot: string;
-  destinationBranch: string;
-  checkoutHeadSha: string;
-  candidateTreeSha: string;
-  applied: boolean;
-  stagedFiles: string[];
+/** A checkout of a repository, as `list_repository_checkouts` and the UI pickers show it. */
+export type ChangeRequestCheckoutView = {
+  id: string;
+  checkout: ChangeRequestCheckoutRef;
+  label: string;
+  droneId: string | null;
+  droneName: string | null;
+  available: boolean;
+  branch: string | null;
+  headSha: string | null;
+  clean: boolean | null;
+  isMainCheckout: boolean;
+};
+
+export type ChangeRequestGate =
+  | { state: 'no-origin' }
+  | { state: 'verified' }
+  | { state: 'risk-accepted' }
+  | { state: 'closed'; reasons: string[] };
+
+export type ChangeRequestPolicyView = {
+  repositoryId: string;
+  repoRoot: string;
+  protectedOriginBranches: string[];
+  /** Direct merge to unprotected origin branches is possible right now. */
+  directMergeAllowed: boolean;
+  gate: ChangeRequestGate;
+  acceptRisk: boolean;
+  deployKey: { publicKey: string; createdAt: string } | null;
+  githubRepository: { owner: string; repo: string } | null;
 };
 
 export type ChangeRequestCreateInput = {
@@ -153,7 +250,12 @@ export type ChangeRequestCreateInput = {
   chatId?: string | null;
   title: string;
   description?: string;
+  /** Checkout id; defaults to the chat's current worktree or the drone's checkout. */
+  source?: string;
   destinationBranch?: string;
+  /** 'origin' or a checkout id. */
+  destinationLocation?: string;
+  createFrom?: string;
   actor: ChangeRequestActor;
 };
 
@@ -161,6 +263,8 @@ export type ChangeRequestUpdateInput = {
   title?: string;
   description?: string;
   destinationBranch?: string;
+  destinationLocation?: string;
+  createFrom?: string | null;
   refreshSnapshot?: boolean;
   actor?: ChangeRequestActor;
 };

@@ -24,6 +24,8 @@ export type NativeChatAccessScope = {
   changeRequestCreate?: boolean;
   /** Legacy scopes omit this; omission means disabled. */
   changeRequestMerge?: boolean;
+  /** Omission means disabled. */
+  changeRequestPublish?: boolean;
   droneIds: string[];
   updatedAt: string;
 };
@@ -31,12 +33,14 @@ export type NativeChatAccessScope = {
 export const DEFAULT_CHANGE_REQUEST_PERMISSIONS = {
   create: true,
   merge: false,
+  publish: false,
 } as const;
 
 export function normalizeChangeRequestPermissions(input?: {
   changeRequestCreate?: unknown;
   changeRequestMerge?: unknown;
-}): { changeRequestCreate: boolean; changeRequestMerge: boolean } {
+  changeRequestPublish?: unknown;
+}): { changeRequestCreate: boolean; changeRequestMerge: boolean; changeRequestPublish: boolean } {
   return {
     changeRequestCreate:
       input?.changeRequestCreate === undefined
@@ -46,6 +50,10 @@ export function normalizeChangeRequestPermissions(input?: {
       input?.changeRequestMerge === undefined
         ? DEFAULT_CHANGE_REQUEST_PERMISSIONS.merge
         : input.changeRequestMerge === true,
+    changeRequestPublish:
+      input?.changeRequestPublish === undefined
+        ? DEFAULT_CHANGE_REQUEST_PERMISSIONS.publish
+        : input.changeRequestPublish === true,
   };
 }
 

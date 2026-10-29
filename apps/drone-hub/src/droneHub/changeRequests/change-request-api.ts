@@ -1,6 +1,8 @@
 import type {
-  ChangeRequestCheckoutApplication,
   ChangeRequestChanges,
+  ChangeRequestCheckoutView,
+  ChangeRequestLanding,
+  ChangeRequestPolicyView,
   ChangeRequestRevisionView,
   ChangeRequestView,
 } from '@drone/hub-model/change-requests';
@@ -9,6 +11,11 @@ import { requestJson } from '../http';
 type RequestPayload = { ok: true; request: ChangeRequestView };
 type ChangesPayload = Pick<ChangeRequestChanges, 'counts' | 'entries' | 'revision'> & { ok: true };
 export type GithubMirrorMergeMethod = 'merge' | 'squash' | 'rebase';
+export type ChangeRequestLandResult = {
+  request: ChangeRequestView;
+  landing: ChangeRequestLanding;
+  matchesReviewedDestination?: boolean;
+};
 
 export function listRepositoryChangeRequests(droneId: string): Promise<ChangeRequestView[]> {
   return requestJson<{ ok: true; requests: ChangeRequestView[] }>(
@@ -23,10 +30,17 @@ export function changeRequestEventsUrl(droneId: string): string {
 export function getRepositoryChangeRequestByNumber(
   droneId: string,
   requestNumber: number,
+  options: { refresh?: boolean } = {},
 ): Promise<ChangeRequestView> {
   return requestJson<RequestPayload>(
-    `${requestPath(requestNumber)}?droneId=${encodeURIComponent(droneId)}`,
+    `${requestPath(requestNumber)}?droneId=${encodeURIComponent(droneId)}${options.refresh ? '&refresh=1' : ''}`,
   ).then((payload) => payload.request);
+}
+
+export function listRepositoryCheckouts(droneId: string): Promise<ChangeRequestCheckoutView[]> {
+  return requestJson<{ ok: true; checkouts: ChangeRequestCheckoutView[] }>(
+    `/api/change-requests/checkouts?droneId=${encodeURIComponent(droneId)}`,
+  ).then((payload) => payload.checkouts);
 }
 
 export function createChangeRequest(input: {
@@ -34,7 +48,10 @@ export function createChangeRequest(input: {
   chatName: string;
   title: string;
   description?: string;
+  source?: string;
   destinationBranch?: string;
+  destinationLocation?: string;
+  createFrom?: string;
 }): Promise<ChangeRequestView> {
   return requestMutation('/api/change-requests', 'POST', {
     ...input,
@@ -79,45 +96,64 @@ export function updateChangeRequest(
     title?: string;
     description?: string;
     destinationBranch?: string;
+    destinationLocation?: string;
+    createFrom?: string | null;
     refreshSnapshot?: boolean;
   },
 ): Promise<ChangeRequestView> {
-  return requestMutation(requestPath(requestNumber), 'PATCH', input);
+  return requestMutation(requestPath(requestNumber), 'PATCH', { ...input, actor: userActor() });
 }
 
-export function mergeChangeRequest(
+export function landChangeRequest(
   requestNumber: number,
-  commitMessage?: string,
-): Promise<ChangeRequestView> {
-  return requestMutation(`${requestPath(requestNumber)}/merge`, 'POST', {
-    actor: userActor(),
-    commitMessage,
+  input: {
+    method: 'merge' | 'commit' | 'stage';
+    checkout?: string;
+    branch?: string;
+    message?: string;
+    startDrone?: boolean;
+  },
+): Promise<ChangeRequestLandResult> {
+  return requestJson<{ ok: true } & ChangeRequestLandResult>(`${requestPath(requestNumber)}/land`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ ...input, actor: userActor() }),
   });
 }
 
-export function applyChangeRequestToHost(
-  requestNumber: number,
-  input: { droneId: string; expectedRevision: number },
-): Promise<ChangeRequestCheckoutApplication> {
-  return requestJson<{ ok: true; application: ChangeRequestCheckoutApplication }>(
-    `${requestPath(requestNumber)}/apply-to-host`,
-    {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(input),
-    },
-  ).then((payload) => payload.application);
+export function revertChangeRequest(requestNumber: number): Promise<ChangeRequestView> {
+  return requestMutation(`${requestPath(requestNumber)}/revert`, 'POST', { actor: userActor() });
 }
 
 export function closeChangeRequest(requestNumber: number): Promise<ChangeRequestView> {
   return requestMutation(`${requestPath(requestNumber)}/close`, 'POST');
 }
 
+export function getChangeRequestPolicy(repoPath: string): Promise<ChangeRequestPolicyView> {
+  return requestJson<{ ok: true; policy: ChangeRequestPolicyView }>(
+    `/api/change-requests/policy?repoPath=${encodeURIComponent(repoPath)}`,
+  ).then((payload) => payload.policy);
+}
+
+export function updateChangeRequestPolicy(
+  repoPath: string,
+  input: { protectedOriginBranches?: string[]; acceptRisk?: boolean; deployKey?: 'create' | 'delete' },
+): Promise<ChangeRequestPolicyView> {
+  return requestJson<{ ok: true; policy: ChangeRequestPolicyView }>(
+    `/api/change-requests/policy?repoPath=${encodeURIComponent(repoPath)}`,
+    {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(input),
+    },
+  ).then((payload) => payload.policy);
+}
+
 export function publishChangeRequestMirror(
   requestNumber: number,
-  input: { merge: boolean; mergeMethod: GithubMirrorMergeMethod },
+  input: { merge: boolean; mergeMethod: GithubMirrorMergeMethod; draft?: boolean },
 ): Promise<ChangeRequestView> {
-  return requestMutation(`${githubPath(requestNumber)}/publish`, 'POST', input);
+  return requestMutation(`${githubPath(requestNumber)}/publish`, 'POST', { ...input, actor: userActor() });
 }
 
 export function syncChangeRequestMirror(requestNumber: number): Promise<ChangeRequestView> {

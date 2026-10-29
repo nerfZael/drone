@@ -66,13 +66,15 @@ describe('change request presentation', () => {
     expect(api).toContain('revision=${encodeURIComponent(revision)}');
   });
 
-  test('offers a non-committing host apply action separately from merge', () => {
+  test('lands through one panel with merge, commit, stage and publish, and can start a stopped drone', () => {
     const detail = source('../src/droneHub/changeRequests/ChangeRequestDetail.tsx');
+    const panel = source('../src/droneHub/changeRequests/ChangeRequestLandPanel.tsx');
     const api = source('../src/droneHub/changeRequests/change-request-api.ts');
 
-    expect(detail).toContain('Apply to host');
-    expect(detail).toContain('No commit will be created and nothing will be pushed.');
-    expect(detail).toContain('applyChangeRequestToHost(request.number');
-    expect(api).toContain('/apply-to-host`');
+    expect(detail).toContain('<ChangeRequestLandPanel');
+    expect(panel).toContain('Nothing was committed or pushed.');
+    expect(panel).toContain('Start drone and land');
+    expect(panel).toContain("data?.code === 'checkout_unavailable'");
+    expect(api).toContain('/land`');
   });
 });

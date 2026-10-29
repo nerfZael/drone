@@ -151,7 +151,11 @@ import type {
   AssistantWorkspaceSummary,
   PendingAssistantScopeSave,
 } from './assistant-types';
-import { DroneHubPermissionsView } from '../app/DroneHubPermissionsView';
+import {
+  changeRequestPermissionField,
+  DroneHubPermissionsView,
+  type ChangeRequestPermissionKind,
+} from '../app/DroneHubPermissionsView';
 import { confirmDialog } from '../../ui/AppConfirmDialog';
 const ASSISTANT_FILES_OPEN_STORAGE_KEY = 'droneHub.assistant.filesOpen';
 
@@ -379,6 +383,7 @@ function NativeAssistantDock({
   const [scopeExecuteMode, setScopeExecuteMode] = React.useState<AssistantScopeMode>('all');
   const [scopeChangeRequestCreate, setScopeChangeRequestCreate] = React.useState(true);
   const [scopeChangeRequestMerge, setScopeChangeRequestMerge] = React.useState(false);
+  const [scopeChangeRequestPublish, setScopeChangeRequestPublish] = React.useState(false);
   const [scopeDrones, setScopeDrones] = React.useState<AssistantScopeDrone[]>([]);
   const [scopeSyncBusy, setScopeSyncBusy] = React.useState(false);
   const [scopeSyncError, setScopeSyncError] = React.useState<string | null>(null);
@@ -1084,6 +1089,7 @@ function NativeAssistantDock({
     const changeRequestPermissions = normalizeChangeRequestPermissions(scope);
     setScopeChangeRequestCreate(changeRequestPermissions.changeRequestCreate);
     setScopeChangeRequestMerge(changeRequestPermissions.changeRequestMerge);
+    setScopeChangeRequestPublish(changeRequestPermissions.changeRequestPublish);
     const incomingDraft: AssistantScopeDraft = {
       readMode,
       writeMode,
@@ -1119,6 +1125,7 @@ function NativeAssistantDock({
     activeAccessScope?.executeMode,
     activeAccessScope?.changeRequestCreate,
     activeAccessScope?.changeRequestMerge,
+    activeAccessScope?.changeRequestPublish,
     activeAccessScope?.updatedAt,
     activeAccessScopeDroneIdsKey,
     resolveScopeDroneNames,
@@ -1338,11 +1345,15 @@ function NativeAssistantDock({
   );
 
   const updateScopeChangeRequestPermission = React.useCallback(
-    async (kind: 'create' | 'merge', allowed: boolean) => {
+    async (kind: ChangeRequestPermissionKind, allowed: boolean) => {
       const threadId = activeThreadIdRef.current;
       if (!threadId) return;
-      if (kind === 'create') setScopeChangeRequestCreate(allowed);
-      else setScopeChangeRequestMerge(allowed);
+      const setters = {
+        create: setScopeChangeRequestCreate,
+        merge: setScopeChangeRequestMerge,
+        publish: setScopeChangeRequestPublish,
+      };
+      setters[kind](allowed);
       setScopeSyncBusy(true);
       setScopeSyncError(null);
       try {
@@ -1351,7 +1362,7 @@ function NativeAssistantDock({
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
             threadId,
-            [kind === 'create' ? 'changeRequestCreate' : 'changeRequestMerge']: allowed,
+            [changeRequestPermissionField(kind)]: allowed,
           }),
         });
         if (activeThreadIdRef.current !== threadId) return;
@@ -1359,11 +1370,11 @@ function NativeAssistantDock({
         const changeRequestPermissions = normalizeChangeRequestPermissions(data.accessScope);
         setScopeChangeRequestCreate(changeRequestPermissions.changeRequestCreate);
         setScopeChangeRequestMerge(changeRequestPermissions.changeRequestMerge);
+        setScopeChangeRequestPublish(changeRequestPermissions.changeRequestPublish);
         void refresh();
       } catch (err: any) {
         if (activeThreadIdRef.current !== threadId) return;
-        if (kind === 'create') setScopeChangeRequestCreate(!allowed);
-        else setScopeChangeRequestMerge(!allowed);
+        setters[kind](!allowed);
         setScopeSyncError(err?.message ?? String(err));
       } finally {
         if (activeThreadIdRef.current === threadId) setScopeSyncBusy(false);
@@ -2614,6 +2625,7 @@ function NativeAssistantDock({
               executeMode={scopeExecuteMode}
               changeRequestCreate={scopeChangeRequestCreate}
               changeRequestMerge={scopeChangeRequestMerge}
+              changeRequestPublish={scopeChangeRequestPublish}
               selectedDrones={scopeDrones.map((drone) => ({
                 id: drone.id,
                 label: drone.name || drone.id,

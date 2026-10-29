@@ -5,6 +5,7 @@ import { DotenvImportSection, EnvEditorRows, useEnvDraftImport } from '../env';
 import { createEnvDraftEntry, envDraftEntriesToMap, envValueEntriesToDraftEntries, validateEnvDraftEntries, type EnvDraftEntry } from '../env/env-utils';
 import { copyText } from './clipboard';
 import { IconCopy, IconSpinner, IconTrash } from './icons';
+import { ChangeRequestPolicySection } from '../changeRequests/ChangeRequestPolicySection';
 
 type RepoEnvPayload = {
   ok: true;
@@ -465,6 +466,8 @@ export function ReposModal({
                 `AGENTS.md` injection only applies to repo-attached drones. The shared no-repository scope keeps environment variables only.
               </div>
             )}
+
+            {currentRepoPath ? <ChangeRequestPolicySection repoPath={currentRepoPath} /> : null}
 
             {selectedGithubUrl ? (
               <div className="rounded border border-[var(--border-subtle)] bg-[var(--surface-softest)] p-4 flex items-center justify-between gap-3">

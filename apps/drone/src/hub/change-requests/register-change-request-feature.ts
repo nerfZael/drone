@@ -51,8 +51,8 @@ export function registerChangeRequestFeature(
     ...dependencies,
     repository,
   });
-  void feature.service.recoverPendingMerges().catch((error) => {
-    dependencies.log('warn', 'change request merge recovery failed', {
+  void feature.service.recover().catch((error: unknown) => {
+    dependencies.log('warn', 'change request landing recovery failed', {
       error: error instanceof Error ? error.message : String(error),
     });
   });

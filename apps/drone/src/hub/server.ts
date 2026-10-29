@@ -453,6 +453,8 @@ import {
 import {
   closeGithubPullRequestForRepoRoot,
   getGithubPullRequestCommitForRepoRoot,
+  githubApiRequest,
+  resolveGithubToken,
   inspectGithubAuthStatus,
   inspectGithubRepoForRepoRoot,
   isGithubPullRequestError,
@@ -6020,24 +6022,48 @@ async function startDroneHubApiServerWithLifecycle(
     writeSseEvent: writeHubSseEvent,
     nowIso,
     resolveDrone: resolveDroneOrPendingForReadRef,
-    withLockedDroneContainer,
-    exportFullHeadBundleFromDrone,
-    importBundleHeadToHostRef,
-    createHostAuthoredMirrorCommit,
-    updateHostRef,
-    gitTopLevel,
-    dvmRepoHeadSha,
-    runGitInDrone,
+    listDrones: async () => {
+      const registry: any = await loadRegistry();
+      return Object.entries(registry?.drones ?? {}).map(([id, drone]) => ({ id, drone }));
+    },
     copyToContainer: (containerName, sourcePath, destinationPath, options) =>
       dvmCopyToContainer(containerName, sourcePath, destinationPath, options),
+    copyFromContainer: (containerName, sourcePath, destinationPath, options) =>
+      dvmCopyFromContainer(containerName, sourcePath, destinationPath, options),
     runCommandInDrone: ({ containerName, command, args, timeoutMs }) =>
       dvmExec(containerName, command, args, {
         timeoutMs,
         containerAlreadyReady: true,
       }),
     runHostCommand,
-    deleteHostRefBestEffort,
     storagePath: droneRootPath,
+    githubApi: async (apiPath) =>
+      await githubApiRequest({ path: apiPath, token: await resolveGithubToken() }),
+    canChatAccessCheckout: async (chat, checkout, access) => {
+      const catalog = await agentChatWorkspaces.catalog(chat).catch(() => null);
+      if (!catalog) return false;
+      return catalog.access.targets.some((target) => {
+        if (!(access === 'write' ? target.write : target.read)) return false;
+        const option = catalog.workspaces.find((item) => item.id === target.id);
+        if (!option) return false;
+        if (checkout.runtime === 'container') {
+          return option.kind === 'drone' && option.runtime !== 'host' && option.droneId === checkout.droneId;
+        }
+        if (!option.path) return false;
+        const relative = path.relative(path.resolve(option.path), path.resolve(checkout.path));
+        return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
+      });
+    },
+    startDrone: async (droneId) => {
+      const resolved = await resolveDroneOrPendingForReadRef(droneId);
+      if (resolved?.kind !== 'real') throw new Error(`unknown drone: ${droneId}`);
+      await runDroneLifecycleAction({
+        droneId: resolved.id,
+        droneEntry: resolved.drone,
+        action: 'start',
+        source: { reason: 'change-request-landing' },
+      });
+    },
     now: nowIso,
     onGithubChanged: clearGithubPullRequestListCache,
     deliverEvent: async (event) => {

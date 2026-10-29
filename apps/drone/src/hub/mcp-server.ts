@@ -35,7 +35,9 @@ import {
   CHANGE_REQUEST_CHAT_EXECUTE_TOOL_NAMES,
   CHANGE_REQUEST_CHAT_WRITE_TOOL_NAMES,
   CHANGE_REQUEST_MANAGE_TOOL_NAMES,
+  CHANGE_REQUEST_LAND_TOOL_NAME,
   CHANGE_REQUEST_MERGE_TOOL_NAME,
+  CHANGE_REQUEST_PUBLISH_TOOL_NAME,
   CHANGE_REQUEST_PUBLIC_REVIEW_TOOL_NAMES,
   CHANGE_REQUEST_PUBLIC_UPDATE_TOOL_NAMES,
   CHANGE_REQUEST_WRITE_SCOPED_TOOL_NAMES,
@@ -4210,6 +4212,7 @@ const DESTRUCTIVE_MCP_TOOLS = new Set([
   'delete_workflow',
   'cancel_workflow_run',
   'close_change_request',
+  CHANGE_REQUEST_LAND_TOOL_NAME,
   CHANGE_REQUEST_MERGE_TOOL_NAME,
 ]);
 
@@ -4272,6 +4275,14 @@ export function authorizeDroneHubMcpTool(
       principal.accessScope.changeRequestMerge !== true
     ) {
       throw new Error(`MCP principal ${principal.name} is not allowed to merge change requests`);
+    }
+    if (
+      tool === CHANGE_REQUEST_PUBLISH_TOOL_NAME &&
+      principal.accessScope.changeRequestPublish !== true
+    ) {
+      throw new Error(
+        `MCP principal ${principal.name} is not allowed to publish change requests as pull requests`,
+      );
     }
     const refs = assertedDroneRefs(args);
     const requiredKinds: McpChatAccessKind[] =

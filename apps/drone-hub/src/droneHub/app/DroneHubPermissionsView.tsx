@@ -167,6 +167,16 @@ function FeaturePermissionRow({
   );
 }
 
+export type ChangeRequestPermissionKind = 'create' | 'merge' | 'publish';
+
+export function changeRequestPermissionField(kind: ChangeRequestPermissionKind) {
+  return kind === 'create'
+    ? ('changeRequestCreate' as const)
+    : kind === 'merge'
+      ? ('changeRequestMerge' as const)
+      : ('changeRequestPublish' as const);
+}
+
 export function DroneHubPermissionsView({
   chatLabel,
   available,
@@ -179,6 +189,7 @@ export function DroneHubPermissionsView({
   executeMode,
   changeRequestCreate,
   changeRequestMerge,
+  changeRequestPublish = false,
   selectedDrones,
   dropActive,
   dropTargetRef,
@@ -198,11 +209,12 @@ export function DroneHubPermissionsView({
   executeMode: AccessMode;
   changeRequestCreate: boolean;
   changeRequestMerge: boolean;
+  changeRequestPublish?: boolean;
   selectedDrones: SelectedDrone[];
   dropActive: boolean;
   dropTargetRef?: (node: HTMLDivElement | null) => void;
   onModeChange: (kind: AccessKind, mode: AccessMode) => void;
-  onChangeRequestPermissionChange: (kind: 'create' | 'merge', allowed: boolean) => void;
+  onChangeRequestPermissionChange: (kind: ChangeRequestPermissionKind, allowed: boolean) => void;
   onRemoveDrone: (droneId: string) => void;
   onBack: () => void;
 }) {
@@ -409,11 +421,18 @@ export function DroneHubPermissionsView({
               onChange={(allowed) => onChangeRequestPermissionChange('create', allowed)}
             />
             <FeaturePermissionRow
-              label="Merge change requests"
-              description="Lets this chat directly squash-merge its own change requests using the host Git identity and credentials. Disabled by default."
+              label="Merge to origin"
+              description="Lets this chat squash-merge change requests to unprotected origin branches with a normal push. Committing or staging in a checkout only needs write access to it. Disabled by default."
               allowed={changeRequestMerge}
               disabled={disabled}
               onChange={(allowed) => onChangeRequestPermissionChange('merge', allowed)}
+            />
+            <FeaturePermissionRow
+              label="Publish PRs"
+              description="Lets this chat open and update a change request's GitHub pull request. Merging the pull request stays with you. Disabled by default."
+              allowed={changeRequestPublish}
+              disabled={disabled}
+              onChange={(allowed) => onChangeRequestPermissionChange('publish', allowed)}
             />
           </div>
         </div>

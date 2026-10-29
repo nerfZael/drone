@@ -41,7 +41,7 @@ export function createResourceSubscriptionDeliveryAuthorizer(deps: {
         Number.isSafeInteger(requestNumber) && requestNumber > 0
           ? deps.resolveChangeRequest?.(requestNumber)
           : null;
-      return Boolean(request && canReadDrone(registry?.drones?.[request.droneId]));
+      return Boolean(request?.droneId && canReadDrone(registry?.drones?.[request.droneId]));
     }
     return true;
   };

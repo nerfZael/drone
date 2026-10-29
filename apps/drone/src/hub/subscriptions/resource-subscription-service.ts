@@ -222,7 +222,7 @@ export class ResourceSubscriptionService {
     } else if (subscription.resourceType === 'chat') {
       droneId = this.deps.repository.resolveChatResource(subscription.resourceId)?.droneId;
     } else if (subscription.resourceType === 'change_request') {
-      droneId = this.resolveChangeRequest(subscription.resourceId)?.droneId;
+      droneId = this.resolveChangeRequest(subscription.resourceId)?.droneId ?? undefined;
     } else {
       return true;
     }
@@ -381,7 +381,7 @@ export class ResourceSubscriptionService {
         ? {
             ...subscription,
             resourceLabel: changeRequestSubscriptionLabel(request),
-            resourceDroneId: request.droneId,
+            resourceDroneId: request.droneId ?? undefined,
           }
         : subscription;
     }

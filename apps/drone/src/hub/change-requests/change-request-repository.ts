@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+
 import {
   applyHubDatabaseMigrations,
   getHubDatabase,
@@ -11,12 +13,17 @@ import {
   createChangeRequestDomainEvent,
   type ChangeRequestDomainEventType,
 } from './change-request-events';
-import { appendChangeRequestOutboxEvent } from './change-request-outbox';
+import { appendChangeRequestOutboxEvent, CHANGE_REQUEST_OUTBOX_TOPIC } from './change-request-outbox';
 import type {
   ChangeRequestActor,
+  ChangeRequestDestination,
   ChangeRequestGithubMirrorRecord,
+  ChangeRequestLanding,
+  ChangeRequestLocation,
   ChangeRequestRecord,
+  ChangeRequestRevisionOrigin,
   ChangeRequestRevisionRecord,
+  ChangeRequestSource,
   ChangeRequestStatus,
 } from './change-request-types';
 
@@ -25,17 +32,14 @@ type ChangeRequestRow = {
   id: string;
   state_version: number;
   status: ChangeRequestStatus;
-  drone_id: string;
+  repository_id: string;
+  repo_root: string;
+  drone_id: string | null;
   drone_name: string;
   chat_id: string | null;
   chat_name: string;
-  repo_root: string;
-  base_branch: string;
-  base_sha: string;
-  destination_branch: string;
-  snapshot_ref: string | null;
-  snapshot_sha: string | null;
-  source_head_sha: string;
+  source_json: string | null;
+  destination_json: string;
   revision: number;
   title: string;
   description: string;
@@ -47,19 +51,19 @@ type ChangeRequestRow = {
   updated_at: string;
   merged_at: string | null;
   closed_at: string | null;
-  github_mirror_json: string | null;
 };
 
 type ChangeRequestRevisionRow = {
   request_id: string;
   revision: number;
-  base_branch: string;
-  base_sha: string;
-  snapshot_ref: string;
-  snapshot_sha: string;
-  source_ref: string;
+  origin_json: string;
   source_head_sha: string;
-  object_store_path: string | null;
+  destination_branch: string;
+  destination_sha: string;
+  base_sha: string;
+  snapshot_sha: string;
+  snapshot_ref: string;
+  source_ref: string;
   created_by_json: string;
   created_at: string;
 };
@@ -84,46 +88,51 @@ type ChangeRequestPublicationRow = {
   updated_at: string;
 };
 
-type ChangeRequestMergeAttemptRow = {
+type ChangeRequestLandingRow = {
   id: string;
   request_id: string;
+  request_number: number;
   revision: number;
-  destination_branch: string;
-  expected_target_sha: string;
-  merge_commit_sha: string;
+  method: ChangeRequestLanding['method'];
+  location_json: string;
+  branch: string;
+  before_sha: string | null;
+  after_sha: string | null;
+  candidate_tree_sha: string | null;
+  status: ChangeRequestLanding['status'];
+  completes_request: number;
   actor_json: string;
-  status: 'prepared' | 'completed' | 'failed';
+  message: string | null;
   error: string | null;
+  detail_json: string;
   created_at: string;
   updated_at: string;
 };
 
-export type ChangeRequestMergeAttempt = {
-  id: string;
-  requestId: string;
-  revision: number;
-  destinationBranch: string;
-  expectedTargetSha: string;
-  mergeCommitSha: string;
-  actor: ChangeRequestActor;
-  status: 'prepared' | 'completed' | 'failed';
-  error: string | null;
-  createdAt: string;
-  updatedAt: string;
+type ChangeRequestPolicyRow = {
+  repository_id: string;
+  protected_branches_json: string | null;
+  accepted_risk_fingerprint: string | null;
+  deploy_key_json: string | null;
+  updated_at: string;
+};
+
+export type ChangeRequestStoredPolicy = {
+  /** Null until first read; then defaults to the origin's default branch. */
+  protectedOriginBranches: string[] | null;
+  acceptedRiskFingerprint: string | null;
+  deployKey: { privateKeyPath: string; publicKey: string; createdAt: string } | null;
 };
 
 export type ChangeRequestInsert = Omit<ChangeRequestRecord, 'number' | 'stateVersion'>;
 export type ChangeRequestRevisionInsert = Omit<ChangeRequestRevisionRecord, 'requestId'>;
+export type ChangeRequestLandingRecord = ChangeRequestLanding & { requestId: string };
 
 export type ChangeRequestPatch = Partial<
   Pick<
     ChangeRequestRecord,
     | 'status'
-    | 'baseSha'
-    | 'destinationBranch'
-    | 'snapshotRef'
-    | 'snapshotSha'
-    | 'sourceHeadSha'
+    | 'destination'
     | 'revision'
     | 'title'
     | 'description'
@@ -142,15 +151,14 @@ export type ChangeRequestUpdate =
   | ((current: ChangeRequestRecord) => ChangeRequestPatch);
 
 export interface ChangeRequestRepository {
-  insert(
-    input: ChangeRequestInsert,
-    revision?: ChangeRequestRevisionInsert,
-  ): Promise<ChangeRequestRecord>;
+  /** The stable id of a repository, created on first use. */
+  repositoryId(repoRoot: string): Promise<string>;
+  insert(input: ChangeRequestInsert, revision: ChangeRequestRevisionInsert): Promise<ChangeRequestRecord>;
   get(id: string): ChangeRequestRecord | null;
   getByNumber(number: number): ChangeRequestRecord | null;
   getByNumbers(numbers: number[]): Map<number, ChangeRequestRecord>;
   list(filters?: {
-    droneId?: string;
+    repositoryId?: string;
     chatName?: string;
     status?: ChangeRequestStatus;
   }): ChangeRequestRecord[];
@@ -163,14 +171,20 @@ export interface ChangeRequestRepository {
   ): Promise<ChangeRequestRecord>;
   getRevision(id: string, revision: number): ChangeRequestRevisionRecord | null;
   listRevisions(id: string): ChangeRequestRevisionRecord[];
-  insertMergeAttempt(attempt: ChangeRequestMergeAttempt): Promise<void>;
-  completeMergeAttempt(
+  insertLanding(landing: ChangeRequestLandingRecord): Promise<void>;
+  /** Updates a landing, and optionally the request in the same transaction. */
+  updateLanding(
     id: string,
-    status: 'completed' | 'failed',
-    error: string | null,
-    updatedAt: string,
+    patch: Partial<Pick<ChangeRequestLanding, 'status' | 'afterSha' | 'error' | 'detail' | 'updatedAt'>>,
+    requestUpdate?: ChangeRequestUpdate,
   ): Promise<void>;
-  listPreparedMergeAttempts(): ChangeRequestMergeAttempt[];
+  getLanding(id: string): ChangeRequestLandingRecord | null;
+  listLandings(requestId: string): ChangeRequestLandingRecord[];
+  listPreparedLandings(): ChangeRequestLandingRecord[];
+  recordTracking(repositoryId: string, locationKey: string, branch: string, sha: string | null, fetchedAt: string): Promise<void>;
+  tracking(repositoryId: string, locationKey: string, branch: string): { sha: string | null; fetchedAt: string } | null;
+  getPolicy(repositoryId: string): ChangeRequestStoredPolicy;
+  updatePolicy(repositoryId: string, patch: Partial<ChangeRequestStoredPolicy>, updatedAt: string): Promise<ChangeRequestStoredPolicy>;
   emitEvent(
     id: string,
     eventType: Exclude<ChangeRequestDomainEventType, 'change_request.created'>,
@@ -178,27 +192,58 @@ export interface ChangeRequestRepository {
   ): Promise<ChangeRequestRecord>;
 }
 
+/**
+ * Versions 1–7 built the experimental v1 schema. Version 8 drops it, so the
+ * earlier bodies no longer need to do anything; their names stay because the
+ * migration history is verified by name.
+ */
+const RETIRED_V1_MIGRATIONS: readonly HubDatabaseMigration[] = [
+  'native change requests',
+  'github pull request mirrors',
+  'change request state versions and event outbox',
+  'move change request events to shared outbox',
+  'immutable change request revisions',
+  'provider neutral change request publications',
+  'recoverable direct merge attempts',
+].map((name, index) => ({ version: index + 1, name, migrate() {} }));
+
 const CHANGE_REQUEST_MIGRATIONS: readonly HubDatabaseMigration[] = [
+  ...RETIRED_V1_MIGRATIONS,
   {
-    version: 1,
-    name: 'native change requests',
+    version: 8,
+    name: 'change requests v3 reset',
     migrate(connection) {
       connection.exec(`
+        DROP TABLE IF EXISTS change_request_merge_attempts;
+        DROP TABLE IF EXISTS change_request_publications;
+        DROP TABLE IF EXISTS change_request_revisions;
+        DROP TABLE IF EXISTS change_request_event_outbox;
+        DROP TABLE IF EXISTS change_requests;
+      `);
+      deleteIfTableExists(connection, 'hub_outbox', 'topic = ?', CHANGE_REQUEST_OUTBOX_TOPIC);
+      for (const table of ['resource_subscriptions', 'resource_events', 'resource_poll_cursors']) {
+        deleteIfTableExists(connection, table, "resource_type = 'change_request'");
+      }
+      connection.exec(`
+        CREATE TABLE change_request_repositories (
+          id TEXT PRIMARY KEY,
+          path TEXT NOT NULL UNIQUE,
+          created_at TEXT NOT NULL
+        );
+
         CREATE TABLE change_requests (
           sequence INTEGER PRIMARY KEY AUTOINCREMENT,
           id TEXT NOT NULL UNIQUE,
+          state_version INTEGER NOT NULL DEFAULT 1 CHECK (state_version > 0),
           status TEXT NOT NULL CHECK (status IN ('open', 'merged', 'closed')),
-          drone_id TEXT NOT NULL,
+          repository_id TEXT NOT NULL,
+          repo_root TEXT NOT NULL,
+          drone_id TEXT,
           drone_name TEXT NOT NULL,
           chat_id TEXT,
           chat_name TEXT NOT NULL,
-          repo_root TEXT NOT NULL,
-          base_branch TEXT NOT NULL,
-          base_sha TEXT NOT NULL,
-          destination_branch TEXT NOT NULL,
-          snapshot_ref TEXT,
-          snapshot_sha TEXT,
-          source_head_sha TEXT NOT NULL,
+          source_json TEXT,
+          destination_json TEXT NOT NULL,
           revision INTEGER NOT NULL CHECK (revision > 0),
           title TEXT NOT NULL,
           description TEXT NOT NULL,
@@ -211,118 +256,26 @@ const CHANGE_REQUEST_MIGRATIONS: readonly HubDatabaseMigration[] = [
           merged_at TEXT,
           closed_at TEXT
         );
+        CREATE INDEX idx_change_requests_repository
+          ON change_requests (repository_id, status, updated_at DESC);
 
-        CREATE INDEX idx_change_requests_drone_chat
-          ON change_requests (drone_id, chat_name, status, updated_at DESC);
-        CREATE INDEX idx_change_requests_status_updated
-          ON change_requests (status, updated_at DESC);
-      `);
-    },
-  },
-  {
-    version: 2,
-    name: 'github pull request mirrors',
-    migrate(connection) {
-      connection.exec('ALTER TABLE change_requests ADD COLUMN github_mirror_json TEXT;');
-    },
-  },
-  {
-    version: 3,
-    name: 'change request state versions and event outbox',
-    migrate(connection) {
-      connection.exec(`
-        ALTER TABLE change_requests
-          ADD COLUMN state_version INTEGER NOT NULL DEFAULT 1 CHECK (state_version > 0);
-
-        CREATE TABLE change_request_event_outbox (
-          sequence INTEGER PRIMARY KEY AUTOINCREMENT,
-          id TEXT NOT NULL UNIQUE,
-          request_number INTEGER NOT NULL,
-          state_version INTEGER NOT NULL CHECK (state_version > 0),
-          event_type TEXT NOT NULL CHECK (event_type IN (
-            'change_request.created',
-            'change_request.updated',
-            'change_request.merged',
-            'change_request.closed'
-          )),
-          occurred_at TEXT NOT NULL,
-          request_json TEXT NOT NULL,
-          attempt_count INTEGER NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
-          last_error TEXT,
-          created_at TEXT NOT NULL,
-          UNIQUE (request_number)
-        );
-
-        CREATE INDEX idx_change_request_event_outbox_pending
-          ON change_request_event_outbox (sequence);
-      `);
-    },
-  },
-  {
-    version: 4,
-    name: 'move change request events to shared outbox',
-    migrate(connection) {
-      const pending = connection
-        .prepare(
-          `SELECT id, request_number, state_version, event_type, occurred_at, request_json
-           FROM change_request_event_outbox
-           ORDER BY sequence`,
-        )
-        .all() as LegacyChangeRequestOutboxRow[];
-      for (const row of pending) {
-        appendChangeRequestOutboxEvent(connection, {
-          id: row.id,
-          requestNumber: row.request_number,
-          stateVersion: row.state_version,
-          eventType: row.event_type,
-          occurredAt: row.occurred_at,
-          request: JSON.parse(row.request_json) as ChangeRequestRecord,
-        });
-      }
-      connection.exec('DROP TABLE change_request_event_outbox;');
-    },
-  },
-  {
-    version: 5,
-    name: 'immutable change request revisions',
-    migrate(connection) {
-      connection.exec(`
         CREATE TABLE change_request_revisions (
           request_id TEXT NOT NULL,
           revision INTEGER NOT NULL CHECK (revision > 0),
-          base_branch TEXT NOT NULL,
-          base_sha TEXT NOT NULL,
-          snapshot_ref TEXT NOT NULL,
-          snapshot_sha TEXT NOT NULL,
-          source_ref TEXT NOT NULL,
+          origin_json TEXT NOT NULL,
           source_head_sha TEXT NOT NULL,
-          object_store_path TEXT,
+          destination_branch TEXT NOT NULL,
+          destination_sha TEXT NOT NULL,
+          base_sha TEXT NOT NULL,
+          snapshot_sha TEXT NOT NULL,
+          snapshot_ref TEXT NOT NULL,
+          source_ref TEXT NOT NULL,
           created_by_json TEXT NOT NULL,
           created_at TEXT NOT NULL,
           PRIMARY KEY (request_id, revision),
           FOREIGN KEY (request_id) REFERENCES change_requests(id) ON DELETE CASCADE
         );
 
-        CREATE INDEX idx_change_request_revisions_request
-          ON change_request_revisions (request_id, revision DESC);
-      `);
-      connection.exec(`
-        INSERT INTO change_request_revisions (
-          request_id, revision, base_branch, base_sha, snapshot_ref, snapshot_sha,
-          source_ref, source_head_sha, object_store_path, created_by_json, created_at
-        )
-        SELECT id, revision, base_branch, base_sha, snapshot_ref, snapshot_sha,
-          snapshot_ref, source_head_sha, NULL, created_by_json, updated_at
-        FROM change_requests
-        WHERE snapshot_ref IS NOT NULL AND snapshot_sha IS NOT NULL;
-      `);
-    },
-  },
-  {
-    version: 6,
-    name: 'provider neutral change request publications',
-    migrate(connection) {
-      connection.exec(`
         CREATE TABLE change_request_publications (
           request_id TEXT NOT NULL,
           provider TEXT NOT NULL,
@@ -345,58 +298,78 @@ const CHANGE_REQUEST_MIGRATIONS: readonly HubDatabaseMigration[] = [
           UNIQUE (provider, external_id),
           FOREIGN KEY (request_id) REFERENCES change_requests(id) ON DELETE CASCADE
         );
-      `);
-      const legacy = connection
-        .prepare(
-          `SELECT id, github_mirror_json FROM change_requests
-           WHERE github_mirror_json IS NOT NULL`,
-        )
-        .all() as Array<{ id: string; github_mirror_json: string }>;
-      for (const row of legacy) {
-        const mirror = parseGithubMirror(row.github_mirror_json);
-        if (mirror) upsertGithubPublication(connection, row.id, mirror);
-      }
-    },
-  },
-  {
-    version: 7,
-    name: 'recoverable direct merge attempts',
-    migrate(connection) {
-      connection.exec(`
-        CREATE TABLE change_request_merge_attempts (
+
+        CREATE TABLE change_request_landings (
           id TEXT PRIMARY KEY,
           request_id TEXT NOT NULL,
+          request_number INTEGER NOT NULL,
           revision INTEGER NOT NULL CHECK (revision > 0),
-          destination_branch TEXT NOT NULL,
-          expected_target_sha TEXT NOT NULL,
-          merge_commit_sha TEXT NOT NULL,
+          method TEXT NOT NULL CHECK (method IN ('merge', 'commit', 'stage', 'publish')),
+          location_json TEXT NOT NULL,
+          branch TEXT NOT NULL,
+          before_sha TEXT,
+          after_sha TEXT,
+          candidate_tree_sha TEXT,
+          status TEXT NOT NULL CHECK (status IN ('prepared', 'done', 'failed')),
+          completes_request INTEGER NOT NULL CHECK (completes_request IN (0, 1)),
           actor_json TEXT NOT NULL,
-          status TEXT NOT NULL CHECK (status IN ('prepared', 'completed', 'failed')),
+          message TEXT,
           error TEXT,
+          detail_json TEXT NOT NULL,
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL,
           FOREIGN KEY (request_id) REFERENCES change_requests(id) ON DELETE CASCADE
         );
+        CREATE INDEX idx_change_request_landings_request
+          ON change_request_landings (request_id, created_at);
+        CREATE INDEX idx_change_request_landings_status
+          ON change_request_landings (status, created_at);
 
-        CREATE INDEX idx_change_request_merge_attempts_status
-          ON change_request_merge_attempts (status, created_at);
+        CREATE TABLE change_request_tracking (
+          repository_id TEXT NOT NULL,
+          location_key TEXT NOT NULL,
+          branch TEXT NOT NULL,
+          sha TEXT,
+          fetched_at TEXT NOT NULL,
+          PRIMARY KEY (repository_id, location_key, branch)
+        );
+
+        CREATE TABLE change_request_policies (
+          repository_id TEXT PRIMARY KEY,
+          protected_branches_json TEXT,
+          accepted_risk_fingerprint TEXT,
+          deploy_key_json TEXT,
+          updated_at TEXT NOT NULL
+        );
       `);
     },
   },
 ];
 
-type LegacyChangeRequestOutboxRow = {
-  id: string;
-  request_number: number;
-  state_version: number;
-  event_type: ChangeRequestDomainEventType;
-  occurred_at: string;
-  request_json: string;
-};
+function deleteIfTableExists(
+  connection: HubDatabaseConnection,
+  table: string,
+  where: string,
+  ...values: string[]
+): void {
+  const exists = connection
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get(table);
+  if (exists) connection.prepare(`DELETE FROM ${table} WHERE ${where}`).run(...values);
+}
+
+function parseJson<T>(raw: string | null, fallback: T): T {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
 
 function parseActor(raw: string | null): ChangeRequestActor | null {
   if (!raw) return null;
-  const parsed = JSON.parse(raw) as ChangeRequestActor;
+  const parsed = parseJson<Partial<ChangeRequestActor>>(raw, {});
   return {
     kind: parsed.kind === 'chat' || parsed.kind === 'system' ? parsed.kind : 'user',
     id: typeof parsed.id === 'string' && parsed.id.trim() ? parsed.id.trim() : null,
@@ -404,34 +377,7 @@ function parseActor(raw: string | null): ChangeRequestActor | null {
   };
 }
 
-function parseGithubMirror(raw: string | null): ChangeRequestGithubMirrorRecord | null {
-  if (!raw) return null;
-  try {
-    const value = JSON.parse(raw) as Partial<ChangeRequestGithubMirrorRecord>;
-    const pullNumber = Math.floor(Number(value.pullNumber));
-    if (!value.owner || !value.repo || !Number.isFinite(pullNumber) || pullNumber <= 0) return null;
-    return {
-      owner: String(value.owner),
-      repo: String(value.repo),
-      pullNumber,
-      htmlUrl: String(value.htmlUrl ?? ''),
-      headBranch: String(value.headBranch ?? ''),
-      headSha: String(value.headSha ?? ''),
-      baseBranch: String(value.baseBranch ?? ''),
-      state: value.state === 'merged' ? 'merged' : value.state === 'closed' ? 'closed' : 'open',
-      autoUpdate: value.autoUpdate !== false,
-      branchOwnedByDroneHub: value.branchOwnedByDroneHub === true,
-      syncedRevision: Math.max(0, Math.floor(Number(value.syncedRevision) || 0)),
-      syncedNativeUpdatedAt: String(value.syncedNativeUpdatedAt ?? ''),
-      mergeCommitSha: value.mergeCommitSha ? String(value.mergeCommitSha) : null,
-      lastError: value.lastError ? String(value.lastError) : null,
-      createdAt: String(value.createdAt ?? ''),
-      updatedAt: String(value.updatedAt ?? ''),
-    };
-  } catch {
-    return null;
-  }
-}
+const UNKNOWN_ACTOR: ChangeRequestActor = { kind: 'system', id: null, label: 'Unknown actor' };
 
 function githubPublication(
   connection: HubDatabaseConnection,
@@ -444,12 +390,10 @@ function githubPublication(
     )
     .get(requestId) as ChangeRequestPublicationRow | undefined;
   if (!row) return null;
-  let metadata: { owner?: unknown; repo?: unknown; pullNumber?: unknown } = {};
-  try {
-    metadata = JSON.parse(row.metadata_json) as typeof metadata;
-  } catch {
-    return null;
-  }
+  const metadata = parseJson<{ owner?: unknown; repo?: unknown; pullNumber?: unknown }>(
+    row.metadata_json,
+    {},
+  );
   const pullNumber = Number(metadata.pullNumber ?? row.external_id);
   if (!metadata.owner || !metadata.repo || !Number.isSafeInteger(pullNumber) || pullNumber <= 0) {
     return null;
@@ -516,44 +460,36 @@ function upsertGithubPublication(
       mirror.syncedNativeUpdatedAt,
       mirror.mergeCommitSha,
       mirror.lastError,
-      JSON.stringify({
-        owner: mirror.owner,
-        repo: mirror.repo,
-        pullNumber: mirror.pullNumber,
-      }),
+      JSON.stringify({ owner: mirror.owner, repo: mirror.repo, pullNumber: mirror.pullNumber }),
       mirror.createdAt,
       mirror.updatedAt,
     );
 }
 
-function record(
-  row: ChangeRequestRow,
-  githubMirror?: ChangeRequestGithubMirrorRecord | null,
-): ChangeRequestRecord {
+function record(connection: HubDatabaseConnection, row: ChangeRequestRow): ChangeRequestRecord {
+  const destination = parseJson<ChangeRequestDestination>(row.destination_json, {
+    location: { kind: 'origin' },
+    branch: '',
+    createFrom: null,
+  });
   return {
     id: row.id,
     number: row.sequence,
     stateVersion: row.state_version,
     status: row.status,
+    repositoryId: row.repository_id,
+    repoRoot: row.repo_root,
     droneId: row.drone_id,
     droneName: row.drone_name,
     chatId: row.chat_id,
     chatName: row.chat_name,
-    repoRoot: row.repo_root,
-    baseBranch: row.base_branch,
-    baseSha: row.base_sha,
-    destinationBranch: row.destination_branch,
-    snapshotRef: row.snapshot_ref,
-    snapshotSha: row.snapshot_sha,
-    sourceHeadSha: row.source_head_sha,
+    source: parseJson<ChangeRequestSource | null>(row.source_json, null),
+    destination,
+    destinationBranch: destination.branch,
     revision: row.revision,
     title: row.title,
     description: row.description,
-    createdBy: parseActor(row.created_by_json) ?? {
-      kind: 'system',
-      id: null,
-      label: 'Unknown actor',
-    },
+    createdBy: parseActor(row.created_by_json) ?? UNKNOWN_ACTOR,
     mergedBy: parseActor(row.merged_by_json),
     mergeCommitSha: row.merge_commit_sha,
     lastError: row.last_error,
@@ -561,49 +497,48 @@ function record(
     updatedAt: row.updated_at,
     mergedAt: row.merged_at,
     closedAt: row.closed_at,
-    githubMirror:
-      githubMirror === undefined ? parseGithubMirror(row.github_mirror_json) : githubMirror,
+    githubMirror: githubPublication(connection, row.id),
   };
-}
-
-function recordFromConnection(
-  connection: HubDatabaseConnection,
-  row: ChangeRequestRow,
-): ChangeRequestRecord {
-  return record(row, githubPublication(connection, row.id));
 }
 
 function revisionRecord(row: ChangeRequestRevisionRow): ChangeRequestRevisionRecord {
   return {
     requestId: row.request_id,
     number: row.revision,
-    baseBranch: row.base_branch,
-    baseSha: row.base_sha,
-    snapshotRef: row.snapshot_ref,
-    snapshotSha: row.snapshot_sha,
-    sourceRef: row.source_ref,
+    origin: parseJson<ChangeRequestRevisionOrigin>(row.origin_json, {
+      kind: 'retarget',
+      fromRevision: row.revision,
+    }),
     sourceHeadSha: row.source_head_sha,
-    objectStorePath: row.object_store_path,
-    createdBy: parseActor(row.created_by_json) ?? {
-      kind: 'system',
-      id: null,
-      label: 'Unknown actor',
-    },
+    destinationBranch: row.destination_branch,
+    destinationSha: row.destination_sha,
+    baseSha: row.base_sha,
+    snapshotSha: row.snapshot_sha,
+    snapshotRef: row.snapshot_ref,
+    sourceRef: row.source_ref,
+    createdBy: parseActor(row.created_by_json) ?? UNKNOWN_ACTOR,
     createdAt: row.created_at,
   };
 }
 
-function mergeAttemptRecord(row: ChangeRequestMergeAttemptRow): ChangeRequestMergeAttempt {
+function landingRecord(row: ChangeRequestLandingRow): ChangeRequestLandingRecord {
   return {
     id: row.id,
     requestId: row.request_id,
+    requestNumber: row.request_number,
     revision: row.revision,
-    destinationBranch: row.destination_branch,
-    expectedTargetSha: row.expected_target_sha,
-    mergeCommitSha: row.merge_commit_sha,
-    actor: parseActor(row.actor_json) ?? { kind: 'system', id: null, label: 'DroneHub' },
+    method: row.method,
+    location: parseJson<ChangeRequestLocation>(row.location_json, { kind: 'origin' }),
+    branch: row.branch,
+    beforeSha: row.before_sha,
+    afterSha: row.after_sha,
+    candidateTreeSha: row.candidate_tree_sha,
     status: row.status,
+    completesRequest: row.completes_request === 1,
+    actor: parseActor(row.actor_json) ?? UNKNOWN_ACTOR,
+    message: row.message,
     error: row.error,
+    detail: parseJson<ChangeRequestLanding['detail']>(row.detail_json, {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -617,39 +552,24 @@ function insertRevision(
   connection
     .prepare(
       `INSERT INTO change_request_revisions (
-        request_id, revision, base_branch, base_sha, snapshot_ref, snapshot_sha,
-        source_ref, source_head_sha, object_store_path, created_by_json, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        request_id, revision, origin_json, source_head_sha, destination_branch, destination_sha,
+        base_sha, snapshot_sha, snapshot_ref, source_ref, created_by_json, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       requestId,
       revision.number,
-      revision.baseBranch,
-      revision.baseSha,
-      revision.snapshotRef,
-      revision.snapshotSha,
-      revision.sourceRef,
+      JSON.stringify(revision.origin),
       revision.sourceHeadSha,
-      revision.objectStorePath,
+      revision.destinationBranch,
+      revision.destinationSha,
+      revision.baseSha,
+      revision.snapshotSha,
+      revision.snapshotRef,
+      revision.sourceRef,
       JSON.stringify(revision.createdBy),
       revision.createdAt,
     );
-}
-
-function revisionFromCurrentRecord(input: ChangeRequestInsert): ChangeRequestRevisionInsert | null {
-  if (!input.snapshotRef || !input.snapshotSha) return null;
-  return {
-    number: input.revision,
-    baseBranch: input.baseBranch,
-    baseSha: input.baseSha,
-    snapshotRef: input.snapshotRef,
-    snapshotSha: input.snapshotSha,
-    sourceRef: input.snapshotRef,
-    sourceHeadSha: input.sourceHeadSha,
-    objectStorePath: null,
-    createdBy: input.createdBy,
-    createdAt: input.createdAt,
-  };
 }
 
 export class SqliteChangeRequestRepository implements ChangeRequestRepository {
@@ -660,40 +580,50 @@ export class SqliteChangeRequestRepository implements ChangeRequestRepository {
     );
   }
 
+  async repositoryId(repoRoot: string): Promise<string> {
+    const existing = this.database.read(
+      (connection) =>
+        connection.prepare('SELECT id FROM change_request_repositories WHERE path = ?').get(repoRoot) as
+          | { id: string }
+          | undefined,
+    );
+    if (existing) return existing.id;
+    return await this.database.writeTransaction('register change request repository', (connection) => {
+      connection
+        .prepare('INSERT OR IGNORE INTO change_request_repositories (id, path, created_at) VALUES (?, ?, ?)')
+        .run(`repo_${crypto.randomUUID().replace(/-/g, '')}`, repoRoot, new Date().toISOString());
+      return (
+        connection.prepare('SELECT id FROM change_request_repositories WHERE path = ?').get(repoRoot) as {
+          id: string;
+        }
+      ).id;
+    });
+  }
+
   async insert(
     input: ChangeRequestInsert,
-    revision: ChangeRequestRevisionInsert | undefined = revisionFromCurrentRecord(input) ??
-      undefined,
+    revision: ChangeRequestRevisionInsert,
   ): Promise<ChangeRequestRecord> {
-    const inserted = await this.database.writeTransaction('insert change request', (connection) => {
+    return await this.database.writeTransaction('insert change request', (connection) => {
       connection
         .prepare(
-          `
-          INSERT INTO change_requests (
-            id, status, drone_id, drone_name, chat_id, chat_name, repo_root,
-            base_branch, base_sha, destination_branch, snapshot_ref, snapshot_sha,
-            source_head_sha, revision, title, description, created_by_json,
-            merged_by_json, merge_commit_sha, last_error, created_at, updated_at,
-            merged_at, closed_at, github_mirror_json
-          ) VALUES (
-            ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
-          )
-        `,
+          `INSERT INTO change_requests (
+            id, status, repository_id, repo_root, drone_id, drone_name, chat_id, chat_name,
+            source_json, destination_json, revision, title, description, created_by_json,
+            merged_by_json, merge_commit_sha, last_error, created_at, updated_at, merged_at, closed_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           input.id,
           input.status,
+          input.repositoryId,
+          input.repoRoot,
           input.droneId,
           input.droneName,
           input.chatId,
           input.chatName,
-          input.repoRoot,
-          input.baseBranch,
-          input.baseSha,
-          input.destinationBranch,
-          input.snapshotRef,
-          input.snapshotSha,
-          input.sourceHeadSha,
+          input.source ? JSON.stringify(input.source) : null,
+          JSON.stringify(input.destination),
           input.revision,
           input.title,
           input.description,
@@ -705,30 +635,20 @@ export class SqliteChangeRequestRepository implements ChangeRequestRepository {
           input.updatedAt,
           input.mergedAt,
           input.closedAt,
-          null,
         );
       if (input.githubMirror) upsertGithubPublication(connection, input.id, input.githubMirror);
-      const row = connection
-        .prepare('SELECT * FROM change_requests WHERE id = ?')
-        .get(input.id) as ChangeRequestRow;
-      const created = recordFromConnection(connection, row);
-      if (revision) insertRevision(connection, created.id, revision);
+      insertRevision(connection, input.id, revision);
+      const created = this.readRow(connection, input.id)!;
       appendChangeRequestOutboxEvent(
         connection,
         createChangeRequestDomainEvent(created, 'change_request.created', input.createdAt),
       );
       return created;
     });
-    return inserted;
   }
 
   get(id: string): ChangeRequestRecord | null {
-    return this.database.read((connection) => {
-      const row = connection.prepare('SELECT * FROM change_requests WHERE id = ?').get(id) as
-        | ChangeRequestRow
-        | undefined;
-      return row ? recordFromConnection(connection, row) : null;
-    });
+    return this.database.read((connection) => this.readRow(connection, id));
   }
 
   getByNumber(number: number): ChangeRequestRecord | null {
@@ -736,7 +656,7 @@ export class SqliteChangeRequestRepository implements ChangeRequestRepository {
       const row = connection
         .prepare('SELECT * FROM change_requests WHERE sequence = ?')
         .get(number) as ChangeRequestRow | undefined;
-      return row ? recordFromConnection(connection, row) : null;
+      return row ? record(connection, row) : null;
     });
   }
 
@@ -752,23 +672,19 @@ export class SqliteChangeRequestRepository implements ChangeRequestRepository {
            WHERE sequence IN (${numbers.map(() => '?').join(', ')})`,
         )
         .all(...numbers) as ChangeRequestRow[];
-      return new Map(rows.map((row) => [row.sequence, recordFromConnection(connection, row)]));
+      return new Map(rows.map((row) => [row.sequence, record(connection, row)]));
     });
   }
 
   list(
-    filters: {
-      droneId?: string;
-      chatName?: string;
-      status?: ChangeRequestStatus;
-    } = {},
+    filters: { repositoryId?: string; chatName?: string; status?: ChangeRequestStatus } = {},
   ): ChangeRequestRecord[] {
     return this.database.read((connection) => {
       const clauses: string[] = [];
       const values: string[] = [];
-      if (filters.droneId) {
-        clauses.push('drone_id = ?');
-        values.push(filters.droneId);
+      if (filters.repositoryId) {
+        clauses.push('repository_id = ?');
+        values.push(filters.repositoryId);
       }
       if (filters.chatName) {
         clauses.push('chat_name = ?');
@@ -783,17 +699,14 @@ export class SqliteChangeRequestRepository implements ChangeRequestRepository {
         connection
           .prepare(`SELECT * FROM change_requests ${where} ORDER BY updated_at DESC, sequence DESC`)
           .all(...values) as ChangeRequestRow[]
-      ).map((row) => recordFromConnection(connection, row));
+      ).map((row) => record(connection, row));
     });
   }
 
   getRevision(id: string, revision: number): ChangeRequestRevisionRecord | null {
     return this.database.read((connection) => {
       const row = connection
-        .prepare(
-          `SELECT * FROM change_request_revisions
-           WHERE request_id = ? AND revision = ?`,
-        )
+        .prepare('SELECT * FROM change_request_revisions WHERE request_id = ? AND revision = ?')
         .get(id, revision) as ChangeRequestRevisionRow | undefined;
       return row ? revisionRecord(row) : null;
     });
@@ -804,70 +717,189 @@ export class SqliteChangeRequestRepository implements ChangeRequestRepository {
       (
         connection
           .prepare(
-            `SELECT * FROM change_request_revisions
-             WHERE request_id = ? ORDER BY revision DESC`,
+            'SELECT * FROM change_request_revisions WHERE request_id = ? ORDER BY revision DESC',
           )
           .all(id) as ChangeRequestRevisionRow[]
       ).map(revisionRecord),
     );
   }
 
-  async insertMergeAttempt(attempt: ChangeRequestMergeAttempt): Promise<void> {
-    await this.database.writeTransaction('prepare change request merge', (connection) => {
+  async insertLanding(landing: ChangeRequestLandingRecord): Promise<void> {
+    await this.database.writeTransaction('insert change request landing', (connection) => {
       connection
         .prepare(
-          `INSERT INTO change_request_merge_attempts (
-          id, request_id, revision, destination_branch, expected_target_sha,
-          merge_commit_sha, actor_json, status, error, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO change_request_landings (
+            id, request_id, request_number, revision, method, location_json, branch, before_sha,
+            after_sha, candidate_tree_sha, status, completes_request, actor_json, message, error,
+            detail_json, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
-          attempt.id,
-          attempt.requestId,
-          attempt.revision,
-          attempt.destinationBranch,
-          attempt.expectedTargetSha,
-          attempt.mergeCommitSha,
-          JSON.stringify(attempt.actor),
-          attempt.status,
-          attempt.error,
-          attempt.createdAt,
-          attempt.updatedAt,
+          landing.id,
+          landing.requestId,
+          landing.requestNumber,
+          landing.revision,
+          landing.method,
+          JSON.stringify(landing.location),
+          landing.branch,
+          landing.beforeSha,
+          landing.afterSha,
+          landing.candidateTreeSha,
+          landing.status,
+          landing.completesRequest ? 1 : 0,
+          JSON.stringify(landing.actor),
+          landing.message,
+          landing.error,
+          JSON.stringify(landing.detail),
+          landing.createdAt,
+          landing.updatedAt,
         );
     });
   }
 
-  async completeMergeAttempt(
+  async updateLanding(
     id: string,
-    status: 'completed' | 'failed',
-    error: string | null,
-    updatedAt: string,
+    patch: Partial<Pick<ChangeRequestLanding, 'status' | 'afterSha' | 'error' | 'detail' | 'updatedAt'>>,
+    requestUpdate?: ChangeRequestUpdate,
   ): Promise<void> {
-    await this.database.writeTransaction('complete change request merge attempt', (connection) => {
+    await this.database.writeTransaction('update change request landing', (connection) => {
+      const row = connection
+        .prepare('SELECT * FROM change_request_landings WHERE id = ?')
+        .get(id) as ChangeRequestLandingRow | undefined;
+      if (!row) throw new Error(`unknown change request landing: ${id}`);
+      const current = landingRecord(row);
+      const next = { ...current, ...patch };
       connection
         .prepare(
-          `UPDATE change_request_merge_attempts
-         SET status = ?, error = ?, updated_at = ? WHERE id = ?`,
+          `UPDATE change_request_landings
+           SET status = ?, after_sha = ?, error = ?, detail_json = ?, updated_at = ?
+           WHERE id = ?`,
         )
-        .run(status, error, updatedAt, id);
+        .run(next.status, next.afterSha, next.error, JSON.stringify(next.detail), next.updatedAt, id);
+      if (requestUpdate) this.applyUpdate(connection, current.requestId, requestUpdate);
     });
   }
 
-  listPreparedMergeAttempts(): ChangeRequestMergeAttempt[] {
+  getLanding(id: string): ChangeRequestLandingRecord | null {
+    return this.database.read((connection) => {
+      const row = connection
+        .prepare('SELECT * FROM change_request_landings WHERE id = ?')
+        .get(id) as ChangeRequestLandingRow | undefined;
+      return row ? landingRecord(row) : null;
+    });
+  }
+
+  listLandings(requestId: string): ChangeRequestLandingRecord[] {
     return this.database.read((connection) =>
       (
         connection
-          .prepare(
-            `SELECT * FROM change_request_merge_attempts
-         WHERE status = 'prepared' ORDER BY created_at`,
-          )
-          .all() as ChangeRequestMergeAttemptRow[]
-      ).map(mergeAttemptRecord),
+          .prepare('SELECT * FROM change_request_landings WHERE request_id = ? ORDER BY created_at, id')
+          .all(requestId) as ChangeRequestLandingRow[]
+      ).map(landingRecord),
     );
   }
 
+  listPreparedLandings(): ChangeRequestLandingRecord[] {
+    return this.database.read((connection) =>
+      (
+        connection
+          .prepare("SELECT * FROM change_request_landings WHERE status = 'prepared' ORDER BY created_at")
+          .all() as ChangeRequestLandingRow[]
+      ).map(landingRecord),
+    );
+  }
+
+  async recordTracking(
+    repositoryId: string,
+    locationKey: string,
+    branch: string,
+    sha: string | null,
+    fetchedAt: string,
+  ): Promise<void> {
+    await this.database.writeTransaction('record change request tracking', (connection) => {
+      connection
+        .prepare(
+          `INSERT INTO change_request_tracking (repository_id, location_key, branch, sha, fetched_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (repository_id, location_key, branch)
+           DO UPDATE SET sha = excluded.sha, fetched_at = excluded.fetched_at`,
+        )
+        .run(repositoryId, locationKey, branch, sha, fetchedAt);
+    });
+  }
+
+  tracking(
+    repositoryId: string,
+    locationKey: string,
+    branch: string,
+  ): { sha: string | null; fetchedAt: string } | null {
+    return this.database.read((connection) => {
+      const row = connection
+        .prepare(
+          `SELECT sha, fetched_at FROM change_request_tracking
+           WHERE repository_id = ? AND location_key = ? AND branch = ?`,
+        )
+        .get(repositoryId, locationKey, branch) as { sha: string | null; fetched_at: string } | undefined;
+      return row ? { sha: row.sha, fetchedAt: row.fetched_at } : null;
+    });
+  }
+
+  getPolicy(repositoryId: string): ChangeRequestStoredPolicy {
+    return this.database.read((connection) => {
+      const row = connection
+        .prepare('SELECT * FROM change_request_policies WHERE repository_id = ?')
+        .get(repositoryId) as ChangeRequestPolicyRow | undefined;
+      return {
+        protectedOriginBranches: row
+          ? parseJson<string[] | null>(row.protected_branches_json, null)
+          : null,
+        acceptedRiskFingerprint: row?.accepted_risk_fingerprint ?? null,
+        deployKey: row ? parseJson<ChangeRequestStoredPolicy['deployKey']>(row.deploy_key_json, null) : null,
+      };
+    });
+  }
+
+  async updatePolicy(
+    repositoryId: string,
+    patch: Partial<ChangeRequestStoredPolicy>,
+    updatedAt: string,
+  ): Promise<ChangeRequestStoredPolicy> {
+    return await this.database.writeTransaction('update change request policy', (connection) => {
+      const row = connection
+        .prepare('SELECT * FROM change_request_policies WHERE repository_id = ?')
+        .get(repositoryId) as ChangeRequestPolicyRow | undefined;
+      const current: ChangeRequestStoredPolicy = {
+        protectedOriginBranches: row ? parseJson<string[] | null>(row.protected_branches_json, null) : null,
+        acceptedRiskFingerprint: row?.accepted_risk_fingerprint ?? null,
+        deployKey: row ? parseJson<ChangeRequestStoredPolicy['deployKey']>(row.deploy_key_json, null) : null,
+      };
+      const next = { ...current, ...patch };
+      connection
+        .prepare(
+          `INSERT INTO change_request_policies (
+             repository_id, protected_branches_json, accepted_risk_fingerprint, deploy_key_json, updated_at
+           ) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (repository_id) DO UPDATE SET
+             protected_branches_json = excluded.protected_branches_json,
+             accepted_risk_fingerprint = excluded.accepted_risk_fingerprint,
+             deploy_key_json = excluded.deploy_key_json,
+             updated_at = excluded.updated_at`,
+        )
+        .run(
+          repositoryId,
+          next.protectedOriginBranches ? JSON.stringify(next.protectedOriginBranches) : null,
+          next.acceptedRiskFingerprint,
+          next.deployKey ? JSON.stringify(next.deployKey) : null,
+          updatedAt,
+        );
+      return next;
+    });
+  }
+
   async update(id: string, update: ChangeRequestUpdate): Promise<ChangeRequestRecord> {
-    return await this.updateInternal(id, update);
+    return await this.database.writeTransaction('update change request', (connection) =>
+      this.applyUpdate(connection, id, update),
+    );
   }
 
   async updateWithRevision(
@@ -875,87 +907,9 @@ export class SqliteChangeRequestRepository implements ChangeRequestRepository {
     update: ChangeRequestUpdate,
     revision: ChangeRequestRevisionInsert,
   ): Promise<ChangeRequestRecord> {
-    return await this.updateInternal(id, update, revision);
-  }
-
-  private async updateInternal(
-    id: string,
-    update: ChangeRequestUpdate,
-    revision?: ChangeRequestRevisionInsert,
-  ): Promise<ChangeRequestRecord> {
-    return await this.database.writeTransaction('update change request', (connection) => {
-      const currentRow = connection
-        .prepare('SELECT * FROM change_requests WHERE id = ?')
-        .get(id) as ChangeRequestRow | undefined;
-      if (!currentRow) throw new Error(`unknown change request: ${id}`);
-      const current = recordFromConnection(connection, currentRow);
-      const patch = typeof update === 'function' ? update(current) : update;
-      const next = { ...current, ...patch };
-      next.stateVersion += 1;
-      connection
-        .prepare(
-          `
-          UPDATE change_requests SET
-            state_version = ?, status = ?, base_sha = ?, destination_branch = ?, snapshot_ref = ?, snapshot_sha = ?,
-            source_head_sha = ?, revision = ?, title = ?, description = ?,
-            merged_by_json = ?, merge_commit_sha = ?, last_error = ?, updated_at = ?,
-            merged_at = ?, closed_at = ?, github_mirror_json = NULL
-          WHERE id = ?
-        `,
-        )
-        .run(
-          next.stateVersion,
-          next.status,
-          next.baseSha,
-          next.destinationBranch,
-          next.snapshotRef,
-          next.snapshotSha,
-          next.sourceHeadSha,
-          next.revision,
-          next.title,
-          next.description,
-          next.mergedBy ? JSON.stringify(next.mergedBy) : null,
-          next.mergeCommitSha,
-          next.lastError,
-          next.updatedAt,
-          next.mergedAt,
-          next.closedAt,
-          id,
-        );
-      if (Object.prototype.hasOwnProperty.call(patch, 'githubMirror')) {
-        if (patch.githubMirror) upsertGithubPublication(connection, id, patch.githubMirror);
-        else {
-          connection
-            .prepare(
-              "DELETE FROM change_request_publications WHERE request_id = ? AND provider = 'github'",
-            )
-            .run(id);
-        }
-      }
-      const row = connection
-        .prepare('SELECT * FROM change_requests WHERE id = ?')
-        .get(id) as ChangeRequestRow;
-      const changed = recordFromConnection(connection, row);
-      if (revision) {
-        if (revision.number !== changed.revision) {
-          throw new Error(
-            `change request revision mismatch: expected ${changed.revision}, received ${revision.number}`,
-          );
-        }
-        insertRevision(connection, id, revision);
-      }
-      const occurredAt =
-        patch.updatedAt ?? patch.githubMirror?.updatedAt ?? new Date().toISOString();
-      appendChangeRequestOutboxEvent(
-        connection,
-        createChangeRequestDomainEvent(
-          changed,
-          changeRequestEventTypeForStatus(changed.status),
-          occurredAt,
-        ),
-      );
-      return changed;
-    });
+    return await this.database.writeTransaction('update change request', (connection) =>
+      this.applyUpdate(connection, id, update, revision),
+    );
   }
 
   async emitEvent(
@@ -963,28 +917,82 @@ export class SqliteChangeRequestRepository implements ChangeRequestRepository {
     eventType: Exclude<ChangeRequestDomainEventType, 'change_request.created'>,
     occurredAt: string,
   ): Promise<ChangeRequestRecord> {
-    const request = await this.database.writeTransaction(
-      'emit change request event',
-      (connection) => {
-        const current = connection.prepare('SELECT * FROM change_requests WHERE id = ?').get(id) as
-          | ChangeRequestRow
-          | undefined;
-        if (!current) throw new Error(`unknown change request: ${id}`);
+    return await this.database.writeTransaction('emit change request event', (connection) => {
+      if (!this.readRow(connection, id)) throw new Error(`unknown change request: ${id}`);
+      connection
+        .prepare('UPDATE change_requests SET state_version = state_version + 1 WHERE id = ?')
+        .run(id);
+      const next = this.readRow(connection, id)!;
+      appendChangeRequestOutboxEvent(connection, createChangeRequestDomainEvent(next, eventType, occurredAt));
+      return next;
+    });
+  }
+
+  private readRow(connection: HubDatabaseConnection, id: string): ChangeRequestRecord | null {
+    const row = connection.prepare('SELECT * FROM change_requests WHERE id = ?').get(id) as
+      | ChangeRequestRow
+      | undefined;
+    return row ? record(connection, row) : null;
+  }
+
+  private applyUpdate(
+    connection: HubDatabaseConnection,
+    id: string,
+    update: ChangeRequestUpdate,
+    revision?: ChangeRequestRevisionInsert,
+  ): ChangeRequestRecord {
+    const current = this.readRow(connection, id);
+    if (!current) throw new Error(`unknown change request: ${id}`);
+    const patch = typeof update === 'function' ? update(current) : update;
+    const next = { ...current, ...patch, stateVersion: current.stateVersion + 1 };
+    connection
+      .prepare(
+        `UPDATE change_requests SET
+          state_version = ?, status = ?, destination_json = ?, revision = ?, title = ?,
+          description = ?, merged_by_json = ?, merge_commit_sha = ?, last_error = ?,
+          updated_at = ?, merged_at = ?, closed_at = ?
+        WHERE id = ?`,
+      )
+      .run(
+        next.stateVersion,
+        next.status,
+        JSON.stringify(next.destination),
+        next.revision,
+        next.title,
+        next.description,
+        next.mergedBy ? JSON.stringify(next.mergedBy) : null,
+        next.mergeCommitSha,
+        next.lastError,
+        next.updatedAt,
+        next.mergedAt,
+        next.closedAt,
+        id,
+      );
+    if (Object.prototype.hasOwnProperty.call(patch, 'githubMirror')) {
+      if (patch.githubMirror) upsertGithubPublication(connection, id, patch.githubMirror);
+      else {
         connection
-          .prepare('UPDATE change_requests SET state_version = state_version + 1 WHERE id = ?')
+          .prepare(
+            "DELETE FROM change_request_publications WHERE request_id = ? AND provider = 'github'",
+          )
           .run(id);
-        const nextRow = connection
-          .prepare('SELECT * FROM change_requests WHERE id = ?')
-          .get(id) as ChangeRequestRow;
-        const next = recordFromConnection(connection, nextRow);
-        appendChangeRequestOutboxEvent(
-          connection,
-          createChangeRequestDomainEvent(next, eventType, occurredAt),
+      }
+    }
+    const changed = this.readRow(connection, id)!;
+    if (revision) {
+      if (revision.number !== changed.revision) {
+        throw new Error(
+          `change request revision mismatch: expected ${changed.revision}, received ${revision.number}`,
         );
-        return next;
-      },
+      }
+      insertRevision(connection, id, revision);
+    }
+    const occurredAt = patch.updatedAt ?? patch.githubMirror?.updatedAt ?? new Date().toISOString();
+    appendChangeRequestOutboxEvent(
+      connection,
+      createChangeRequestDomainEvent(changed, changeRequestEventTypeForStatus(changed.status), occurredAt),
     );
-    return request;
+    return changed;
   }
 }
 

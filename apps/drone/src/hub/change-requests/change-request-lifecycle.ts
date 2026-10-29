@@ -3,7 +3,6 @@ import type { ChangeRequestActor, ChangeRequestRecord } from './change-request-t
 
 export type ChangeRequestLifecycleDependencies = {
   repository: ChangeRequestRepository;
-  deleteHostRefBestEffort: (input: { repoRoot: string; refName: string }) => Promise<void>;
   now: () => string;
 };
 

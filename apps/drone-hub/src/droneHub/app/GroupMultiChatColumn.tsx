@@ -1030,6 +1030,7 @@ export function GroupMultiChatColumn({
             executeMode={chatMcpAccess.accessScope.executeMode}
             changeRequestCreate={chatMcpAccess.accessScope.changeRequestCreate !== false}
             changeRequestMerge={chatMcpAccess.accessScope.changeRequestMerge === true}
+            changeRequestPublish={chatMcpAccess.accessScope.changeRequestPublish === true}
             selectedDrones={chatMcpAccess.accessScope.droneIds.map((droneId) => ({
               id: droneId,
               label: droneId === drone.id ? shownName : droneId,

@@ -13,11 +13,14 @@ export function RequestOverview({
   labelledBy,
   description,
   facts,
+  children,
 }: {
   id: string;
   labelledBy: string;
   description: string;
   facts: RequestOverviewFact[];
+  /** Extra content under the description, such as a timeline. */
+  children?: React.ReactNode;
 }) {
   const normalizedDescription = description.trim();
   return (
@@ -39,6 +42,7 @@ export function RequestOverview({
               No description was provided.
             </p>
           )}
+          {children}
         </section>
 
         <aside className="min-w-0 border-t border-[var(--border-subtle)] pt-4 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">

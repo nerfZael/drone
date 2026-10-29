@@ -1168,6 +1168,7 @@ export async function createGithubPullRequestForRepoRoot(opts: {
   body: string;
   headBranch: string;
   baseBranch: string;
+  draft?: boolean;
 }): Promise<GithubPullRequestDetails> {
   const repoRoot = String(opts.repoRoot ?? '').trim();
   if (!repoRoot) throw new GithubPullRequestError('missing repo root', { statusCode: 400 });
@@ -1183,6 +1184,7 @@ export async function createGithubPullRequestForRepoRoot(opts: {
       body: String(opts.body ?? ''),
       head: String(opts.headBranch ?? '').trim(),
       base: String(opts.baseBranch ?? '').trim(),
+      ...(opts.draft ? { draft: true } : {}),
     },
   });
   return githubPullRequestDetails(repo, pull);

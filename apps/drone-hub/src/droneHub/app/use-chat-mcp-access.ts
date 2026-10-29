@@ -1,4 +1,5 @@
 import { normalizeChangeRequestPermissions, type NativeChatAccessScope } from '@drone/assistant-chat';
+import { changeRequestPermissionField, type ChangeRequestPermissionKind } from './DroneHubPermissionsView';
 import { chatPathRef } from './chat-identity';
 import React from 'react';
 
@@ -260,10 +261,10 @@ export function useChatMcpAccess(droneIdRaw: string, chatNameRaw: string, enable
   );
 
   const setChangeRequestPermission = React.useCallback(
-    (kind: 'create' | 'merge', allowed: boolean) =>
+    (kind: ChangeRequestPermissionKind, allowed: boolean) =>
       updateAccessScope({
         ...optimisticAccessScopeRef.current,
-        [kind === 'create' ? 'changeRequestCreate' : 'changeRequestMerge']: allowed,
+        [changeRequestPermissionField(kind)]: allowed,
       }),
     [updateAccessScope],
   );

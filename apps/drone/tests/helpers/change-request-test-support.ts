@@ -4,9 +4,10 @@ import path from 'node:path';
 
 import type {
   ChangeRequestInsert,
-  ChangeRequestMergeAttempt,
+  ChangeRequestLandingRecord,
   ChangeRequestRepository,
   ChangeRequestRevisionInsert,
+  ChangeRequestStoredPolicy,
   ChangeRequestUpdate,
 } from '../../src/hub/change-requests/change-request-repository';
 import type { ChangeRequestDomainEventType } from '../../src/hub/change-requests/change-request-events';
@@ -20,12 +21,18 @@ export class MemoryChangeRequestRepository implements ChangeRequestRepository {
   private sequence = 0;
   private readonly records = new Map<string, ChangeRequestRecord>();
   private readonly revisions = new Map<string, Map<number, ChangeRequestRevisionRecord>>();
-  private readonly mergeAttempts = new Map<string, ChangeRequestMergeAttempt>();
+  private readonly landings = new Map<string, ChangeRequestLandingRecord>();
+  private readonly policies = new Map<string, ChangeRequestStoredPolicy>();
+  private readonly trackingRows = new Map<string, { sha: string | null; fetchedAt: string }>();
   failNextUpdateMessage: string | null = null;
   private failNextMirrorUpdateMessage: string | null = null;
 
   failNextMirrorUpdate(message: string): void {
     this.failNextMirrorUpdateMessage = message;
+  }
+
+  async repositoryId(repoRoot: string): Promise<string> {
+    return `repo:${repoRoot}`;
   }
 
   async insert(
@@ -34,8 +41,7 @@ export class MemoryChangeRequestRepository implements ChangeRequestRepository {
   ): Promise<ChangeRequestRecord> {
     const record = { ...input, number: ++this.sequence, stateVersion: 1 };
     this.records.set(record.id, record);
-    const initialRevision = revision ?? revisionFromInsert(input);
-    if (initialRevision) this.storeRevision(record.id, initialRevision);
+    if (revision) this.storeRevision(record.id, revision);
     return structuredClone(record);
   }
 
@@ -100,31 +106,71 @@ export class MemoryChangeRequestRepository implements ChangeRequestRepository {
       .map((revision) => structuredClone(revision));
   }
 
-  async insertMergeAttempt(attempt: ChangeRequestMergeAttempt): Promise<void> {
-    this.mergeAttempts.set(attempt.id, structuredClone(attempt));
+  async insertLanding(landing: ChangeRequestLandingRecord): Promise<void> {
+    this.landings.set(landing.id, structuredClone(landing));
   }
 
-  async completeMergeAttempt(
+  async updateLanding(
     id: string,
-    status: 'completed' | 'failed',
-    error: string | null,
-    updatedAt: string,
+    patch: Partial<ChangeRequestLandingRecord>,
+    requestUpdate?: ChangeRequestUpdate,
   ): Promise<void> {
-    const attempt = this.mergeAttempts.get(id);
-    if (!attempt) return;
-    this.mergeAttempts.set(id, { ...attempt, status, error, updatedAt });
+    const landing = this.landings.get(id);
+    if (!landing) throw new Error(`unknown landing: ${id}`);
+    this.landings.set(id, { ...landing, ...patch });
+    if (requestUpdate) await this.update(landing.requestId, requestUpdate);
   }
 
-  listPreparedMergeAttempts(): ChangeRequestMergeAttempt[] {
-    return [...this.mergeAttempts.values()]
-      .filter((attempt) => attempt.status === 'prepared')
-      .map((attempt) => structuredClone(attempt));
+  getLanding(id: string): ChangeRequestLandingRecord | null {
+    const landing = this.landings.get(id);
+    return landing ? structuredClone(landing) : null;
+  }
+
+  listLandings(requestId: string): ChangeRequestLandingRecord[] {
+    return [...this.landings.values()].filter((landing) => landing.requestId === requestId);
+  }
+
+  listPreparedLandings(): ChangeRequestLandingRecord[] {
+    return [...this.landings.values()].filter((landing) => landing.status === 'prepared');
+  }
+
+  async recordTracking(
+    repositoryId: string,
+    locationKey: string,
+    branch: string,
+    sha: string | null,
+    fetchedAt: string,
+  ): Promise<void> {
+    this.trackingRows.set(`${repositoryId}\0${locationKey}\0${branch}`, { sha, fetchedAt });
+  }
+
+  tracking(repositoryId: string, locationKey: string, branch: string) {
+    return this.trackingRows.get(`${repositoryId}\0${locationKey}\0${branch}`) ?? null;
+  }
+
+  getPolicy(repositoryId: string): ChangeRequestStoredPolicy {
+    return (
+      this.policies.get(repositoryId) ?? {
+        protectedOriginBranches: null,
+        acceptedRiskFingerprint: null,
+        deployKey: null,
+      }
+    );
+  }
+
+  async updatePolicy(
+    repositoryId: string,
+    patch: Partial<ChangeRequestStoredPolicy>,
+  ): Promise<ChangeRequestStoredPolicy> {
+    const next = { ...this.getPolicy(repositoryId), ...patch };
+    this.policies.set(repositoryId, next);
+    return next;
   }
 
   async emitEvent(
     id: string,
-    eventType: Exclude<ChangeRequestDomainEventType, 'change_request.created'>,
-    occurredAt: string,
+    _eventType: Exclude<ChangeRequestDomainEventType, 'change_request.created'>,
+    _occurredAt: string,
   ): Promise<ChangeRequestRecord> {
     const current = this.records.get(id);
     if (!current) throw new Error(`unknown change request: ${id}`);
@@ -140,20 +186,17 @@ export class MemoryChangeRequestRepository implements ChangeRequestRepository {
   }
 }
 
-function revisionFromInsert(input: ChangeRequestInsert): ChangeRequestRevisionInsert | null {
-  if (!input.snapshotRef || !input.snapshotSha) return null;
-  return {
-    number: input.revision,
-    baseBranch: input.baseBranch,
-    baseSha: input.baseSha,
-    snapshotRef: input.snapshotRef,
-    snapshotSha: input.snapshotSha,
-    sourceRef: input.snapshotRef,
-    sourceHeadSha: input.sourceHeadSha,
-    objectStorePath: null,
-    createdBy: input.createdBy,
-    createdAt: input.createdAt,
-  };
+/**
+ * Mirror context for tests that keep the snapshot SHA on the record itself and
+ * push from the host repository.
+ */
+export function mirrorContextFor(repository: MemoryChangeRequestRepository, gitRoot: string) {
+  return async (record: ChangeRequestRecord) => ({
+    gitRoot,
+    snapshotSha: String((repository.get(record.id) as any)?.snapshotSha ?? ''),
+    pushEnv: {},
+    createFrom: record.destination?.createFrom ?? null,
+  });
 }
 
 export async function runCommand(

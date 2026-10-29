@@ -27,20 +27,22 @@ export function createChangeRequestFeature(
   const operationLock = new ChangeRequestOperationLock();
   const lifecycle = new ChangeRequestLifecycle({
     repository: serviceDeps.repository,
-    deleteHostRefBestEffort: serviceDeps.deleteHostRefBestEffort,
     now: serviceDeps.now,
   });
+  // The mirror pushes from the service's review store; the service is created
+  // below, after the mirror it notifies.
+  let service: ChangeRequestService | null = null;
   const githubMirrorService = new ChangeRequestGithubMirrorService({
     repository: serviceDeps.repository,
     runHostCommand: serviceDeps.runHostCommand,
-    deleteHostRefBestEffort: serviceDeps.deleteHostRefBestEffort,
+    mirrorContext: async (record) => await service!.mirrorContext(record),
     now: serviceDeps.now,
     operationLock,
     lifecycle,
     github,
     onGithubChanged,
   });
-  const service = new ChangeRequestService({
+  service = new ChangeRequestService({
     ...serviceDeps,
     operationLock,
     lifecycle,

@@ -730,6 +730,7 @@ function makeAssistantAccessScope(input?: {
   executeMode?: unknown;
   changeRequestCreate?: unknown;
   changeRequestMerge?: unknown;
+  changeRequestPublish?: unknown;
   droneIds?: unknown;
   updatedAt?: unknown;
 }): AssistantAccessScope {
@@ -1158,6 +1159,7 @@ export class HubAssistantService {
     executeMode?: unknown;
     changeRequestCreate?: unknown;
     changeRequestMerge?: unknown;
+    changeRequestPublish?: unknown;
     droneIds?: unknown;
     addDroneIds?: unknown;
   }): Promise<AssistantAccessScope> {
@@ -1180,6 +1182,7 @@ export class HubAssistantService {
         thread.accessScope.executeMode,
       changeRequestCreate: input.changeRequestCreate ?? thread.accessScope.changeRequestCreate,
       changeRequestMerge: input.changeRequestMerge ?? thread.accessScope.changeRequestMerge,
+      changeRequestPublish: input.changeRequestPublish ?? thread.accessScope.changeRequestPublish,
       droneIds: thread.ownerDroneId
         ? [thread.ownerDroneId, ...requestedDroneIds, ...addedDroneIds]
         : [...requestedDroneIds, ...addedDroneIds],

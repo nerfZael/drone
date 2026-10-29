@@ -14,25 +14,51 @@ type ChangeRequestMcpDependencies = {
   toolResult: (value: Record<string, unknown>) => any;
 };
 
+const sha = z.string().regex(/^[0-9a-fA-F]{40}$/);
+const LINK_INSTRUCTION = (number: unknown) => {
+  const requestNumber = Number(number);
+  const reference =
+    Number.isSafeInteger(requestNumber) && requestNumber > 0 ? `CR #${requestNumber}` : 'CR #<number>';
+  return `Write ${reference} in your chat response (no URL is needed) so DroneHub renders the change request as an interactive card.`;
+};
+
 export function registerChangeRequestMcpTools(
   server: McpServer,
   dependencies: ChangeRequestMcpDependencies,
 ): void {
   const { context, requestJson, toolResult } = dependencies;
+  const requestPath = (requestNumber: number, suffix = '') =>
+    `/api/change-requests/${encodeURIComponent(requestNumber)}${suffix}`;
+
+  server.registerTool(
+    'list_repository_checkouts',
+    {
+      title: 'List repository checkouts',
+      description:
+        "List every checkout of this chat's repository: the host main checkout and worktrees, and each drone's checkout and worktrees, with their current branch and whether they are running. Use the returned ids as source, destinationLocation or checkout in the change-request tools.",
+      inputSchema: { drone: z.string().optional() },
+    },
+    async (args) => {
+      const droneId = contextDroneId(context, args.drone);
+      const response = await requestJson(
+        `/api/change-requests/checkouts?droneId=${encodeURIComponent(droneId)}`,
+        { method: 'GET' },
+        60_000,
+      );
+      return toolResult({ ok: true, checkouts: response?.checkouts ?? [] });
+    },
+  );
 
   server.registerTool(
     'get_change_request',
     {
       title: 'Get change request',
       description:
-        'Read a native DroneHub change request by integer requestNumber. This is public, read-only review access and does not grant update or merge authority.',
+        "Read a native DroneHub change request by integer requestNumber, with its destination's latest state, the ways it can land, and its landing history. This is public, read-only review access.",
       inputSchema: { requestNumber: z.number().int().positive() },
     },
     async (args) => {
-      const response = await requestJson(
-        `/api/change-requests/${encodeURIComponent(args.requestNumber)}`,
-        { method: 'GET' },
-      );
+      const response = await requestJson(`${requestPath(args.requestNumber)}?refresh=1`, { method: 'GET' }, 120_000);
       return toolResult({ ok: true, request: reviewRequest(response?.request) });
     },
   );
@@ -46,10 +72,7 @@ export function registerChangeRequestMcpTools(
       inputSchema: { requestNumber: z.number().int().positive() },
     },
     async (args) => {
-      const response = await requestJson(
-        `/api/change-requests/${encodeURIComponent(args.requestNumber)}/revisions`,
-        { method: 'GET' },
-      );
+      const response = await requestJson(requestPath(args.requestNumber, '/revisions'), { method: 'GET' });
       return toolResult({ ok: true, revisions: response?.revisions ?? [] });
     },
   );
@@ -67,10 +90,7 @@ export function registerChangeRequestMcpTools(
     },
     async (args) => {
       const query = args.revision ? `?revision=${encodeURIComponent(args.revision)}` : '';
-      const response = await requestJson(
-        `/api/change-requests/${encodeURIComponent(args.requestNumber)}/changes${query}`,
-        { method: 'GET' },
-      );
+      const response = await requestJson(requestPath(args.requestNumber, `/changes${query}`), { method: 'GET' });
       return toolResult({
         ok: true,
         request: reviewRequest(response?.request),
@@ -98,10 +118,9 @@ export function registerChangeRequestMcpTools(
       const query = new URLSearchParams({ path: args.path });
       if (args.revision) query.set('revision', String(args.revision));
       if (args.contextLines !== undefined) query.set('contextLines', String(args.contextLines));
-      const response = await requestJson(
-        `/api/change-requests/${encodeURIComponent(args.requestNumber)}/diff?${query.toString()}`,
-        { method: 'GET' },
-      );
+      const response = await requestJson(requestPath(args.requestNumber, `/diff?${query.toString()}`), {
+        method: 'GET',
+      });
       return toolResult({
         ok: true,
         revision: response?.revision,
@@ -120,7 +139,7 @@ export function registerChangeRequestMcpTools(
     {
       title: 'Prepare change request review',
       description:
-        'Create or reuse an isolated worktree containing an exact change-request revision squash-merged onto the freshly fetched destination. Use the returned path to inspect full code and run builds or tests. This never edits or merges the change request. Container chats automatically review in their own drone.',
+        'Create or reuse an isolated worktree containing an exact change-request revision squash-merged onto the latest destination (an origin branch or a branch in a checkout). Use the returned path to inspect full code and run builds or tests. This never edits or lands the change request. Container chats automatically review in their own drone.',
       inputSchema: {
         requestNumber: z.number().int().positive(),
         revision: z.number().int().positive().optional(),
@@ -128,23 +147,19 @@ export function registerChangeRequestMcpTools(
       },
     },
     async (args) => {
-      const reviewerDroneRef = reviewDroneRef(context, args.drone);
       const response = await requestJson(
-        `/api/change-requests/${encodeURIComponent(args.requestNumber)}/review-workspace`,
+        requestPath(args.requestNumber, '/review-workspace'),
         {
           method: 'POST',
-          body: JSON.stringify({
-            revision: args.revision,
-            reviewerDroneRef,
-          }),
+          body: JSON.stringify({ revision: args.revision, reviewerDroneRef: reviewDroneRef(context, args.drone) }),
         },
-        120_000,
+        180_000,
       );
       return toolResult({
         ok: true,
         workspace: response?.workspace,
         instructions:
-          'Review the exact code at workspace.path. Inspect repository guidance first, then run the relevant build and tests there. Bind your verbal conclusion to workspace.revision, workspace.destinationBranch, workspace.destinationSha, and workspace.candidateTreeSha. Do not claim the current change request was reviewed when workspace.isCurrentRevision is false. If fixes are needed, edit workspace.path, commit every change there, and call update_change_request_from_review with requestNumber and workspace.workspaceId; do not use refreshSnapshot for those edits.',
+          'Review the exact code at workspace.path. Inspect repository guidance first, then run the relevant build and tests there. Bind your conclusion to workspace.revision, workspace.destinationSha and workspace.candidateTreeSha, and pass those as expectedRevision, expectedDestinationSha and expectedCandidateTreeSha when landing. Do not claim the current change request was reviewed when workspace.isCurrentRevision is false. If fixes are needed, edit workspace.path, commit every change there, and call update_change_request_from_review with requestNumber and workspace.workspaceId; do not use refreshSnapshot for those edits.',
       });
     },
   );
@@ -154,13 +169,17 @@ export function registerChangeRequestMcpTools(
     {
       title: 'Create change request',
       description:
-        'Capture the current committed changes as a native DroneHub change request. This does not create a GitHub pull request. After creation, reference the returned number as CR #<number> in chat so DroneHub renders a linked change-request card.',
+        "Capture committed work as a native DroneHub change request. sourceCheckout is a checkout id from list_repository_checkouts; it defaults to this chat's current worktree (set_current_worktree) or its drone's checkout, which must be clean and on a branch. The destination is destinationBranch at destinationLocation: 'origin' (default when the repository has one) or a checkout id, so a branch inside another drone or on the host works too. If the destination branch doesn't exist yet, pass createFrom to create it from that branch when landing. This does not create a GitHub pull request. After creation, reference the returned number as CR #<number> in chat so DroneHub renders a linked change-request card.",
       inputSchema: {
-        drone: z.string().optional(),
-        chat: z.string().optional(),
         title: z.string(),
         description: z.string().optional(),
+        // Not named `source`: the MCP authorizer reads that argument as a drone name.
+        sourceCheckout: z.string().optional(),
         destinationBranch: z.string().optional(),
+        destinationLocation: z.string().optional(),
+        createFrom: z.string().optional(),
+        drone: z.string().optional(),
+        chat: z.string().optional(),
       },
     },
     async (args) => {
@@ -177,20 +196,19 @@ export function registerChangeRequestMcpTools(
             chatId: principal?.chatId ?? null,
             title: args.title,
             description: args.description,
+            source: args.sourceCheckout,
             destinationBranch: args.destinationBranch,
+            destinationLocation: args.destinationLocation,
+            createFrom: args.createFrom,
             actor: changeRequestActor(context),
           }),
         },
-        120_000,
+        180_000,
       );
-      const requestNumber = Number(response?.request?.number);
-      const reference =
-        Number.isSafeInteger(requestNumber) && requestNumber > 0
-          ? `CR #${requestNumber}`
-          : 'CR #<number>';
       return toolResult({
         ...response,
-        instructions: `Write ${reference} in your chat response (no URL is needed) so DroneHub renders the created change request as an interactive card.`,
+        request: reviewRequest(response?.request),
+        instructions: LINK_INSTRUCTION(response?.request?.number),
       });
     },
   );
@@ -200,29 +218,33 @@ export function registerChangeRequestMcpTools(
     {
       title: 'Update change request',
       description:
-        'Update any native DroneHub change request by integer requestNumber. Title, description, and destination edits do not refresh its code unless refreshSnapshot is explicitly true. This never grants merge authority.',
+        "Update any open native DroneHub change request by integer requestNumber. Title and description edits don't touch its code. Changing destinationBranch, destinationLocation or createFrom retargets it: a new revision is built from the retained source. refreshSnapshot: true recaptures its source checkout (which must still be on the same branch). This never lands it.",
       inputSchema: {
         requestNumber: z.number().int().positive(),
         title: z.string().optional(),
         description: z.string().optional(),
         destinationBranch: z.string().optional(),
+        destinationLocation: z.string().optional(),
+        createFrom: z.string().optional(),
         refreshSnapshot: z.boolean().optional(),
       },
     },
     async (args) => {
       const response = await requestJson(
-        `/api/change-requests/${encodeURIComponent(args.requestNumber)}`,
+        requestPath(args.requestNumber),
         {
           method: 'PATCH',
           body: JSON.stringify({
             title: args.title,
             description: args.description,
             destinationBranch: args.destinationBranch,
+            destinationLocation: args.destinationLocation,
+            createFrom: args.createFrom,
             refreshSnapshot: args.refreshSnapshot === true,
             actor: changeRequestActor(context),
           }),
         },
-        120_000,
+        180_000,
       );
       return toolResult({ ok: true, request: reviewRequest(response?.request) });
     },
@@ -233,7 +255,7 @@ export function registerChangeRequestMcpTools(
     {
       title: 'Update change request from review',
       description:
-        'Publish committed code changes from a prepared review workspace as a new immutable revision of its change request. The workspace must be clean and committed, descend from its prepared candidate, and match the current revision and destination branch. Container chats automatically use their own drone.',
+        'Publish committed code changes from a prepared review workspace as a new immutable revision of its change request. The workspace must be clean and committed, descend from its prepared candidate, and match the current revision and destination. Container chats automatically use their own drone.',
       inputSchema: {
         requestNumber: z.number().int().positive(),
         workspaceId: z.string().min(1),
@@ -241,24 +263,143 @@ export function registerChangeRequestMcpTools(
       },
     },
     async (args) => {
-      const reviewerDroneRef = reviewDroneRef(context, args.drone);
       const response = await requestJson(
-        `/api/change-requests/${encodeURIComponent(args.requestNumber)}/review-workspace/promote`,
+        requestPath(args.requestNumber, '/review-workspace/promote'),
         {
           method: 'POST',
           body: JSON.stringify({
             workspaceId: args.workspaceId,
-            reviewerDroneRef,
+            reviewerDroneRef: reviewDroneRef(context, args.drone),
             actor: changeRequestActor(context),
           }),
         },
-        120_000,
+        180_000,
       );
       return toolResult({
         ok: true,
         request: reviewRequest(response?.request),
         instructions:
-          'A new immutable change-request revision was created. Prepare a fresh review workspace for the new revision before reporting it safe to merge.',
+          'A new immutable change-request revision was created. Prepare a fresh review workspace for the new revision before reporting it safe to land.',
+      });
+    },
+  );
+
+  server.registerTool(
+    'land_change_request',
+    {
+      title: 'Commit or stage a change request in a checkout',
+      description:
+        "Land a change request's squash result in a checkout from list_repository_checkouts. method 'commit' adds one squash commit to branch (default: the destination branch) in checkout (default: the destination checkout), with message; it moves only that local branch, never pushes, and completes the request when it is the request's destination. method 'stage' puts the result in the checkout's index and working tree on its current branch without committing; unrelated local changes stay. Needs this chat's write access to that checkout's workspace. Never starts a stopped drone: if it returns checkout_unavailable, tell the user instead of retrying.",
+      inputSchema: {
+        requestNumber: z.number().int().positive(),
+        method: z.enum(['commit', 'stage']),
+        checkout: z.string().optional(),
+        branch: z.string().optional(),
+        message: z.string().optional(),
+        expectedRevision: z.number().int().positive().optional(),
+        expectedDestinationSha: sha.optional(),
+        expectedCandidateTreeSha: sha.optional(),
+      },
+    },
+    async (args) =>
+      toolResult(
+        await requestJson(
+          requestPath(args.requestNumber, '/land'),
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              method: args.method,
+              checkout: args.checkout,
+              branch: args.branch,
+              message: args.message,
+              pins: reviewPins(args),
+              actor: changeRequestActor(context),
+              chat: chatIdentity(context),
+            }),
+          },
+          300_000,
+        ),
+      ),
+  );
+
+  server.registerTool(
+    'merge_change_request',
+    {
+      title: 'Merge change request to origin',
+      description:
+        "Squash-merge a change request whose destination is an origin branch and push it as an ordinary fast-forward (never forced). Protected branches are never merged this way, and the repository's safety gate must be open. Pass the revision, destinationSha and candidateTreeSha from prepare_change_request_review as the expected fields; a changed candidate is rejected.",
+      inputSchema: {
+        requestNumber: z.number().int().positive(),
+        message: z.string().optional(),
+        expectedRevision: z.number().int().positive(),
+        expectedDestinationSha: sha,
+        expectedCandidateTreeSha: sha,
+      },
+    },
+    async (args) =>
+      toolResult(
+        await requestJson(
+          requestPath(args.requestNumber, '/land'),
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              method: 'merge',
+              message: args.message,
+              pins: reviewPins(args),
+              actor: changeRequestActor(context),
+            }),
+          },
+          300_000,
+        ),
+      ),
+  );
+
+  server.registerTool(
+    'publish_change_request',
+    {
+      title: 'Publish change request as a pull request',
+      description:
+        "Open a GitHub pull request for a change request whose destination is an origin branch, or push its current revision to the pull request it already has. Returns the pull request's URL to include in your reply. Merging the pull request stays with the user.",
+      inputSchema: {
+        requestNumber: z.number().int().positive(),
+        draft: z.boolean().optional(),
+      },
+    },
+    async (args) => {
+      const response = await requestJson(
+        requestPath(args.requestNumber, '/github/publish'),
+        {
+          method: 'POST',
+          body: JSON.stringify({ draft: args.draft === true, actor: changeRequestActor(context) }),
+        },
+        180_000,
+      );
+      return toolResult({
+        ok: true,
+        request: reviewRequest(response?.request),
+        url: response?.request?.githubMirror?.htmlUrl ?? null,
+      });
+    },
+  );
+
+  server.registerTool(
+    'revert_change_request',
+    {
+      title: 'Revert change request',
+      description:
+        'Open a new change request that undoes a merged one on top of its destination as it is now. It is reviewed and landed like any other change request; nothing is reset.',
+      inputSchema: { requestNumber: z.number().int().positive() },
+    },
+    async (args) => {
+      const response = await requestJson(
+        requestPath(args.requestNumber, '/revert'),
+        { method: 'POST', body: JSON.stringify({ actor: changeRequestActor(context) }) },
+        180_000,
+      );
+      return toolResult({
+        ...response,
+        request: reviewRequest(response?.request),
+        instructions: LINK_INSTRUCTION(response?.request?.number),
       });
     },
   );
@@ -268,67 +409,44 @@ export function registerChangeRequestMcpTools(
     {
       title: 'Close change request',
       description:
-        'Close a native DroneHub change request, identified by its integer requestNumber, without merging it.',
+        'Close a native DroneHub change request, identified by its integer requestNumber, without landing it.',
       inputSchema: { requestNumber: z.number().int().positive() },
     },
     async (args) => {
       await requireOwnedChangeRequest(context, requestJson, args.requestNumber);
-      return toolResult(
-        await requestJson(`/api/change-requests/${encodeURIComponent(args.requestNumber)}/close`, {
-          method: 'POST',
-        }),
-      );
+      return toolResult(await requestJson(requestPath(args.requestNumber, '/close'), { method: 'POST' }));
     },
   );
+}
 
-  server.registerTool(
-    'merge_change_request',
-    {
-      title: 'Merge change request',
-      description:
-        'Directly squash-merge a native DroneHub change request, identified by its integer requestNumber, to its destination branch using the host Git identity and credentials. After prepare_change_request_review, pass that workspace revision, destinationBranch, destinationSha, and candidateTreeSha as the matching expected fields so a changed candidate is rejected.',
-      inputSchema: {
-        requestNumber: z.number().int().positive(),
-        commitMessage: z.string().optional(),
-        expectedRevision: z.number().int().positive().optional(),
-        expectedDestinationBranch: z.string().min(1).optional(),
-        expectedDestinationSha: z
-          .string()
-          .regex(/^[0-9a-fA-F]{40}$/)
-          .optional(),
-        expectedCandidateTreeSha: z
-          .string()
-          .regex(/^[0-9a-fA-F]{40}$/)
-          .optional(),
-      },
-    },
-    async (args) => {
-      await requireOwnedChangeRequest(context, requestJson, args.requestNumber);
-      return toolResult(
-        await requestJson(
-          `/api/change-requests/${encodeURIComponent(args.requestNumber)}/merge`,
-          {
-            method: 'POST',
-            body: JSON.stringify({
-              commitMessage: args.commitMessage,
-              expectedRevision: args.expectedRevision,
-              expectedDestinationBranch: args.expectedDestinationBranch,
-              expectedDestinationSha: args.expectedDestinationSha,
-              expectedCandidateTreeSha: args.expectedCandidateTreeSha,
-              actor: changeRequestActor(context),
-            }),
-          },
-          120_000,
-        ),
-      );
-    },
-  );
+function reviewPins(args: {
+  expectedRevision?: number;
+  expectedDestinationSha?: string;
+  expectedCandidateTreeSha?: string;
+}) {
+  const given = [args.expectedRevision, args.expectedDestinationSha, args.expectedCandidateTreeSha];
+  if (given.every((value) => value === undefined)) return undefined;
+  if (given.some((value) => value === undefined)) {
+    throw new Error(
+      'Pass expectedRevision, expectedDestinationSha and expectedCandidateTreeSha together, or none of them.',
+    );
+  }
+  return {
+    revision: args.expectedRevision,
+    destinationSha: args.expectedDestinationSha!.toLowerCase(),
+    candidateTreeSha: args.expectedCandidateTreeSha!.toLowerCase(),
+  };
 }
 
 function chatPrincipal(
   context: ChangeRequestMcpContext,
 ): Extract<McpTokenIdentity, { kind: 'chat' }> | null {
   return context.principal.kind === 'chat' ? context.principal : null;
+}
+
+function chatIdentity(context: ChangeRequestMcpContext) {
+  const principal = chatPrincipal(context);
+  return principal ? { droneId: principal.droneId, chatName: principal.chatName } : undefined;
 }
 
 function changeRequestActor(context: ChangeRequestMcpContext) {
@@ -363,7 +481,7 @@ async function requireOwnedChangeRequest(
   if (!request) throw new Error(`unknown change request: #${requestNumber}`);
   const principal = chatPrincipal(context);
   if (principal && !changeRequestBelongsToChat(request, principal)) {
-    throw new Error('This chat can only manage change requests that it created.');
+    throw new Error('This chat can only close change requests that it created.');
   }
   if (!principal && !changeRequestIsWithinWriteScope(request, context.allowedWriteDroneRefs)) {
     throw new Error('This assistant can only manage change requests in its write scope.');
@@ -394,18 +512,20 @@ function cleanString(value: unknown): string {
   return String(value ?? '').trim();
 }
 
-function reviewDroneRef(context: ChangeRequestMcpContext, requestedDrone: unknown): string {
+function contextDroneId(context: ChangeRequestMcpContext, requestedDrone: unknown): string {
   if (context.principal.kind === 'chat') return context.principal.droneId;
-  if (context.principal.kind === 'drone' && context.principal.droneId) {
-    return context.principal.droneId;
-  }
+  if (context.principal.kind === 'drone' && context.principal.droneId) return context.principal.droneId;
   const drone = cleanString(requestedDrone);
-  if (!drone) throw new Error('drone is required when preparing a review outside a drone chat');
+  if (!drone) throw new Error('drone is required outside a drone chat');
   return drone;
+}
+
+function reviewDroneRef(context: ChangeRequestMcpContext, requestedDrone: unknown): string {
+  return contextDroneId(context, requestedDrone);
 }
 
 function reviewRequest(value: any): any {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
-  const { repoRoot: _repoRoot, snapshotRef: _snapshotRef, ...request } = value;
+  const { repoRoot: _repoRoot, ...request } = value;
   return request;
 }

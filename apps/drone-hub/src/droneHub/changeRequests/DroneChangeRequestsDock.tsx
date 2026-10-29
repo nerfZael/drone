@@ -1,5 +1,5 @@
 import React from 'react';
-import type { ChangeRequestView } from '@drone/hub-model/change-requests';
+import type { ChangeRequestCheckoutView, ChangeRequestView } from '@drone/hub-model/change-requests';
 
 import {
   UiButton,
@@ -14,7 +14,9 @@ import {
   changeRequestEventsUrl,
   createChangeRequest,
   listRepositoryChangeRequests,
+  listRepositoryCheckouts,
 } from './change-request-api';
+import { changeRequestRouteLabel } from './change-request-presentation';
 import {
   consumeRequestedChangeRequest,
   OPEN_CHANGE_REQUEST_EVENT,
@@ -54,6 +56,9 @@ export function DroneChangeRequestsDock({
   const [createTitle, setCreateTitle] = React.useState('');
   const [createDescription, setCreateDescription] = React.useState('');
   const [createDestination, setCreateDestination] = React.useState('');
+  const [createLocation, setCreateLocation] = React.useState('origin');
+  const [createFrom, setCreateFrom] = React.useState('');
+  const [checkouts, setCheckouts] = React.useState<ChangeRequestCheckoutView[]>([]);
   const requestedNumberRef = React.useRef<number | null>(null);
   const hasMultipleChats = React.useMemo(
     () => new Set(chatNames.map((name) => String(name ?? '').trim()).filter(Boolean)).size > 1,
@@ -77,8 +82,7 @@ export function DroneChangeRequestsDock({
       return [
         request.title,
         request.chatName,
-        request.baseBranch,
-        request.destinationBranch,
+        changeRequestRouteLabel(request),
         `#${request.number}`,
       ].some((value) => String(value).toLowerCase().includes(normalizedQuery));
     });
@@ -95,11 +99,8 @@ export function DroneChangeRequestsDock({
           <>
             <span>{request.chatName}</span>
             <span aria-hidden="true">·</span>
-            <span
-              className="font-mono"
-              title={`${request.baseBranch} → ${request.destinationBranch}`}
-            >
-              {request.baseBranch} → {request.destinationBranch}
+            <span className="font-mono" title={changeRequestRouteLabel(request)}>
+              {changeRequestRouteLabel(request)}
             </span>
             <span aria-hidden="true">·</span>
             <span>revision {request.revision}</span>
@@ -203,6 +204,26 @@ export function DroneChangeRequestsDock({
     return () => events.close();
   }, [disabled, droneId, loadRequests, repoAttached]);
 
+  React.useEffect(() => {
+    if (!showCreate) return;
+    let cancelled = false;
+    listRepositoryCheckouts(droneId)
+      .then((loaded) => {
+        if (!cancelled) setCheckouts(loaded);
+      })
+      .catch(() => {
+        if (!cancelled) setCheckouts([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [droneId, showCreate]);
+
+  const openCreatedRequest = React.useCallback((request: ChangeRequestView) => {
+    setRequests((current) => [request, ...current.filter((candidate) => candidate.number !== request.number)]);
+    setSelectedNumber(request.number);
+  }, []);
+
   const replaceRequest = React.useCallback((request: ChangeRequestView) => {
     setRequests((current) =>
       current.map((candidate) => (candidate.number === request.number ? request : candidate)),
@@ -220,19 +241,22 @@ export function DroneChangeRequestsDock({
         title: createTitle,
         description: createDescription,
         destinationBranch: createDestination || undefined,
+        destinationLocation: createLocation,
+        createFrom: createFrom.trim() || undefined,
       });
       setRequests((current) => [request, ...current]);
       setSelectedNumber(request.number);
       setCreateTitle('');
       setCreateDescription('');
       setCreateDestination('');
+      setCreateFrom('');
       setShowCreate(false);
     } catch (cause: unknown) {
       setError(errorMessage(cause));
     } finally {
       setCreating(false);
     }
-  }, [chatName, createDescription, createDestination, createTitle, droneId]);
+  }, [chatName, createDescription, createDestination, createFrom, createLocation, createTitle, droneId]);
 
   if (selected) {
     return (
@@ -247,6 +271,7 @@ export function DroneChangeRequestsDock({
         onChange={replaceRequest}
         onRevealFileInFiles={onRevealFileInFiles}
         onOpenFileInEditor={onOpenFileInEditor}
+        onOpenRequest={openCreatedRequest}
       />
     );
   }
@@ -272,6 +297,26 @@ export function DroneChangeRequestsDock({
               placeholder="Destination branch (optional)"
               className="h-8 w-full rounded-[var(--radius-medium)] border border-transparent bg-[var(--surface-inset)] px-2.5 font-mono text-10 text-[var(--fg)] focus:border-[var(--accent-muted)] focus:outline-none"
             />
+            <select
+              aria-label="Destination location"
+              value={createLocation}
+              onChange={(event) => setCreateLocation(event.target.value)}
+              className="h-8 w-full rounded-[var(--radius-medium)] border border-transparent bg-[var(--surface-inset)] px-2 text-11 text-[var(--fg)] focus:border-[var(--accent-muted)] focus:outline-none"
+            >
+              <option value="origin">Destination: origin</option>
+              {checkouts.map((checkout) => (
+                <option key={checkout.id} value={checkout.id}>
+                  Destination: {checkout.label}
+                  {checkout.available ? '' : ' (stopped)'}
+                </option>
+              ))}
+            </select>
+            <input
+              value={createFrom}
+              onChange={(event) => setCreateFrom(event.target.value)}
+              placeholder="Create from (if the branch is new)"
+              className="h-8 w-full rounded-[var(--radius-medium)] border border-transparent bg-[var(--surface-inset)] px-2.5 font-mono text-10 text-[var(--fg)] focus:border-[var(--accent-muted)] focus:outline-none"
+            />
           </div>
           <textarea
             value={createDescription}
@@ -293,7 +338,7 @@ export function DroneChangeRequestsDock({
               Cancel
             </UiButton>
             <span className="ml-1 text-9 text-[var(--muted-dim)]">
-              Uses chat {chatName}. Commit source changes first.
+              Captures chat {chatName}'s current worktree. Commit source changes first.
             </span>
           </div>
         </div>
