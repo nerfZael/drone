@@ -6021,7 +6021,9 @@ async function startDroneHubApiServerWithLifecycle(
   const changeRequestFeature = registerChangeRequestFeature(apiRouter, {
     writeSseEvent: writeHubSseEvent,
     nowIso,
-    resolveDrone: resolveDroneOrPendingForReadRef,
+    // Change request pages poll per drone; the compatibility resolver rebuilt the whole registry each time (~6 s).
+    resolveDrone: resolveCanonicalDroneOrPendingForReadRef,
+    resolveDroneWithChats: resolveDroneOrPendingForReadRef,
     listDrones: async () => {
       // Checkouts need each drone's runtime, paths and container, not its chats: the full registry took seconds.
       const registry: any = readCanonicalDroneLifecycleModel() ?? await loadRegistry();

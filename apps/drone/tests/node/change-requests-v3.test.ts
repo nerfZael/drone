@@ -68,6 +68,8 @@ type Fixture = {
   database: ReturnType<typeof memoryHubDatabase>['database'];
   stopped: Set<string>;
   chatWrites: Set<string>;
+  /** How often each drone resolver ran. */
+  resolved: { fast: number; withChats: number };
   close: () => Promise<void>;
 };
 
@@ -114,6 +116,7 @@ async function fixture(): Promise<Fixture> {
   };
   const stopped = new Set<string>();
   const chatWrites = new Set<string>();
+  const resolved = { fast: 0, withChats: 0 };
   const { database, close } = memoryHubDatabase();
   const repository = new SqliteChangeRequestRepository(database);
   const service = new ChangeRequestService({
@@ -121,7 +124,16 @@ async function fixture(): Promise<Fixture> {
     runHostCommand: run,
     now: () => new Date().toISOString(),
     storagePath: (...segments) => path.join(root, 'data', ...segments),
+    // Like the Hub's lifecycle resolver, the fast one has no chats.
     resolveDrone: async (ref) => {
+      resolved.fast += 1;
+      const drone = drones[String(ref)];
+      if (!drone) return null;
+      const { chats: _chats, ...lifecycle } = drone;
+      return { kind: 'real', id: drone.id, drone: lifecycle };
+    },
+    resolveDroneWithChats: async (ref) => {
+      resolved.withChats += 1;
       const drone = drones[String(ref)];
       return drone ? { kind: 'real', id: drone.id, drone } : null;
     },
@@ -155,12 +167,29 @@ async function fixture(): Promise<Fixture> {
     database,
     stopped,
     chatWrites,
+    resolved,
     close: async () => {
       close();
       await fs.rm(root, { recursive: true, force: true });
     },
   };
 }
+
+test('listing a drone\'s requests resolves it without its chats; creating one records the chat id', async () => {
+  const f = await fixture();
+  try {
+    await featureInAlpha(f);
+    const created = await f.service.create({ droneRef: 'alpha', chatName: 'default', title: 'Add feature', actor: user });
+    assert.equal(created.chatId, 'chat-alpha');
+    assert.ok(f.resolved.withChats > 0);
+    const withChatsBefore = f.resolved.withChats;
+    const listed = await f.service.list({ droneId: 'alpha' });
+    assert.deepEqual(listed.map((request) => request.number), [created.number]);
+    assert.equal(f.resolved.withChats, withChatsBefore);
+  } finally {
+    await f.close();
+  }
+});
 
 async function featureInAlpha(f: Fixture, branch = 'feature', file = 'src/feature.txt'): Promise<string> {
   await git(f.alpha, 'checkout', '-q', '-b', branch, 'origin/main');

@@ -198,7 +198,8 @@ export class ChangeRequestService {
     const title = requiredText(input.title, 'title', MAX_TITLE_LENGTH);
     const description = optionalText(input.description, MAX_DESCRIPTION_LENGTH);
     const chatName = String(input.chatName ?? '').trim() || 'default';
-    const { root, drone, droneId } = await this.checkouts.repositoryRootForDrone(input.droneRef);
+    // The new request records its chat's id, which only the full drone entry carries.
+    const { root, drone, droneId } = await this.checkouts.repositoryRootForDrone(input.droneRef, { withChats: true });
     const store = await this.storeForRoot(root);
     const sourceCheckout = input.source
       ? parseCheckoutId(input.source)

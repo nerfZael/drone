@@ -19,7 +19,10 @@ export type ResolvedChangeRequestDrone =
 export type ChangeRequestCheckoutDependencies = {
   runHostCommand: RunHostCommand;
   storagePath: (...segments: string[]) => string;
+  /** A drone's lifecycle entry: name, runtime, container and paths, without its chats. */
   resolveDrone: (ref: string) => Promise<ResolvedChangeRequestDrone>;
+  /** A drone entry with its chats, for the few reads that need a chat's id or worktree; slower than `resolveDrone`. */
+  resolveDroneWithChats?: (ref: string) => Promise<ResolvedChangeRequestDrone>;
   /** Every registered drone entry; used to find the checkouts of a repository. */
   listDrones: () => Promise<Array<{ id: string; drone: any }>>;
   /** Runs a command in a drone's container without starting it. */
@@ -124,8 +127,11 @@ export class ChangeRequestCheckouts {
   constructor(private readonly deps: ChangeRequestCheckoutDependencies) {}
 
   /** Canonical host root of the repository a drone works in. */
-  async repositoryRootForDrone(droneRef: string): Promise<{ root: string; drone: any; droneId: string }> {
-    const resolved = await this.realDrone(droneRef);
+  async repositoryRootForDrone(
+    droneRef: string,
+    opts: { withChats?: boolean } = {},
+  ): Promise<{ root: string; drone: any; droneId: string }> {
+    const resolved = await this.realDrone(droneRef, opts.withChats);
     const repoPath = String(resolved.drone?.repoPath ?? '').trim();
     if (!repoPath) throw new ChangeRequestError('drone has no attached repository');
     return { root: await this.hostRepositoryRoot(repoPath), drone: resolved.drone, droneId: resolved.id };
@@ -153,7 +159,7 @@ export class ChangeRequestCheckouts {
    * be any path inside it), else its drone's checkout.
    */
   async defaultCheckoutForChat(droneRef: string, chatName?: string): Promise<ChangeRequestCheckoutRef> {
-    const resolved = await this.realDrone(droneRef);
+    const resolved = await this.realDrone(droneRef, Boolean(chatName));
     const drone = resolved.drone;
     const chat = chatName ? drone?.chats?.[chatName] : null;
     const reported = String(chat?.currentWorktree?.path ?? '').trim();
@@ -343,9 +349,10 @@ export class ChangeRequestCheckouts {
       : name;
   }
 
-  private async realDrone(ref: string): Promise<{ id: string; drone: any }> {
+  private async realDrone(ref: string, withChats = false): Promise<{ id: string; drone: any }> {
     const droneRef = String(ref ?? '').trim();
-    const resolved = await this.deps.resolveDrone(droneRef);
+    const resolve = (withChats && this.deps.resolveDroneWithChats) || this.deps.resolveDrone;
+    const resolved = await resolve(droneRef);
     if (!resolved) throw new ChangeRequestError(`unknown drone: ${droneRef}`, 404, 'drone_not_found');
     if (resolved.kind !== 'real') {
       throw unavailable(`Drone ${droneRef} is still starting.`, { droneId: resolved.id });
