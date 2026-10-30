@@ -20,6 +20,8 @@ export type LiveDictationStatus = 'idle' | 'starting' | 'listening' | 'paused' |
 
 export type LiveDictationSettings = {
   silenceMillis: number;
+  /** Voice input's end-of-thought pause: in a file, each thought is a line. */
+  thoughtMillis: number;
   deliveryMode: ChatMessageDeliveryMode;
   noiseHandling: ContinuousVoiceNoiseHandling;
 };
@@ -34,6 +36,16 @@ export type LiveDictationPendingSend = {
   state: 'waiting' | 'sending' | 'failed';
 };
 
+/** A file live dictation writes into instead of a composer, one line per thought. */
+export type LiveDictationFileSink = {
+  /** The thought still being spoken, to show it; empty when there is none. */
+  onPartial(text: string): void;
+  /** A finished thought, in order. */
+  onLine(text: string): void;
+  /** Writing into the file ended: by the file's own mic, or because live dictation stopped. */
+  onEnded(): void;
+};
+
 type LiveDictationContextValue = {
   status: LiveDictationStatus;
   error: string;
@@ -46,30 +58,42 @@ type LiveDictationContextValue = {
   setDeliveryMode(mode: ChatMessageDeliveryMode): void;
   /** Shows a waiting send's recipients again; arriving there puts its text back instead of sending it. */
   returnToPendingSend(id: number): void;
+  togglePause(): boolean;
+  /** Whether live dictation is writing into a file rather than a composer. */
+  writingToFile: boolean;
+  /** Turns the running session to a file; false when live dictation is not running. */
+  writeToFile(sink: LiveDictationFileSink): boolean;
+  /** Finishes the file's last thought and turns dictation back to the composer. */
+  stopWritingToFile(): Promise<void>;
 };
 
 const DEFAULT_SETTINGS: LiveDictationSettings = {
   silenceMillis: 10_000,
+  thoughtMillis: 2_500,
   deliveryMode: 'queue',
   noiseHandling: 'auto',
 };
 /** How long a send waits for the words just spoken to finish transcribing. */
 const SEND_SETTLE_MILLIS = 1_500;
 const STOP_SETTLE_MILLIS = 2_500;
+/** The transcript's target while live dictation writes into a file: never a composer's id. */
+const FILE_TARGET = '\u0000live-dictation-file';
 
 async function loadLiveDictationSettings(): Promise<LiveDictationSettings> {
   const response = await fetch('/api/settings/voice-input');
   if (!response.ok) return DEFAULT_SETTINGS;
   const data = (await response.json()) as {
-    voiceInput?: { liveSilenceMillis?: unknown; liveDeliveryMode?: unknown; noiseHandling?: unknown };
+    voiceInput?: { liveSilenceMillis?: unknown; liveDeliveryMode?: unknown; noiseHandling?: unknown; silenceMillis?: unknown };
   };
   const silence = Number(data.voiceInput?.liveSilenceMillis);
+  const thought = Number(data.voiceInput?.silenceMillis);
   const noise = data.voiceInput?.noiseHandling;
   return {
     silenceMillis: Number.isFinite(silence) &&
       silence >= LIVE_DICTATION_SILENCE_MILLIS_MIN &&
       silence <= LIVE_DICTATION_SILENCE_MILLIS_MAX
       ? silence : DEFAULT_SETTINGS.silenceMillis,
+    thoughtMillis: Number.isFinite(thought) && thought > 0 ? thought : DEFAULT_SETTINGS.thoughtMillis,
     deliveryMode: data.voiceInput?.liveDeliveryMode === 'asap' ? 'asap' : 'queue',
     noiseHandling: noise === 'quiet' || noise === 'noisy' ? noise : 'auto',
   };
@@ -118,6 +142,8 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
   settingsRef.current = settings;
   const [autoSendAt, setAutoSendAt] = React.useState<number | null>(null);
   const sessionRef = React.useRef<Session | null>(null);
+  const fileSinkRef = React.useRef<LiveDictationFileSink | null>(null);
+  const [writingToFile, setWritingToFile] = React.useState(false);
   const [pendingSends, setPendingSendsState] = React.useState<PendingSend[]>([]);
   const pendingSendsRef = React.useRef<PendingSend[]>([]);
   const nextPendingIdRef = React.useRef(1);
@@ -147,6 +173,10 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
   const writeComposer = React.useCallback((session: Session) => {
     const targetId = session.transcript.current.targetId;
     if (!targetId) return;
+    if (targetId === FILE_TARGET) {
+      fileSinkRef.current?.onPartial(session.transcript.text());
+      return;
+    }
     const composer = activeComposerRef.current;
     try {
       const snapshot = composer.readComposer(targetId);
@@ -224,6 +254,8 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
 
   /** Back at a waiting send's recipients: its text goes back into their composer instead of being sent. */
   const restorePendingSend = React.useCallback(() => {
+    // Dictating into a file is not being back at a chat, even with its composer still the active one.
+    if (fileSinkRef.current) return;
     const composer = activeComposerRef.current;
     // Read only: this runs on a timer, which must not move the target itself.
     const targetId = composer.activeComposerId;
@@ -257,6 +289,16 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
     (session: Session) => {
       if (sessionRef.current !== session) return;
       sessionRef.current = null;
+      const sink = fileSinkRef.current;
+      if (sink) {
+        // Whatever was heard is the file's last line, also when live dictation fails.
+        const text = session.transcript.current.targetId === FILE_TARGET ? session.transcript.text() : '';
+        fileSinkRef.current = null;
+        setWritingToFile(false);
+        if (text) sink.onLine(text);
+        sink.onPartial('');
+        sink.onEnded();
+      }
       session.connection.close();
       session.lease.release();
       activeComposerRef.current.setVoiceShortcutOverride(null);
@@ -338,6 +380,66 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
     [sendActiveSegment, settle],
   );
 
+  /** The file's thought so far becomes a line; what is said next starts the next one. */
+  const emitFileLine = React.useCallback((session: Session) => {
+    const sink = fileSinkRef.current;
+    if (!sink || session.transcript.current.targetId !== FILE_TARGET) return;
+    const text = session.transcript.text();
+    session.transcript.restartSegment(FILE_TARGET);
+    sink.onPartial('');
+    if (text) sink.onLine(text);
+  }, []);
+
+  const writeToFile = React.useCallback(
+    (sink: LiveDictationFileSink) => {
+      const session = sessionRef.current;
+      const running = statusRef.current;
+      if (!session || running === 'idle' || running === 'error' || running === 'stopping') return false;
+      const previous = fileSinkRef.current;
+      if (previous) {
+        emitFileLine(session);
+        previous.onEnded();
+      } else {
+        // The composer it was writing into is left like any other: its text waits to be sent.
+        const targetId = session.transcript.current.targetId;
+        if (targetId && holdsText(session) && activeComposerRef.current.hasComposer(targetId)) {
+          parkSegment(session, () => activeComposerRef.current.detachComposer(targetId));
+        }
+      }
+      // Words of a phrase already under way follow into the file.
+      session.transcript.restartSegment(FILE_TARGET);
+      session.restoredTo = null;
+      session.lastActivityAt = Date.now();
+      fileSinkRef.current = sink;
+      setWritingToFile(true);
+      setAutoSendAt(null);
+      writeComposer(session);
+      return true;
+    },
+    [emitFileLine, parkSegment, writeComposer],
+  );
+
+  const stopWritingToFile = React.useCallback(async () => {
+    const session = sessionRef.current;
+    const sink = fileSinkRef.current;
+    if (!sink) return;
+    if (session && session.transcript.current.targetId === FILE_TARGET) {
+      // The thought being spoken is finished into the file, not carried to the composer.
+      await settle(session, SEND_SETTLE_MILLIS);
+      if (fileSinkRef.current !== sink) return;
+      emitFileLine(session);
+      session.transcript.discardSegment();
+    }
+    fileSinkRef.current = null;
+    setWritingToFile(false);
+    sink.onEnded();
+    if (session && sessionRef.current === session) {
+      session.transcript.retarget(activeComposerRef.current.ensureTargetId());
+      session.lastActivityAt = Date.now();
+      restorePendingSend();
+    }
+  }, [emitFileLine, restorePendingSend, settle]);
+
   const start = React.useCallback(async () => {
     if (sessionRef.current) return;
     setError('');
@@ -384,17 +486,21 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
     });
     session = { connection, transcript, lease, lastActivityAt: Date.now(), writtenRevision: null, restoredTo: null, sending: false };
     sessionRef.current = session;
+    // While it writes into a file, Q, W, E and S are letters: the person may be typing in that file. The file's mic
+    // (or T) is how they end it.
+    const inFile = () => fileSinkRef.current !== null;
     activeComposerRef.current.setVoiceShortcutOverride({
       // Q stops live dictation instead of starting a voice message.
       toggleVoiceRecording: () => {
+        if (inFile()) return false;
         void stop();
         return true;
       },
-      sendMessage: (mode) => sendNow(mode),
+      sendMessage: (mode) => (inFile() ? false : sendNow(mode)),
       // W and E stay letters while a text field has focus: live dictation runs for a long time, typing included.
       toggleVoiceRecordingPause: () =>
-        isTextEntryElement(document.activeElement) ? false : togglePause(),
-      discardVoiceRecording: () => (isTextEntryElement(document.activeElement) ? false : discard()),
+        inFile() || isTextEntryElement(document.activeElement) ? false : togglePause(),
+      discardVoiceRecording: () => (inFile() || isTextEntryElement(document.activeElement) ? false : discard()),
       composerLeaving: (id, detach, keepsId) => {
         if (sessionRef.current !== session || session.transcript.current.targetId !== id) return;
         parkSegment(session, detach);
@@ -413,7 +519,8 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
   React.useEffect(() => {
     const session = sessionRef.current;
     const nextId = activeComposer.activeComposerId;
-    if (session) {
+    // Writing into a file: clicking around the composers does not take dictation away from it.
+    if (session && session.transcript.current.targetId !== FILE_TARGET) {
       const previousId = session.transcript.current.targetId;
       if (previousId !== nextId) {
         if (!previousId || !holdsText(session)) {
@@ -481,6 +588,16 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
       const session = sessionRef.current;
       if (!session || session.sending) return;
       const targetId = session.transcript.current.targetId;
+      if (targetId === FILE_TARGET) {
+        // In a file, the end-of-thought pause makes a line, as file dictation always has.
+        const now = Date.now();
+        const quietFor = now - session.lastActivityAt;
+        const thoughtMillis = settingsRef.current.thoughtMillis;
+        if (!session.transcript.text() || quietFor < thoughtMillis) return;
+        if (session.transcript.hasOpenItems() && quietFor < thoughtMillis + SEND_SETTLE_MILLIS) return;
+        emitFileLine(session);
+        return;
+      }
       if (!targetId || !holdsText(session)) {
         setAutoSendAt(null);
         return;
@@ -505,7 +622,7 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
       sendActiveSegment(session);
     }, 100);
     return () => clearInterval(timer);
-  }, [sendActiveSegment, status]);
+  }, [emitFileLine, sendActiveSegment, status]);
 
   React.useEffect(() => () => {
     const session = sessionRef.current;
@@ -557,8 +674,26 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
       toggle,
       setDeliveryMode,
       returnToPendingSend,
+      togglePause,
+      writingToFile,
+      writeToFile,
+      stopWritingToFile,
     }),
-    [autoSendAt, error, microphoneOwner, publicPendingSends, returnToPendingSend, settings, setDeliveryMode, status, toggle],
+    [
+      autoSendAt,
+      error,
+      microphoneOwner,
+      publicPendingSends,
+      returnToPendingSend,
+      settings,
+      setDeliveryMode,
+      status,
+      stopWritingToFile,
+      toggle,
+      togglePause,
+      writeToFile,
+      writingToFile,
+    ],
   );
 
   return <LiveDictationContext.Provider value={value}>{children}</LiveDictationContext.Provider>;

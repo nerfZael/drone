@@ -2169,6 +2169,15 @@ li.dh-md-status-item,
   background-color: rgba(255, 255, 255, .03);
 }
 
+/* Live dictation's thought in progress for the file, below its last line; not part of the text. */
+.monaco-editor .dh-file-dictation-preview {
+  color: var(--muted);
+  font-style: italic;
+  white-space: pre-wrap;
+  overflow: hidden;
+  pointer-events: none;
+}
+
 .monaco-editor .dh-editor-target-line-highlight {
   background: color-mix(in srgb, var(--accent) 22%, transparent);
   box-shadow: inset 2px 0 0 var(--accent);

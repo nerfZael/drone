@@ -505,7 +505,12 @@ export function ChatInput({
   }, [activeComposerTargetId, activeComposer.composerLeaving, sendScopeKey]);
   const ownsActiveComposer = activeComposer.activeComposerId === activeComposerTargetId;
   const liveDictationTargeted = Boolean(
-    ownsActiveComposer && liveDictation != null && liveDictation.status !== 'idle' && liveDictation.status !== 'error',
+    ownsActiveComposer &&
+      liveDictation != null &&
+      liveDictation.status !== 'idle' &&
+      liveDictation.status !== 'error' &&
+      // Writing into a file: this composer receives nothing, though it can still show what waits to be sent.
+      !liveDictation.writingToFile,
   );
 
   const attachmentsOn = attachmentsEnabled !== false;
@@ -2089,7 +2094,7 @@ export function ChatInput({
                   <LiveDictationComposerStatus
                     pendingSends={liveDictation.pendingSends}
                     onReturnToPendingSend={liveDictation.returnToPendingSend}
-                    status={liveDictation.status}
+                    status={liveDictation.writingToFile ? 'idle' : liveDictation.status}
                     autoSendAt={liveDictation.autoSendAt}
                     deliveryMode={liveDictation.settings.deliveryMode}
                     onDeliveryModeChange={liveDictation.setDeliveryMode}

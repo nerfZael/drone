@@ -55,7 +55,7 @@ export function FileDictationSidebarIndicator() {
             className="text-10 font-[var(--weight-semibold)] uppercase tracking-wide text-[var(--red)]"
             style={{ fontFamily: 'var(--display)' }}
           >
-            File dictation
+            {dictation.live ? 'Live file dictation' : 'File dictation'}
           </div>
           <button
             type="button"
@@ -67,6 +67,12 @@ export function FileDictationSidebarIndicator() {
           </button>
         </div>
       </div>
+      {dictation.live && dictation.preview ? (
+        // The thought being spoken, before it becomes the file's next line.
+        <div className="mt-1.5 line-clamp-3 text-11 italic text-[var(--fg-secondary)]" aria-live="polite">
+          {dictation.preview}
+        </div>
+      ) : null}
       <div className="mt-1.5 flex items-center justify-between gap-2 text-10 text-[var(--muted)]">
         <span className="min-w-0 truncate" title={dictation.error || status}>
           {dictation.error || status}

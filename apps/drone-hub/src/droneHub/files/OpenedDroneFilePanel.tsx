@@ -61,6 +61,8 @@ import { targetCodeColumns, usePanelExpansionMeasure, visualLineLength } from '.
 import { FileDictationEditorAction } from './FileDictationEditorAction';
 import { takeSourceModeHint, textViewModeKey } from './text-view-mode-hints';
 import { useCompanionWorkspace } from '../companion/CompanionWorkspaceContext';
+import { fileDictationTargetKey } from './FileDictationContext';
+import { fileDictationPreview, subscribeFileDictationPreview } from './file-dictation-preview';
 import {
   MonacoEditorValueSynchronizer,
   replaceMonacoEditorValue,
@@ -661,6 +663,53 @@ export function OpenedDroneFilePanel({
     fileTargetLine,
     openedFileEditorVisible,
   ]);
+  // Live dictation's thought in progress for this file, shown under its last line until it becomes a line itself.
+  const dictationPreviewKey = activeFilePath && droneId ? fileDictationTargetKey({ droneId, path: activeFilePath }) : '';
+  const readDictationPreview = React.useCallback(
+    () => (dictationPreviewKey ? fileDictationPreview(dictationPreviewKey) : ''),
+    [dictationPreviewKey],
+  );
+  const dictationPreview = React.useSyncExternalStore(subscribeFileDictationPreview, readDictationPreview, readDictationPreview);
+  const dictationPreviewZoneRef = React.useRef<{
+    editor: MonacoEditorInstance;
+    id: string;
+    afterLine: number;
+    lines: number;
+    node: HTMLDivElement;
+  } | null>(null);
+  const removeDictationPreviewZone = React.useCallback(() => {
+    const zone = dictationPreviewZoneRef.current;
+    dictationPreviewZoneRef.current = null;
+    if (zone?.editor.getModel()) zone.editor.changeViewZones((accessor) => accessor.removeZone(zone.id));
+  }, []);
+  React.useEffect(() => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    if (!editor || !model || !openedFileEditorVisible || !dictationPreview) {
+      removeDictationPreviewZone();
+      return;
+    }
+    const afterLine = model.getLineCount();
+    // A zone has a fixed height: a long thought gets a taller one rather than running off the side.
+    const lines = Math.min(6, Math.max(1, Math.ceil(dictationPreview.length / 90)));
+    let zone = dictationPreviewZoneRef.current;
+    if (zone && (zone.editor !== editor || zone.afterLine !== afterLine || zone.lines !== lines)) {
+      removeDictationPreviewZone();
+      zone = null;
+    }
+    if (!zone) {
+      const node = editor.getDomNode()?.ownerDocument.createElement('div') ?? document.createElement('div');
+      node.className = 'dh-file-dictation-preview';
+      let id = '';
+      editor.changeViewZones((accessor) => {
+        id = accessor.addZone({ afterLineNumber: afterLine, heightInLines: lines, domNode: node });
+      });
+      zone = { editor, id, afterLine, lines, node };
+      dictationPreviewZoneRef.current = zone;
+    }
+    zone.node.textContent = dictationPreview;
+  }, [activeFilePath, dictationPreview, fileContent, openedFileEditorVisible, removeDictationPreviewZone]);
+  React.useEffect(() => removeDictationPreviewZone, [removeDictationPreviewZone]);
   const handleEditorChange = React.useCallback<NonNullable<MonacoEditorProps['onChange']>>(
     (next) => {
       const content = next ?? '';

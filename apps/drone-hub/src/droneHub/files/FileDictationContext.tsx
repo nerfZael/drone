@@ -9,6 +9,8 @@ import {
   useContinuousChatVoice,
 } from '../chat/use-continuous-chat-voice';
 import { formatFileDictationLine } from './file-dictation-text';
+import { setFileDictationPreview } from './file-dictation-preview';
+import { useLiveDictation, type LiveDictationStatus } from '../chat/LiveDictationContext';
 
 const TIMESTAMPS_STORAGE_KEY = profileStorageKey('droneHub.fileDictationTimestamps');
 
@@ -31,6 +33,10 @@ type FileDictationContextValue = {
   error: string;
   microphoneOwner: BrowserMicrophoneOwner | null;
   target: FileDictationTarget | null;
+  /** True while running live dictation writes into the target instead of a recording of its own. */
+  live: boolean;
+  /** Live dictation's thought in progress, before it becomes a line. */
+  preview: string;
   /** The file the toggle shortcut resumes into, once a dictation has started. */
   lastTarget: Pick<FileDictationTarget, 'droneId' | 'path' | 'name'> | null;
   timestampsEnabled: boolean;
@@ -55,7 +61,21 @@ export function fileDictationTargetKey(target: Pick<FileDictationTarget, 'droneI
   return `${target.droneId}\0${target.path}`;
 }
 
+function liveFileStatus(status: LiveDictationStatus): ContinuousChatVoiceStatus {
+  if (status === 'starting' || status === 'paused' || status === 'stopping') return status;
+  return 'listening';
+}
+
 export function FileDictationProvider({ children }: { children: React.ReactNode }) {
+  const liveDictation = useLiveDictation();
+  const liveDictationRef = React.useRef(liveDictation);
+  liveDictationRef.current = liveDictation;
+  const [live, setLive] = React.useState(false);
+  const liveRef = React.useRef(false);
+  const [preview, setPreview] = React.useState('');
+  const [liveStartedAt, setLiveStartedAt] = React.useState(0);
+  const [liveNow, setLiveNow] = React.useState(0);
+  const lineQueueRef = React.useRef<Promise<void>>(Promise.resolve());
   const [target, setTarget] = React.useState<FileDictationTarget | null>(null);
   const [lastTarget, setLastTarget] = React.useState<FileDictationTarget | null>(null);
   const [error, setError] = React.useState('');
@@ -68,11 +88,15 @@ export function FileDictationProvider({ children }: { children: React.ReactNode 
   const previousRoutesRef = React.useRef(new Set<string>());
   const timestampsEnabledRef = React.useRef(timestampsEnabled);
   timestampsEnabledRef.current = timestampsEnabled;
-  const microphoneOwner = React.useSyncExternalStore(
+  const microphoneSnapshot = React.useSyncExternalStore(
     browserMicrophoneCoordinator.subscribe,
     browserMicrophoneCoordinator.getSnapshot,
     browserMicrophoneCoordinator.getSnapshot,
   );
+  const liveStatus = liveDictation?.status ?? 'idle';
+  const liveRunning = liveStatus === 'starting' || liveStatus === 'listening' || liveStatus === 'paused';
+  // Running live dictation does not block the file mics: pressing one turns that dictation to the file.
+  const microphoneOwner = microphoneSnapshot === 'live-dictation' && liveRunning ? null : microphoneSnapshot;
 
   const onTranscript = React.useCallback(
     async (text: string, _deliveryId: string, route: string | null): Promise<boolean> => {
@@ -129,9 +153,76 @@ export function FileDictationProvider({ children }: { children: React.ReactNode 
     microphoneOwner: 'file-dictation',
   });
 
+  /** A dictated thought becomes the file's next line, after the ones before it. */
+  const appendThought = React.useCallback((text: string) => {
+    const line = formatFileDictationLine(text, timestampsEnabledRef.current ? new Date() : null);
+    if (!line) return;
+    lineQueueRef.current = lineQueueRef.current.then(async () => {
+      const latestTarget = targetRef.current ?? lastTargetRef.current;
+      if (!latestTarget) return;
+      setSaving(true);
+      try {
+        const saved = await latestTarget.appendLine({ droneId: latestTarget.droneId, path: latestTarget.path, line });
+        if (saved) setSaved(true);
+        else setError(`The dictated thought could not be saved to ${latestTarget.name}.`);
+      } catch (cause) {
+        setError(cause instanceof Error ? cause.message : `The dictated thought could not be saved to ${latestTarget.name}.`);
+      } finally {
+        setSaving(false);
+      }
+    });
+  }, []);
+
+  const endLiveTarget = React.useCallback(() => {
+    const currentTarget = targetRef.current;
+    if (currentTarget) setFileDictationPreview(fileDictationTargetKey(currentTarget), '');
+    liveRef.current = false;
+    setLive(false);
+    setPreview('');
+    // The last line is still being saved: the target stays known to it until then, unless a new dictation took over.
+    void lineQueueRef.current.then(() => {
+      if (liveRef.current || targetRef.current !== currentTarget) return;
+      targetRef.current = null;
+      previousRoutesRef.current.clear();
+      setTarget(null);
+    });
+  }, []);
+
   const start = React.useCallback(
     async (nextTarget: FileDictationTarget): Promise<boolean> => {
-      if (getStatus() !== 'idle') return false;
+      const liveDictationNow = liveDictationRef.current;
+      if (getStatus() === 'idle' && !liveRef.current && liveDictationNow?.writingToFile === false) {
+        const status = liveDictationNow.status;
+        if (status === 'starting' || status === 'listening' || status === 'paused') {
+          // Live dictation is running: it writes here now, instead of a recording of this file's own.
+          setError('');
+          setSaved(false);
+          previousRoutesRef.current.clear();
+          targetRef.current = nextTarget;
+          liveRef.current = true;
+          const accepted = liveDictationNow.writeToFile({
+            onPartial: (text) => {
+              const currentTarget = targetRef.current;
+              if (currentTarget) setFileDictationPreview(fileDictationTargetKey(currentTarget), text);
+              setPreview(text);
+            },
+            onLine: appendThought,
+            onEnded: endLiveTarget,
+          });
+          if (!accepted) {
+            liveRef.current = false;
+            targetRef.current = null;
+            return false;
+          }
+          setLive(true);
+          setLiveStartedAt(Date.now());
+          setTarget(nextTarget);
+          lastTargetRef.current = nextTarget;
+          setLastTarget(nextTarget);
+          return true;
+        }
+      }
+      if (getStatus() !== 'idle' || liveRef.current) return false;
       setError('');
       setSaved(false);
       previousRoutesRef.current.clear();
@@ -148,6 +239,11 @@ export function FileDictationProvider({ children }: { children: React.ReactNode 
   );
 
   const finish = React.useCallback(async () => {
+    if (liveRef.current) {
+      // Live dictation goes on, back in the chat composer.
+      await liveDictationRef.current?.stopWritingToFile();
+      return;
+    }
     await stopVoice();
     if (getStatus() !== 'idle') return;
     targetRef.current = null;
@@ -167,7 +263,7 @@ export function FileDictationProvider({ children }: { children: React.ReactNode 
   }, []);
 
   const toggle = React.useCallback(async (): Promise<boolean> => {
-    if (getStatus() !== 'idle') {
+    if (getStatus() !== 'idle' || liveRef.current) {
       await finish();
       return true;
     }
@@ -188,6 +284,8 @@ export function FileDictationProvider({ children }: { children: React.ReactNode 
       if (currentTarget && fileDictationTargetKey(currentTarget) === fromKey) {
         const nextTarget = { ...currentTarget, path: to.path, name: to.name };
         previousRoutesRef.current.add(fromKey);
+        // The thought in progress shows in the saved file's editor from now on.
+        setFileDictationPreview(fromKey, '');
         targetRef.current = nextTarget;
         setTarget(nextTarget);
       }
@@ -200,11 +298,28 @@ export function FileDictationProvider({ children }: { children: React.ReactNode 
     [],
   );
 
+  // Live dictation has no recording of the file's own: its time counts from when it turned to the file.
+  React.useEffect(() => {
+    if (!live) return;
+    setLiveNow(Date.now());
+    const timer = setInterval(() => setLiveNow(Date.now()), 1_000);
+    return () => clearInterval(timer);
+  }, [live]);
+  const togglePauseEither = React.useCallback(async () => {
+    if (liveRef.current) {
+      liveDictationRef.current?.togglePause();
+      return;
+    }
+    await togglePause();
+  }, [togglePause]);
+
   const value = React.useMemo<FileDictationContextValue>(
     () => ({
-      status,
-      pendingCount,
-      durationMillis,
+      status: live ? liveFileStatus(liveStatus) : status,
+      pendingCount: live ? 0 : pendingCount,
+      durationMillis: live ? Math.max(0, liveNow - liveStartedAt) : durationMillis,
+      live,
+      preview,
       saving,
       saved,
       error,
@@ -215,7 +330,7 @@ export function FileDictationProvider({ children }: { children: React.ReactNode 
       start,
       toggle,
       finish,
-      togglePause,
+      togglePause: togglePauseEither,
       toggleTimestamps,
       openTarget,
       retarget,
@@ -237,7 +352,12 @@ export function FileDictationProvider({ children }: { children: React.ReactNode 
       durationMillis,
       pendingCount,
       status,
-      togglePause,
+      togglePauseEither,
+      live,
+      liveNow,
+      liveStartedAt,
+      liveStatus,
+      preview,
     ],
   );
 
