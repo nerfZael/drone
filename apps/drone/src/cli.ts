@@ -47,6 +47,7 @@ import {
   resolveHubHeapDiagnosticNodeArgs,
   waitForDetachedHubState,
 } from './hub/hub-launch';
+import { superviseHub } from './hub/hub-supervisor';
 import { readRawBody } from './hub/hub-http';
 import { proxyDroneHubEventStream } from './hub/event-stream-proxy';
 import {
@@ -887,6 +888,7 @@ type HubState = {
   logPath: string;
   buildId?: string | null;
   launchEnv?: HubLaunchEnvSnapshot | null;
+  supervisorPid?: number | null;
 };
 
 let cliBuildIdPromise: Promise<string> | null = null;
@@ -1052,7 +1054,11 @@ async function readHubState(rootDir?: string): Promise<HubState | null> {
       : null;
     const launchEnv = parseHubLaunchEnvSnapshot(parsed.launchEnv);
     const containerMcp = parseHubContainerMcpState(parsed.containerMcp);
-    return { version: 1, pid, apiHost, apiPort, uiPort, containerMcp, startedAt, logPath, buildId, launchEnv };
+    const supervisorPid = Number(parsed.supervisorPid);
+    return {
+      version: 1, pid, apiHost, apiPort, uiPort, containerMcp, startedAt, logPath, buildId, launchEnv,
+      ...(Number.isSafeInteger(supervisorPid) && supervisorPid > 0 ? { supervisorPid } : {}),
+    };
   } catch {
     return null;
   }
@@ -1983,6 +1989,76 @@ async function cleanupLegacyRemoteHubForCli(): Promise<void> {
   }
 }
 
+/** Set by `hub supervise` for the Hub it runs, so that Hub can name its supervisor in the state file. */
+function hubSupervisorPid(): number | null {
+  const pid = Number(process.env.DRONE_HUB_SUPERVISOR_PID);
+  return Number.isSafeInteger(pid) && pid > 0 && pid === process.ppid ? pid : null;
+}
+
+/** Ends a Hub's supervisor first, so stopping the Hub is not mistaken for a crash and restarted. */
+async function stopHubSupervisor(state: HubState | null): Promise<void> {
+  const pid = state?.supervisorPid;
+  if (!pid || !pidIsRunning(pid)) return;
+  try {
+    process.kill(pid, 'SIGTERM');
+  } catch {
+    return;
+  }
+  // It exits once its Hub does. A Hub that is already gone leaves it waiting out a restart backoff.
+  if (pidIsRunning(state.pid) || await waitForPidExit(pid, 1_000)) return;
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch {
+    // ignore
+  }
+}
+
+/** Runs `hub run` with the given arguments, starting it again when it crashes after becoming ready. */
+async function hubSupervise(runArgs: string[]): Promise<void> {
+  const launch = resolveDetachedCliLaunchSpec({ cliFilename: __filename });
+  const heapDiagnosticArgs = resolveHubHeapDiagnosticNodeArgs({
+    enabledRaw: process.env.DRONE_HUB_HEAP_DIAGNOSTICS,
+    diagnosticDir: droneDir(),
+  });
+  let stopping = false;
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(signal, () => { stopping = true; });
+  const code = await superviseHub({
+    spawnHub: () => {
+      // Its own process group, as `hub stop` ends the Hub's whole group (UI dev server included).
+      const child = spawn(launch.command, [...heapDiagnosticArgs, ...launch.args, 'hub', 'run', ...runArgs], {
+        detached: true,
+        stdio: ['ignore', 'inherit', 'inherit'],
+        env: { ...process.env, DRONE_HUB_SUPERVISOR_PID: String(process.pid) },
+      });
+      const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) => {
+        child.once('exit', (exitCode, signal) => resolve({ code: exitCode, signal }));
+        child.once('error', () => resolve({ code: 1, signal: null }));
+      });
+      return { pid: child.pid ?? -1, exited };
+    },
+    isReady: async (pid) => (await readHubState())?.pid === pid,
+    cleanUp: async (pid) => {
+      try {
+        process.kill(-pid, 'SIGTERM');
+      } catch {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 2_000));
+      try {
+        process.kill(-pid, 'SIGKILL');
+      } catch {
+        // already gone
+      }
+    },
+    log: (message, details) => {
+      // eslint-disable-next-line no-console
+      console.warn(`[DroneHub] hub supervisor: ${message}`, { at: new Date().toISOString(), supervisorPid: process.pid, ...details });
+    },
+    stopping: () => stopping,
+  });
+  process.exit(code);
+}
+
 async function hubRun(options: any) {
   const uiPortRaw = Number(options.port);
   const uiPort = uiPortRaw === 0 ? await getFreeTcpPort() : uiPortRaw;
@@ -2090,6 +2166,7 @@ async function hubRun(options: any) {
           logPath: hubLogPath(),
           buildId,
           launchEnv,
+          ...(hubSupervisorPid() ? { supervisorPid: hubSupervisorPid() } : {}),
         });
       },
     });
@@ -2258,7 +2335,8 @@ async function hubStart(options: any) {
     return;
   }
   if (cur && !pidIsRunning(cur.pid)) {
-    // stale state
+    // stale state; its supervisor may be about to start that Hub again
+    await stopHubSupervisor(cur);
     try {
       await fs.rm(hubStatePath(), { force: true });
     } catch {
@@ -2282,10 +2360,9 @@ async function hubStart(options: any) {
     const child = spawn(
       launch.command,
       [
-        ...heapDiagnosticArgs,
         ...launch.args,
         'hub',
-        'run',
+        'supervise',
         '--port',
         String(uiPort),
         '--api-port',
@@ -2323,7 +2400,7 @@ async function hubStart(options: any) {
 
     const output = {
       ok: true,
-      pid: child.pid,
+      pid: state.pid,
       apiUrl: `http://${state.apiHost}:${state.apiPort}`,
       uiUrl: `http://127.0.0.1:${state.uiPort}`,
       ...(state.containerMcp ? { containerMcpUrl: state.containerMcp.url } : {}),
@@ -2367,6 +2444,7 @@ async function hubStop(options: { json?: boolean } = {}) {
   }
 
   const pid = Number(cur.pid);
+  await stopHubSupervisor(cur);
   if (!pidIsRunning(pid)) {
     try {
       await fs.rm(hubStatePath(), { force: true });
@@ -2572,6 +2650,14 @@ hub.command('restart')
   .action(async (options) => {
     await hubStop(options);
     await hubStart(options);
+  });
+hub.command('supervise')
+  .description('Run the hub and start it again if it crashes (internal; takes the options of `hub run`)')
+  .helpOption(false)
+  .allowUnknownOption()
+  .allowExcessArguments()
+  .action(async () => {
+    await hubSupervise(process.argv.slice(process.argv.indexOf('supervise') + 1));
   });
 hub.command('run')
   .description('Run the hub in the current process (internal)')

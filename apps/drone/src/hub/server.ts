@@ -6023,7 +6023,8 @@ async function startDroneHubApiServerWithLifecycle(
     nowIso,
     resolveDrone: resolveDroneOrPendingForReadRef,
     listDrones: async () => {
-      const registry: any = await loadRegistry();
+      // Checkouts need each drone's runtime, paths and container, not its chats: the full registry took seconds.
+      const registry: any = readCanonicalDroneLifecycleModel() ?? await loadRegistry();
       return Object.entries(registry?.drones ?? {}).map(([id, drone]) => ({ id, drone }));
     },
     copyToContainer: (containerName, sourcePath, destinationPath, options) =>

@@ -68,6 +68,45 @@ test('only the owner main frame can start; duplicate starts fail; stop finalizes
   } finally { await runtime.close(); }
 });
 
+test('keeps recording while the Hub is down, and hands the stop over once it is back', async () => {
+  let handler: any;
+  const owner = { isDestroyed: () => false, webContents: { mainFrame: {} } };
+  let hub: 'up' | 'down' | 'rejects' = 'up';
+  const finished: string[] = [];
+  globalThis.fetch = (async (url) => {
+    if (hub === 'down') throw new TypeError('fetch failed');
+    if (String(url).endsWith('/create')) return Response.json({ ok: true, recording: { id: 'outage' }, directory: root });
+    if (hub === 'rejects') return Response.json({ ok: false, error: 'Recording is no longer active.' }, { status: 400 });
+    if (String(url).endsWith('/finish')) finished.push(String(url));
+    return Response.json({ ok: true });
+  }) as typeof fetch;
+  const runtime = installDesktopRecordings({ ipcMain: { handle: (_name: string, fn: any) => { handler = fn; } }, getWindow: () => owner,
+    getConnection: () => ({ apiUrl: 'http://local', apiToken: 'test' }), heartbeatMs: 20, finishRetryMs: 20 });
+  const event = { sender: owner.webContents, senderFrame: owner.webContents.mainFrame };
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 200 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 10));
+    expect(check()).toBe(true);
+  };
+  try {
+    await handler(event, 'start', {});
+    hub = 'down';
+    await until(() => runtime.status().error.includes('Still recording'));
+    expect(runtime.status().id).toBe('outage');
+    hub = 'up';
+    await until(() => runtime.status().error === '');
+    // A Hub that answers that the recording is over is not an outage.
+    hub = 'rejects';
+    await until(() => runtime.status().error.startsWith('Recording connection interrupted.'));
+    hub = 'down';
+    await handler(event, 'stop');
+    expect(await fs.readFile(path.join(root, 'stopped'), 'utf8')).toBe('yes');
+    expect(runtime.status().error).toContain('Audio is saved');
+    hub = 'up';
+    await until(() => finished.length === 1);
+    await until(() => runtime.status().error === '');
+  } finally { await runtime.close(); }
+});
+
 test('records an echo-cancelled microphone while PipeWire provides it, and unloads it on stop', async () => {
   // Registers the requested source while its stdin is open, as pw-cli keeps a loaded module.
   await fs.writeFile(path.join(root, 'pw-cli'), `#!/usr/bin/env node

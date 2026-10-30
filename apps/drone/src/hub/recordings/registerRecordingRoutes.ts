@@ -14,6 +14,8 @@ type RecordingDependencies = {
   store?: RecordingStore;
   processor?: Pick<RecordingProcessor, 'preview' | 'process' | 'reprocess'>;
   keys?: typeof recordingKeys;
+  /** When this Hub started serving recordings; tests pass an earlier time for a Hub that has been up a while. */
+  startedAt?: number;
 };
 
 export function registerRecordingRoutes(router: HubRouter, dependencies: RecordingDependencies = {}) {
@@ -24,7 +26,11 @@ export function registerRecordingRoutes(router: HubRouter, dependencies: Recordi
   const leases = new Map<string, number>();
   const mutations = new Set<string>();
   let creating = false;
-  const heartbeatOf = (recording: DesktopRecording) => leases.get(recording.id) ?? store.lastHeartbeat(recording);
+  // A desktop keeps capturing while the Hub is down and reconnects within seconds of a restart, so until it has
+  // had the chance, its recording still counts as live: a retry must not move audio that is still being written.
+  const routesStartedAt = dependencies.startedAt ?? Date.now();
+  const heartbeatOf = async (recording: DesktopRecording) =>
+    leases.get(recording.id) ?? Math.max(routesStartedAt, await store.lastHeartbeat(recording));
   const visibleState = async (recording: DesktopRecording): Promise<DesktopRecording> => {
     const receipt = recording.status === 'recording' ? await store.captureFinished(recording.id) : null;
     if (receipt) return { ...recording, ...captureDetails(receipt), status: jobs.has(recording.id) ? 'processing' : 'failed',
@@ -63,7 +69,11 @@ export function registerRecordingRoutes(router: HubRouter, dependencies: Recordi
     if (jobs.has(id)) throw new Error('This recording is still being processed.');
     const recording = await store.read(id);
     const heartbeat = await heartbeatOf(recording);
-    if (recording.status === 'recording' && !await store.captureFinished(id) && Date.now() - heartbeat < 60_000) throw new Error('Stop recording first.');
+    if (recording.status === 'recording' && !await store.captureFinished(id) && Date.now() - heartbeat < 60_000) {
+      throw new Error(heartbeat === routesStartedAt && !leases.has(id)
+        ? 'The Hub just restarted, and this recording may still be capturing on a desktop that has not reconnected yet. Try again in a minute.'
+        : 'Stop recording first.');
+    }
     return recording;
   };
   router.get('/api/recordings', async ({ json }) => {
@@ -111,7 +121,8 @@ export function registerRecordingRoutes(router: HubRouter, dependencies: Recordi
     try {
       await keys();
       for (const recording of await store.list()) {
-        if (recording.status === 'recording' && !await store.captureFinished(recording.id) && Date.now() - await heartbeatOf(recording) < 60_000) throw new Error('A desktop recording is already active.');
+        // Without the restart grace: an interrupted recording must not hold up the next one.
+        if (recording.status === 'recording' && !await store.captureFinished(recording.id) && Date.now() - (leases.get(recording.id) ?? await store.lastHeartbeat(recording)) < 60_000) throw new Error('A desktop recording is already active.');
       }
       const result = await store.create(await readJson());
       leases.set(result.recording.id, Date.now());

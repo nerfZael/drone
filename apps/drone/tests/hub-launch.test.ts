@@ -90,6 +90,20 @@ describe('waitForDetachedHubState', () => {
     expect(sleeps).toBe(2);
   });
 
+  test('accepts the state of the Hub a spawned supervisor runs', async () => {
+    const states = [{ pid: 41, supervisorPid: 7 }, { pid: 43, supervisorPid: 42 }];
+    const state = await waitForDetachedHubState({
+      expectedPid: 42,
+      readState: async () => states.shift() ?? null,
+      readProcessStatus: () => ({ exitCode: null, signalCode: null }),
+      logPath: '/tmp/hub.log',
+      maxAttempts: 3,
+      sleep: async () => {},
+    });
+
+    expect(state).toEqual({ pid: 43, supervisorPid: 42 });
+  });
+
   test('fails explicitly when startup never publishes connection state', async () => {
     await expect(
       waitForDetachedHubState({

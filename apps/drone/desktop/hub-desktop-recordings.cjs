@@ -67,20 +67,32 @@ async function startEchoCancel(microphone, sink) {
   return null;
 }
 
-function installDesktopRecordings({ ipcMain, getWindow, getConnection }) {
+const HUB_OFFLINE_ERROR = 'Drone Hub is not responding. Still recording to this computer; the recording continues normally once the Hub is back.';
+
+/** The Hub could not be reached or failed on its side, as opposed to answering that the recording is over. */
+function unreachable(error) {
+  return Object.assign(error, { unreachable: true });
+}
+
+function installDesktopRecordings({ ipcMain, getWindow, getConnection, heartbeatMs = 5000, finishRetryMs = 10_000 }) {
   let active = null;
   let busy = false;
   let lastError = '';
   let pendingFinish = null;
+  let finishRetry = null;
 
   async function request(route, body, timeout = 30_000) {
     const connection = getConnection();
-    if (!connection) throw new Error('The Hub is still starting.');
-    const response = await fetch(`${connection.apiUrl}/api/recordings${route}`, {
-      method: 'POST', headers: { authorization: `Bearer ${connection.apiToken}`, 'content-type': 'application/json' },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(timeout),
-    });
-    const result = await response.json();
+    if (!connection) throw unreachable(new Error('The Hub is still starting.'));
+    let response, result;
+    try {
+      response = await fetch(`${connection.apiUrl}/api/recordings${route}`, {
+        method: 'POST', headers: { authorization: `Bearer ${connection.apiToken}`, 'content-type': 'application/json' },
+        body: JSON.stringify(body), signal: AbortSignal.timeout(timeout),
+      });
+      result = await response.json();
+    } catch (error) { throw unreachable(error); }
+    if (response.status >= 500) throw unreachable(new Error(result?.error || `The Hub answered ${response.status}.`));
     if (!response.ok || !result.ok) throw new Error(result.error || 'Recording request failed.');
     return result;
   }
@@ -98,12 +110,22 @@ function installDesktopRecordings({ ipcMain, getWindow, getConnection }) {
   }
 
   async function flushFinish() {
+    clearTimeout(finishRetry);
+    finishRetry = null;
     if (!pendingFinish) return;
     const pending = pendingFinish;
     try {
       await request(`/${pending.id}/finish`, pending.body);
       if (pendingFinish === pending) pendingFinish = null;
-    } catch (error) { lastError = `Audio is saved, but processing could not start: ${error.message}. Open Recordings and retry.`; }
+      if (lastError.startsWith('Audio is saved, but processing could not start')) lastError = '';
+    } catch (error) {
+      lastError = `Audio is saved, but processing could not start: ${error.message}. Open Recordings and retry.`;
+      // A stop while the Hub is down hands the recording over once it is back.
+      if (error.unreachable && pendingFinish === pending) {
+        finishRetry = setTimeout(() => { if (!busy) void flushFinish(); }, finishRetryMs);
+        finishRetry.unref?.();
+      }
+    }
   }
 
   async function start(options = {}) {
@@ -166,12 +188,18 @@ function installDesktopRecordings({ ipcMain, getWindow, getConnection }) {
         void request(`/${session.id}/heartbeat`, {}, 10_000).then(() => {
           if (active === session && !session.stopping) {
             session.child.stdin.write('heartbeat\n');
-            if (lastError.startsWith('Recording connection interrupted.')) lastError = '';
+            if (lastError.startsWith('Recording connection interrupted.') || lastError === HUB_OFFLINE_ERROR) lastError = '';
           }
         }).catch(error => {
-          if (active === session && !session.stopping) lastError = `Recording connection interrupted. Capture will stop if it cannot reconnect. ${error.message}`;
+          if (active !== session || session.stopping) return;
+          // A Hub that is down or restarting cannot touch the recording's folder, so keep capturing until it is back.
+          // Only a Hub that answers, say because the recording was deleted, lets the capture lease run out.
+          if (error.unreachable) {
+            session.child.stdin.write('heartbeat\n');
+            lastError = HUB_OFFLINE_ERROR;
+          } else lastError = `Recording connection interrupted. Capture will stop if it cannot reconnect. ${error.message}`;
         }).finally(() => { heartbeatPending = false; });
-      }, 5000);
+      }, heartbeatMs);
       return status();
     } catch (error) {
       session?.echoCancel?.stop();
@@ -207,6 +235,7 @@ function installDesktopRecordings({ ipcMain, getWindow, getConnection }) {
   return { status, async close() {
     while (busy) await new Promise(resolve => setTimeout(resolve, 100));
     await stop();
+    clearTimeout(finishRetry);
   } };
 }
 

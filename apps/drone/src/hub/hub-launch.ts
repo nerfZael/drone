@@ -25,6 +25,8 @@ export function resolveHubHeapDiagnosticNodeArgs(opts: {
 
 type DetachedHubState = {
   pid: number;
+  /** The `hub supervise` process that keeps this Hub running, when there is one. */
+  supervisorPid?: number | null;
 };
 
 type DetachedProcessStatus = {
@@ -106,7 +108,8 @@ export async function waitForDetachedHubState<TState extends DetachedHubState>(
 
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const state = await opts.readState();
-    if (state?.pid === opts.expectedPid) return state;
+    // A supervised start spawns the supervisor, and the Hub it runs names it.
+    if (state && (state.pid === opts.expectedPid || state.supervisorPid === opts.expectedPid)) return state;
 
     const processStatus = opts.readProcessStatus();
     if (processStatus.error) {

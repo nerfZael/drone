@@ -66,6 +66,7 @@ export type HubState = {
   logPath: string;
   buildId: string | null;
   launchEnv: HubLaunchEnvSnapshot | null;
+  supervisorPid?: number | null;
 };
 
 export type HubStateSync = {
@@ -184,10 +185,16 @@ async function readHubState(rootDir?: string): Promise<HubState | null> {
       logPath: typeof parsed.logPath === 'string' ? parsed.logPath : path.join(droneDir(rootDir), 'hub.log'),
       buildId: typeof parsed.buildId === 'string' && parsed.buildId.trim() ? parsed.buildId.trim() : null,
       launchEnv: parsed.launchEnv ?? null,
+      supervisorPid: parseSupervisorPid(parsed.supervisorPid),
     };
   } catch {
     return null;
   }
+}
+
+function parseSupervisorPid(raw: unknown): number | null {
+  const pid = Number(raw);
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
 }
 
 function parseHubContainerMcpState(raw: unknown): HubState['containerMcp'] {

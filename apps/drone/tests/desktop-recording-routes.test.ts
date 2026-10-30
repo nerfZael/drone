@@ -76,6 +76,24 @@ test('recovery after a desktop crash keeps an interruption notice in the complet
   expect(await fs.readFile(path.join(await store.directory(recording.id), 'transcript.md'), 'utf8')).toContain('final audio segment may be missing');
 });
 
+test('right after a Hub restart, a recording whose desktop has not reconnected yet stays live; a new one can still start', async () => {
+  const { recording, directory } = await store.create({});
+  const stale = new Date(Date.now() - 10 * 60_000);
+  await fs.utimes(path.join(directory, 'capture-heartbeat'), stale, stale);
+  const call = routes({ preview: async () => {}, process: async () => { throw new Error('unexpected processing'); }, startedAt: Date.now() });
+  expect((await call('GET /api/recordings/:id', recording.id)).body.recording.status).toBe('recording');
+  const retry = await call('POST /api/recordings/:id/action', recording.id, { action: 'retry' });
+  expect(retry.status).toBe(400);
+  expect(retry.body.error).toContain('may still be capturing');
+  // The desktop reconnects and carries on.
+  expect((await call('POST /api/recordings/:id/heartbeat', recording.id)).status).toBe(200);
+  expect((await store.read(recording.id)).status).toBe('recording');
+  // An interrupted recording does not hold up the next one.
+  await fs.utimes(path.join(directory, 'capture-heartbeat'), stale, stale);
+  const fresh = routes({ preview: async () => {}, process: async () => {}, startedAt: Date.now() });
+  expect((await fresh('POST /api/recordings/create', '', {})).status).toBe(200);
+});
+
 type Processor = { preview(recording: DesktopRecording): Promise<void>; process(recording: DesktopRecording): Promise<void>; reprocess?(recording: DesktopRecording): Promise<void> };
 async function completed(audioFiles = ['microphone.flac', 'system.flac']) {
   const { recording } = await store.create({ keepAudio: true });
@@ -160,10 +178,10 @@ test('playback serves byte ranges so the player can seek', async () => {
   expect((await call('GET /api/recordings/:id/playback', (await completed([])).id, {}, {})).status).toBe(404);
 });
 
-function routes({ reprocess = async () => { throw new Error('unexpected reprocess'); }, ...processor }: Processor) {
+function routes({ reprocess = async () => { throw new Error('unexpected reprocess'); }, startedAt = Date.now() - 3_600_000, ...processor }: Processor & { startedAt?: number }) {
   const handlers = new Map<string, HubRouteHandler>();
   const router = { get: (route: string, handler: HubRouteHandler) => handlers.set(`GET ${route}`, handler), post: (route: string, handler: HubRouteHandler) => handlers.set(`POST ${route}`, handler) };
-  registerRecordingRoutes(router as unknown as HubRouter, { store, processor: { ...processor, reprocess }, keys: async () => ({ microphone: 'test', system: 'test' }) });
+  registerRecordingRoutes(router as unknown as HubRouter, { store, processor: { ...processor, reprocess }, keys: async () => ({ microphone: 'test', system: 'test' }), startedAt });
   return async (route: string, id: string, body: unknown = {}, headers: Record<string, string> = {}) => {
     let result: { status: number; body: any; headers: Record<string, any>; bytes: Buffer } = { status: 0, body: null, headers: {}, bytes: Buffer.alloc(0) };
     const res = Object.assign(new PassThrough(), { headersSent: false, writeHead(status: number, written: Record<string, any> = {}) {
