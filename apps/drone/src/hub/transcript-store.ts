@@ -705,6 +705,38 @@ export const CHAT_STORE_MIGRATIONS: readonly HubDatabaseMigration[] = [
       `);
     },
   },
+  {
+    version: 15,
+    name: 'index archived chat identities',
+    migrate(connection) {
+      // Archived chats keep their whole transcript (megabytes each); reading their ids from chat_json blocked
+      // every chat-home file listing for most of a second.
+      connection.exec(`
+        CREATE TABLE canonical_archived_chat_ids (
+          drone_id TEXT NOT NULL,
+          chat_name TEXT NOT NULL,
+          chat_id TEXT,
+          PRIMARY KEY (drone_id, chat_name)
+        );
+        CREATE INDEX idx_canonical_archived_chat_ids_chat ON canonical_archived_chat_ids (chat_id);
+        INSERT INTO canonical_archived_chat_ids (drone_id, chat_name, chat_id)
+          SELECT drone_id, chat_name, CASE WHEN json_valid(chat_json) THEN json_extract(chat_json, '$.id') END
+          FROM canonical_archived_chats;
+        CREATE TRIGGER canonical_archived_chat_ids_insert AFTER INSERT ON canonical_archived_chats BEGIN
+          INSERT OR REPLACE INTO canonical_archived_chat_ids (drone_id, chat_name, chat_id)
+          VALUES (NEW.drone_id, NEW.chat_name, CASE WHEN json_valid(NEW.chat_json) THEN json_extract(NEW.chat_json, '$.id') END);
+        END;
+        CREATE TRIGGER canonical_archived_chat_ids_update AFTER UPDATE ON canonical_archived_chats BEGIN
+          DELETE FROM canonical_archived_chat_ids WHERE drone_id = OLD.drone_id AND chat_name = OLD.chat_name;
+          INSERT OR REPLACE INTO canonical_archived_chat_ids (drone_id, chat_name, chat_id)
+          VALUES (NEW.drone_id, NEW.chat_name, CASE WHEN json_valid(NEW.chat_json) THEN json_extract(NEW.chat_json, '$.id') END);
+        END;
+        CREATE TRIGGER canonical_archived_chat_ids_delete AFTER DELETE ON canonical_archived_chats BEGIN
+          DELETE FROM canonical_archived_chat_ids WHERE drone_id = OLD.drone_id AND chat_name = OLD.chat_name;
+        END;
+      `);
+    },
+  },
 ];
 
 function createActiveChatMessageSearch(connection: HubDatabaseConnection, includeNative = false): void {
@@ -1490,7 +1522,7 @@ export class ChatTranscriptRepository {
       if (this.chatRow(connection, opts.droneId, opts.chatName)) throw new Error(`chat already exists: ${opts.chatName}`);
       if (opts.chatId && (
         connection.prepare(`SELECT 1 FROM canonical_chats WHERE trim(json_extract(metadata_json, '$.id')) = ?`).get(opts.chatId)
-        || connection.prepare(`SELECT 1 FROM canonical_archived_chats WHERE json_extract(chat_json, '$.id') = ?`).get(opts.chatId)
+        || connection.prepare(`SELECT 1 FROM canonical_archived_chat_ids WHERE chat_id = ?`).get(opts.chatId)
       )) {
         throw new Error(`chat id already exists: ${opts.chatId}`);
       }
@@ -1776,8 +1808,8 @@ export class ChatTranscriptRepository {
       const rows = connection.prepare(`SELECT drone_id, chat_name, json_extract(metadata_json, '$.id') AS chat_id, 0 AS archived
         FROM canonical_chats
         UNION ALL
-        SELECT drone_id, chat_name, json_extract(chat_json, '$.id') AS chat_id, 1 AS archived
-        FROM canonical_archived_chats`).all() as Array<{
+        SELECT drone_id, chat_name, chat_id, 1 AS archived
+        FROM canonical_archived_chat_ids`).all() as Array<{
         drone_id: string;
         chat_name: string;
         chat_id: string | null;
@@ -1996,8 +2028,7 @@ export class ChatTranscriptRepository {
             `SELECT json_extract(metadata_json, '$.id') AS chat_id
              FROM canonical_chats WHERE drone_id = ?
              UNION
-             SELECT json_extract(chat_json, '$.id') AS chat_id
-             FROM canonical_archived_chats WHERE drone_id = ?`,
+             SELECT chat_id FROM canonical_archived_chat_ids WHERE drone_id = ?`,
           )
           .all(opts.droneId, opts.droneId) as Array<{ chat_id: string | null }>
       )

@@ -66,6 +66,11 @@ export type CanonicalActiveDroneReadModel = {
 };
 
 const RECENT_TURNS_PER_CHAT = 60;
+/**
+ * Idle status reads only the latest message, which comes from the newest turns (a few, in case an older turn finished
+ * last). Notifications re-read every chat of a changed drone, so 60 parsed turns per chat added up to seconds.
+ */
+const IDLE_STATUS_TURNS_PER_CHAT = 3;
 
 function measureRows<T>(
   name: CanonicalReadModelPhase['name'],
@@ -325,9 +330,9 @@ export function readCanonicalActiveDroneModel(
  * Builds the bounded single-chat view used by subscription change detection.
  *
  * A subscription only needs one chat's timeline, so rebuilding every drone and
- * parsing every recent turn once per polling tick is pure overhead. Keep the
- * same per-chat turn and unresolved-prompt bounds as the fleet-wide active
- * model so idle/latest-message behavior remains identical.
+ * parsing every recent turn once per polling tick is pure overhead. Unresolved
+ * prompts keep the fleet-wide bound; turns are only the newest few, which hold the
+ * latest message (prompts with a turn row are never unresolved, whatever turns load).
  */
 export function readCanonicalChatActivityModel(
   droneIdRaw: string,
@@ -389,7 +394,7 @@ export function readCanonicalChatActivityModel(
           ${turnProjectionJoin}
           ORDER BY COALESCE(turns.prompt_at,turns.at),turns.completed_at,turns.ordinal,turns.turn_id`,
         )
-        .all(droneId, chatName, RECENT_TURNS_PER_CHAT, droneId, chatName) as TurnRow[];
+        .all(droneId, chatName, IDLE_STATUS_TURNS_PER_CHAT, droneId, chatName) as TurnRow[];
       for (const row of turnRows) chat.turns.push(parseObject(row.turn_json));
     }
 

@@ -2858,8 +2858,8 @@ function attachReviewMetadataToPullEntries<T extends { path: string; originalPat
 function clearGithubPullRequestListCache(repoRootRaw: string): void {
   const repoRoot = String(repoRootRaw ?? '').trim();
   if (!repoRoot) return;
-  for (const key of githubPullRequestListCache.keys()) {
-    if (key.startsWith(`${repoRoot}\u0000`)) githubPullRequestListCache.delete(key);
+  for (const [key, entry] of githubPullRequestListCache) {
+    if (key.startsWith(`${repoRoot}\u0000`) || entry?.payload?.repoRoot === repoRoot) githubPullRequestListCache.delete(key);
   }
 }
 

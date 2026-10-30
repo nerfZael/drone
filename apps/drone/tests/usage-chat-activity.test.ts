@@ -1,4 +1,7 @@
 import { expect, test } from 'bun:test';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { UsageStore } from '../src/hub/usage/UsageStore';
 
 const observation = (id: string, input: number) => ({ id, input, output: 10, cacheRead: 0, cacheWrite: 0, reasoning: null,
@@ -28,4 +31,23 @@ test('chat activity sums cost per chat by its current name and reports running w
     expect(rows[0].lastEndedAt).not.toBeNull();
     expect(store.chatActivity({ droneId: 'elsewhere' })).toEqual([]);
   } finally { store.close(); }
+});
+
+test('chat activity follows usage recorded after it was read, here and by another connection', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'usage-chat-activity-'));
+  const file = path.join(dir, 'usage.sqlite');
+  const store = new UsageStore(file);
+  const other = new UsageStore(file);
+  try {
+    const run = { id: 'run', chatId: 'c1', droneId: 'd1', chatName: 'plan', agent: 'codex', startedAt: store.trackingSince, status: 'running' };
+    store.record(run, [observation('a', 90)]);
+    const tokens = () => store.chatActivity({ droneId: 'd1' }).map((row) => row.tokens);
+    expect(tokens()).toEqual([100]);
+    store.record({ ...run, status: 'completed' }, [observation('a', 90), observation('b', 40)]);
+    expect(tokens()).toEqual([150]);
+    store.record({ ...run, status: 'completed' }, [observation('b', 40)]);
+    expect(tokens()).toEqual([50]);
+    other.record({ ...run, id: 'later' }, [observation('c', 0)]);
+    expect(tokens()).toEqual([60]);
+  } finally { other.close(); store.close(); rmSync(dir, { recursive: true, force: true }); }
 });

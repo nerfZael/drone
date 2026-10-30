@@ -1594,6 +1594,13 @@ function createRepositoryOperationServiceHandler(
 
         let repoRoot = '';
         try {
+          // The header polls this for every open drone; a fresh list needs no `git rev-parse` process either.
+          const pathCacheKey = `path:${repoPathRaw}\u0000${state}`;
+          const byPath = githubPullRequestListCache.get(pathCacheKey);
+          if (byPath && Date.now() - byPath.atMs < GITHUB_PULL_REQUEST_LIST_CACHE_TTL_MS) {
+            json(res, 200, { ok: true, id: droneId, name: droneName, ...byPath.payload });
+            return;
+          }
           repoRoot = await gitTopLevel(repoPathRaw);
           const cacheKey = `${repoRoot}\u0000${state}`;
           const now = Date.now();
@@ -1615,6 +1622,7 @@ function createRepositoryOperationServiceHandler(
             if (githubPullRequestListCache.size > 400) githubPullRequestListCache.clear();
             githubPullRequestListCache.set(cacheKey, { atMs: now, payload });
           }
+          githubPullRequestListCache.set(pathCacheKey, githubPullRequestListCache.get(cacheKey) ?? { atMs: now, payload });
 
           json(res, 200, {
             ok: true,

@@ -31,9 +31,20 @@ export type ChatActivity = {
   lastEndedAt: string | null;
 };
 
+const OBSERVATION_TOTALS_SQL = `SELECT execution_id, SUM(COALESCE(estimated_cost, reported_cost)) AS cost,
+  SUM(COALESCE(input,0)+COALESCE(output,0)+COALESCE(cache_read,0)+COALESCE(cache_write,0)) AS tokens,
+  COUNT(CASE WHEN estimated_cost IS NULL AND reported_cost IS NULL THEN 1 END) AS unpriced,
+  COUNT(CASE WHEN json_extract(data_json,'$.costSource')='reported' OR (estimated_cost IS NULL AND reported_cost IS NOT NULL) THEN 1 END) AS reported
+  FROM observations`;
+
 export class UsageStore {
   private readonly db: import('better-sqlite3').Database;
   readonly trackingSince: string;
+  /**
+   * Per execution, its observations summed (temp.observation_totals), for chatActivity: summing all of them on each
+   * canvas poll took most of a second. Executions this store records go stale; another connection's commit drops all.
+   */
+  private observationTotals: { dataVersion: number; stale: Set<string> } | null = null;
 
   constructor(databasePath = droneRootPath('usage.sqlite')) {
     this.db = openUsageDatabase(databasePath);
@@ -47,6 +58,7 @@ export class UsageStore {
 
   record(execution: UsageExecution, observations: UsageObservation[], replace = true): void {
     if (!Number.isFinite(Date.parse(execution.startedAt)) || execution.startedAt < this.trackingSince) return;
+    this.observationTotals?.stale.add(execution.id);
     const cutoff = (this.db.prepare("SELECT value FROM metadata WHERE key='recovery_before'").get() as any)?.value;
     this.db.transaction(() => {
       const snapshotAt = execution.snapshotAt && Number.isFinite(Date.parse(execution.snapshotAt))
@@ -185,6 +197,7 @@ export class UsageStore {
    */
   chatActivity(filter: { droneId?: string } = {}): ChatActivity[] {
     const where = filter.droneId ? 'WHERE COALESCE(c.drone_id,e.drone_id)=?' : '';
+    this.refreshObservationTotals();
     return (this.db.prepare(`SELECT COALESCE(c.drone_id,e.drone_id) AS droneId, COALESCE(c.name,e.chat_name) AS chatName,
       COALESCE(SUM(u.cost),0) AS estimatedCost, COALESCE(SUM(u.tokens),0) AS tokens, SUM(u.unpriced) AS unpriced,
       COALESCE(SUM(u.reported),0) AS reported,
@@ -192,14 +205,31 @@ export class UsageStore {
       MIN(CASE WHEN e.status='running' AND e.purpose NOT IN ${HELPER_PURPOSES_SQL} THEN e.started_at END) AS runningSince,
       MAX(CASE WHEN e.status NOT IN ('running','queued','recovering') AND e.purpose NOT IN ${HELPER_PURPOSES_SQL} THEN e.updated_at END) AS lastEndedAt
       FROM executions e LEFT JOIN chats c ON c.id=e.chat_id
-      LEFT JOIN (SELECT execution_id, SUM(COALESCE(estimated_cost, reported_cost)) AS cost,
-        SUM(COALESCE(input,0)+COALESCE(output,0)+COALESCE(cache_read,0)+COALESCE(cache_write,0)) AS tokens,
-        COUNT(CASE WHEN estimated_cost IS NULL AND reported_cost IS NULL THEN 1 END) AS unpriced,
-        COUNT(CASE WHEN json_extract(data_json,'$.costSource')='reported' OR (estimated_cost IS NULL AND reported_cost IS NOT NULL) THEN 1 END) AS reported
-        FROM observations GROUP BY execution_id) u ON u.execution_id=e.id
+      LEFT JOIN temp.observation_totals u ON u.execution_id=e.id
       ${where}
       GROUP BY 1, 2 HAVING droneId IS NOT NULL AND chatName IS NOT NULL`).all(...(filter.droneId ? [filter.droneId] : [])) as any[])
       .map((row) => ({ ...row, unpriced: row.unpriced ?? 0, reported: row.reported ?? 0 }));
+  }
+
+  private refreshObservationTotals(): void {
+    const dataVersion = (this.db.prepare('PRAGMA data_version').get() as { data_version: number }).data_version;
+    const totals = this.observationTotals;
+    if (!totals || totals.dataVersion !== dataVersion) {
+      this.db.transaction(() => {
+        this.db.exec(`DROP TABLE IF EXISTS temp.observation_totals;
+          CREATE TEMP TABLE observation_totals AS ${OBSERVATION_TOTALS_SQL} GROUP BY execution_id;
+          CREATE UNIQUE INDEX temp.observation_totals_execution ON observation_totals(execution_id);`);
+      })();
+      this.observationTotals = { dataVersion, stale: new Set() };
+      return;
+    }
+    if (!totals.stale.size) return;
+    this.db.transaction(() => {
+      const forget = this.db.prepare('DELETE FROM temp.observation_totals WHERE execution_id=?');
+      const read = this.db.prepare(`INSERT INTO temp.observation_totals ${OBSERVATION_TOTALS_SQL} WHERE execution_id=? GROUP BY execution_id`);
+      for (const id of totals.stale) { forget.run(id); read.run(id); }
+    })();
+    totals.stale.clear();
   }
 
   /** What one helper purpose (such as asks) has cost, in one chat or across all of them. */

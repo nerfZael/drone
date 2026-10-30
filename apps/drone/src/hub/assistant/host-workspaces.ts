@@ -5,6 +5,7 @@ import path from 'node:path';
 import { hostDroneWorkspacePath } from '../../host/runtime';
 import { listCanonicalRepositories } from '../groups-repositories';
 import { loadDroneSummaryRegistry } from '../drone-summary-registry';
+import { readCanonicalDroneLifecycleModel } from '../canonical-drone-read-model';
 import { userWorkspaces, userWorkspaceTargetId } from '../user-workspaces';
 import { chatHomes, chatHomeTargetId, type ChatHome } from '../chat-homes';
 
@@ -129,7 +130,8 @@ export function buildHostWorkspaces(
 /** Resolve from the device's catalog, never from a client-supplied filesystem path. */
 export async function listHostWorkspaces(): Promise<HostWorkspace[]> {
   const [registry, repositories, added, homes] = await Promise.all([
-    loadDroneSummaryRegistry(),
+    // Folders need only each drone's runtime and paths, not its chats: this runs for every host file listing.
+    readCanonicalDroneLifecycleModel() ?? loadDroneSummaryRegistry(),
     listCanonicalRepositories(),
     userWorkspaces().available(),
     chatHomes().list(),

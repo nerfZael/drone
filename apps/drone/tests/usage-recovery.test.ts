@@ -29,6 +29,30 @@ test('Claude ASAP messages share one usage execution', () => {
   } finally { journal.close(); store.close(); }
 });
 
+test('a poll that finds the job unchanged records nothing; a changed job records again', () => {
+  const store = new UsageStore(':memory:');
+  const journal = new UsageJournal(':memory:');
+  try {
+    const record = spyOn(store, 'record');
+    const input = { droneId: 'drone', chatId: 'chat', chatName: 'default' };
+    const job = { id: 'job', kind: 'claude', state: 'running', startedAt: store.trackingSince, updatedAt: store.trackingSince,
+      claudeStream: { runId: 'run' }, transcript: { usage: [observation] } };
+    recordExternalUsage({ ...input, job }, journal, store);
+    recordExternalUsage({ ...input, job: { ...job } }, journal, store);
+    expect(record).toHaveBeenCalledTimes(1);
+    const later = new Date(Date.parse(store.trackingSince) + 1000).toISOString();
+    recordExternalUsage({ ...input, job: { ...job, updatedAt: later, transcript: { usage: [{ ...observation, input: 20 }] } } }, journal, store);
+    recordExternalUsage({ ...input, chatName: 'renamed', job: { ...job, updatedAt: later, transcript: { usage: [{ ...observation, input: 20 }] } } }, journal, store);
+    expect(record).toHaveBeenCalledTimes(3);
+    expect(store.analytics().totals.total).toBe(30);
+    // A snapshot with no timestamp is always recorded.
+    const { updatedAt: _updatedAt, ...untimed } = job;
+    recordExternalUsage({ ...input, job: untimed }, journal, store);
+    recordExternalUsage({ ...input, job: untimed }, journal, store);
+    expect(record).toHaveBeenCalledTimes(5);
+  } finally { journal.close(); store.close(); }
+});
+
 test('each turn of a long-lived Claude run keeps its own usage', () => {
   const store = new UsageStore(':memory:');
   const journal = new UsageJournal(':memory:');

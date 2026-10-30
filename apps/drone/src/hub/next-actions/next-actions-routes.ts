@@ -1,4 +1,5 @@
 import { loadRegistry } from '../../host/registry';
+import { readCanonicalDroneLifecycleModel } from '../canonical-drone-read-model';
 import { errorMessage } from '../hub-http';
 import type { HubRouter } from '../hub-router';
 import { readChatMetadataFromStore } from '../transcript-store';
@@ -22,7 +23,8 @@ function chatIdFor(droneId: string, chatName: string): string | undefined {
 /** The settings plus what Next actions has cost: in total, and per chat with drone names for display. */
 async function settingsWithCosts() {
   const usage = getUsageStore();
-  const drones = (await loadRegistry().catch(() => null))?.drones ?? {};
+  // Only names are needed; the full registry projection carries every transcript and took seconds.
+  const drones = (readCanonicalDroneLifecycleModel() ?? await loadRegistry().catch(() => null))?.drones ?? {};
   return {
     ...await nextActionsSettingsResponse(),
     totalCost: usage.purposeCost(NEXT_ACTIONS_USAGE_PURPOSE),
