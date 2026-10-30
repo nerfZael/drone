@@ -1,10 +1,13 @@
+import React from 'react';
 import { UiToolbarButton, UiToolbarIconButton } from '../../ui/components';
 import { IconClock } from '../app/icons';
 import { formatChatVoiceDuration } from '../chat/use-chat-voice-recorder';
 import {
   fileDictationStatusLabel,
+  fileDictationTargetKey,
   useFileDictation,
 } from './FileDictationContext';
+import { fileDictationPreview, subscribeFileDictationPreview } from './file-dictation-preview';
 import { FileDictationIcon } from './FileDictationIcon';
 
 function PauseIcon({ resume }: { resume: boolean }) {
@@ -25,6 +28,18 @@ function FinishIcon() {
     <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
       <rect x="2.5" y="2.5" width="11" height="11" rx="1.5" />
     </svg>
+  );
+}
+
+/** The thought being spoken, before it becomes the file's next line; only this re-renders as words arrive. */
+function LiveFileDictationPreview({ previewKey }: { previewKey: string }) {
+  const read = React.useCallback(() => fileDictationPreview(previewKey), [previewKey]);
+  const preview = React.useSyncExternalStore(subscribeFileDictationPreview, read, read);
+  if (!preview) return null;
+  return (
+    <div className="mt-1.5 line-clamp-3 text-11 italic text-[var(--fg-secondary)]" aria-live="polite">
+      {preview}
+    </div>
   );
 }
 
@@ -67,12 +82,7 @@ export function FileDictationSidebarIndicator() {
           </button>
         </div>
       </div>
-      {dictation.live && dictation.preview ? (
-        // The thought being spoken, before it becomes the file's next line.
-        <div className="mt-1.5 line-clamp-3 text-11 italic text-[var(--fg-secondary)]" aria-live="polite">
-          {dictation.preview}
-        </div>
-      ) : null}
+      {dictation.live ? <LiveFileDictationPreview previewKey={fileDictationTargetKey(target)} /> : null}
       <div className="mt-1.5 flex items-center justify-between gap-2 text-10 text-[var(--muted)]">
         <span className="min-w-0 truncate" title={dictation.error || status}>
           {dictation.error || status}

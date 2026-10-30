@@ -512,6 +512,10 @@ export function ChatInput({
       // Writing into a file: this composer receives nothing, though it can still show what waits to be sent.
       !liveDictation.writingToFile,
   );
+  // Its status row shows while it is the target or has sends waiting for other chats; the row needs the unfolded composer.
+  const liveDictationStatusShown = Boolean(
+    liveDictation && (liveDictationTargeted || (ownsActiveComposer && liveDictation.pendingSends.length > 0)),
+  );
 
   const attachmentsOn = attachmentsEnabled !== false;
   const uploadsFiles = Boolean(uploadAttachmentFile);
@@ -811,7 +815,7 @@ export function ChatInput({
     Boolean(composerContext) ||
     referenceTiles.length > 0 ||
     Boolean(promptError || attachmentError) ||
-    liveDictationTargeted ||
+    liveDictationStatusShown ||
     continuousVoiceActive;
   // On the folded line the agent and model picker sits beside the text. The placeholder keeps room for all of
   // itself and a gap before the picker: the picker gives way first, and a composer sized to its content grows.
@@ -2090,7 +2094,7 @@ export function ChatInput({
                       {continuousVoiceDuration}
                     </span>
                   </>
-                ) : liveDictation && (liveDictationTargeted || (ownsActiveComposer && liveDictation.pendingSends.length > 0)) ? (
+                ) : liveDictation && liveDictationStatusShown ? (
                   <LiveDictationComposerStatus
                     pendingSends={liveDictation.pendingSends}
                     onReturnToPendingSend={liveDictation.returnToPendingSend}

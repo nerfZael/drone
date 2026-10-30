@@ -35,8 +35,6 @@ type FileDictationContextValue = {
   target: FileDictationTarget | null;
   /** True while running live dictation writes into the target instead of a recording of its own. */
   live: boolean;
-  /** Live dictation's thought in progress, before it becomes a line. */
-  preview: string;
   /** The file the toggle shortcut resumes into, once a dictation has started. */
   lastTarget: Pick<FileDictationTarget, 'droneId' | 'path' | 'name'> | null;
   timestampsEnabled: boolean;
@@ -72,7 +70,8 @@ export function FileDictationProvider({ children }: { children: React.ReactNode 
   liveDictationRef.current = liveDictation;
   const [live, setLive] = React.useState(false);
   const liveRef = React.useRef(false);
-  const [preview, setPreview] = React.useState('');
+  /** Lines live dictation could not save yet: they go with the next one, and are never dropped silently. */
+  const unsavedLinesRef = React.useRef<string[]>([]);
   const [liveStartedAt, setLiveStartedAt] = React.useState(0);
   const [liveNow, setLiveNow] = React.useState(0);
   const lineQueueRef = React.useRef<Promise<void>>(Promise.resolve());
@@ -153,34 +152,60 @@ export function FileDictationProvider({ children }: { children: React.ReactNode 
     microphoneOwner: 'file-dictation',
   });
 
-  /** A dictated thought becomes the file's next line, after the ones before it. */
-  const appendThought = React.useCallback((text: string) => {
-    const line = formatFileDictationLine(text, timestampsEnabledRef.current ? new Date() : null);
-    if (!line) return;
+  /**
+   * Saves the lines waiting for the live target, in order. The editor refuses while the file loads, saves or changed
+   * on disk, so a refusal is tried again; lines that still fail wait for the next thought.
+   */
+  const saveUnsavedLines = React.useCallback(() => {
     lineQueueRef.current = lineQueueRef.current.then(async () => {
       const latestTarget = targetRef.current ?? lastTargetRef.current;
-      if (!latestTarget) return;
+      if (!latestTarget || unsavedLinesRef.current.length === 0) return;
+      const lines = unsavedLinesRef.current;
+      const text = lines.join('\n');
       setSaving(true);
       try {
-        const saved = await latestTarget.appendLine({ droneId: latestTarget.droneId, path: latestTarget.path, line });
-        if (saved) setSaved(true);
-        else setError(`The dictated thought could not be saved to ${latestTarget.name}.`);
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : `The dictated thought could not be saved to ${latestTarget.name}.`);
+        for (const delay of [0, 500, 1_000, 2_000]) {
+          if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+          const saved = await latestTarget
+            .appendLine({ droneId: latestTarget.droneId, path: latestTarget.path, line: text })
+            .catch(() => false);
+          if (saved) {
+            unsavedLinesRef.current = unsavedLinesRef.current.slice(lines.length);
+            setSaved(true);
+            setError('');
+            return;
+          }
+        }
+        setError(
+          `Could not save ${lines.length === 1 ? 'a dictated thought' : `${lines.length} dictated thoughts`} to ${latestTarget.name} yet; trying again with the next one.`,
+        );
       } finally {
         setSaving(false);
       }
     });
   }, []);
 
+  /** A dictated thought becomes the file's next line, after the ones before it. */
+  const appendThought = React.useCallback((text: string) => {
+    const line = formatFileDictationLine(text, timestampsEnabledRef.current ? new Date() : null);
+    if (!line) return;
+    unsavedLinesRef.current = [...unsavedLinesRef.current, line];
+    saveUnsavedLines();
+  }, [saveUnsavedLines]);
+
   const endLiveTarget = React.useCallback(() => {
     const currentTarget = targetRef.current;
     if (currentTarget) setFileDictationPreview(fileDictationTargetKey(currentTarget), '');
     liveRef.current = false;
     setLive(false);
-    setPreview('');
     // The last line is still being saved: the target stays known to it until then, unless a new dictation took over.
     void lineQueueRef.current.then(() => {
+      const unsaved = unsavedLinesRef.current;
+      if (unsaved.length > 0) {
+        // Nothing comes after to carry them: show the words, so they can still be copied into the file.
+        unsavedLinesRef.current = [];
+        setError(`Could not save to ${currentTarget?.name ?? 'the file'}: ${unsaved.join(' / ')}`);
+      }
       if (liveRef.current || targetRef.current !== currentTarget) return;
       targetRef.current = null;
       previousRoutesRef.current.clear();
@@ -201,10 +226,10 @@ export function FileDictationProvider({ children }: { children: React.ReactNode 
           targetRef.current = nextTarget;
           liveRef.current = true;
           const accepted = liveDictationNow.writeToFile({
+            // Through the preview store, not this context: every file mic in the explorer reads the context.
             onPartial: (text) => {
               const currentTarget = targetRef.current;
               if (currentTarget) setFileDictationPreview(fileDictationTargetKey(currentTarget), text);
-              setPreview(text);
             },
             onLine: appendThought,
             onEnded: endLiveTarget,
@@ -319,7 +344,6 @@ export function FileDictationProvider({ children }: { children: React.ReactNode 
       pendingCount: live ? 0 : pendingCount,
       durationMillis: live ? Math.max(0, liveNow - liveStartedAt) : durationMillis,
       live,
-      preview,
       saving,
       saved,
       error,
@@ -357,7 +381,6 @@ export function FileDictationProvider({ children }: { children: React.ReactNode 
       liveNow,
       liveStartedAt,
       liveStatus,
-      preview,
     ],
   );
 
