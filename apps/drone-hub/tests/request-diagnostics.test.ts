@@ -83,3 +83,15 @@ test('shared JSON requests send correlation headers and preserve caller headers'
     expect(ids[0]).not.toBe(ids[1]);
   } finally { globalThis.fetch = original; }
 });
+
+test('a failed request that is not JSON reports its status and text, not a JSON error', async () => {
+  const { requestJson } = await import('../src/droneHub/http');
+  const original = globalThis.fetch;
+  let reply = () => new Response('connect ECONNREFUSED 127.0.0.1:8787', { status: 502, statusText: 'Bad Gateway' });
+  globalThis.fetch = (async () => reply()) as typeof fetch;
+  try {
+    await expect(requestJson('/api/recordings')).rejects.toThrow('502 Bad Gateway: connect ECONNREFUSED 127.0.0.1:8787');
+    reply = () => new Response('{"ok":tru', { status: 200 });
+    await expect(requestJson('/api/recordings')).rejects.toThrow('Expected JSON from /api/recordings, but response was not valid JSON.');
+  } finally { globalThis.fetch = original; }
+});

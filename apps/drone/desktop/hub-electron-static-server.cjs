@@ -285,8 +285,16 @@ async function startDesktopStaticUiServer({ staticDir, apiHost, apiPort, apiToke
         }
         fs.createReadStream(filePath).pipe(res);
       } catch (error) {
+        const message = String(error?.message || error);
+        // API callers expect JSON; an unreachable Hub (stopped, restarting or frozen) should read as that.
+        if (!res.headersSent && String(req.url || '').startsWith('/api/')) {
+          res.statusCode = 502;
+          res.setHeader('content-type', 'application/json; charset=utf-8');
+          if (!res.destroyed) res.end(JSON.stringify({ ok: false, error: `Drone Hub is not reachable: ${message}`, code: 'hub_unreachable' }));
+          return;
+        }
         if (!res.headersSent) res.statusCode = 502;
-        if (!res.destroyed) res.end(String(error?.message || error));
+        if (!res.destroyed) res.end(message);
       }
     })();
     requests.add(request);

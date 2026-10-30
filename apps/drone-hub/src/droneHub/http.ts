@@ -91,7 +91,10 @@ async function requestJsonResponse<T>(
         err.status = r.status;
         throw err;
       }
-      const err = new Error(`Expected JSON from ${url}, but response was not valid JSON.`) as Error & {
+      // A failed request's body is its error, whatever its format (a proxy that cannot reach the Hub answers in text).
+      const err = new Error(r.ok
+        ? `Expected JSON from ${url}, but response was not valid JSON.`
+        : `${r.status} ${r.statusText}${text.trim() ? `: ${text.trim().slice(0, 300)}` : ''}`) as Error & {
         status?: number;
         data?: any;
       };

@@ -182,6 +182,25 @@ test('reports an upstream disconnect during upload as a proxy error', { timeout:
   await response.text();
 });
 
+test('a Hub that is not running is reported to API callers as JSON', { timeout: 5000 }, async t => {
+  const staticDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drone-hub-down-'));
+  fs.writeFileSync(path.join(staticDir, 'index.html'), '<html></html>');
+  // A port nothing listens on: bind one, then release it.
+  const vacant = http.createServer();
+  await new Promise(resolve => vacant.listen(0, '127.0.0.1', resolve));
+  const apiPort = vacant.address().port;
+  await new Promise(resolve => vacant.close(resolve));
+  const proxy = await startDesktopStaticUiServer({ staticDir, apiHost: '127.0.0.1', apiPort, apiToken: 'down-test-token' });
+  t.after(async () => { await proxy.close(); fs.rmSync(staticDir, { recursive: true, force: true }); });
+  const response = await fetch(`${proxy.url}/api/recordings`);
+  assert.equal(response.status, 502);
+  assert.match(String(response.headers.get('content-type')), /application\/json/);
+  const body = await response.json();
+  assert.equal(body.ok, false);
+  assert.equal(body.code, 'hub_unreachable');
+  assert.match(body.error, /^Drone Hub is not reachable: /);
+});
+
 test('Electron static UI separates fetch traffic onto a CORS-protected localhost origin', async (t) => {
   const staticDir = fs.mkdtempSync(path.join(os.tmpdir(), 'drone-hub-static-'));
   fs.writeFileSync(path.join(staticDir, 'index.html'), '<!doctype html><html><head><title>Hub</title></head></html>');
