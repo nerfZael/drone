@@ -259,29 +259,55 @@ describe('ActiveComposerRegistry', () => {
       ...composer('other', { eligible: true }),
       sendMessage: (mode) => { calls.push(`send other ${mode}`); return true; },
     });
-    registry.composerLeaving('main', () => true);
+    registry.composerLeaving('main', () => null, false);
     registry.setVoiceShortcutOverride({
       toggleVoiceRecording: () => { calls.push('live stop'); return true; },
       sendMessage: (mode) => { calls.push(`live send ${mode}`); return true; },
       toggleVoiceRecordingPause: () => { calls.push('live pause'); return true; },
       discardVoiceRecording: () => { calls.push('live discard'); return true; },
-      composerLeaving: (id, send) => { calls.push(`left ${id}`); send('queue'); },
+      composerLeaving: (id, detach, keepsId) => { calls.push(`left ${id} ${keepsId}`); detach()?.send('queue'); },
     });
     expect(registry.hasVoiceShortcutOverride()).toBe(true);
     registry.toggleVoiceRecording();
     registry.sendMessage('asap');
     registry.toggleVoiceRecordingPause();
     registry.discardVoiceRecording();
-    registry.composerLeaving('main', (mode) => { calls.push(`old send ${mode}`); return true; });
+    registry.composerLeaving('main', () => ({
+      key: 'main|', label: 'main', prompt: 'hi', payload: null,
+      send: (mode) => { calls.push(`old send ${mode}`); },
+    }), false);
     // A composer that is not the active one can still be sent, e.g. the one live dictation just left.
     expect(registry.sendComposer('other', 'queue')).toBe(true);
     expect(registry.sendComposer('missing', 'queue')).toBe(false);
     registry.setVoiceShortcutOverride(null);
     registry.toggleVoiceRecording();
     expect(calls).toEqual([
-      'live stop', 'live send asap', 'live pause', 'live discard', 'left main', 'old send queue',
+      'live stop', 'live send asap', 'live pause', 'live discard', 'left main false', 'old send queue',
       'send other queue', 'record',
     ]);
+  });
+
+  test('detaches and restores a composer by id, and reports who it sends to', () => {
+    const registry = new ActiveComposerRegistry();
+    const restored: string[] = [];
+    registry.register({
+      ...composer('canvas', { eligible: true }),
+      sendKey: () => 'canvas|a,b',
+      detachDraft: () => ({ key: 'canvas|a,b', label: '2 chats', prompt: 'later', payload: null, send: () => {} }),
+      restoreDraft: (draft) => { restored.push(draft.prompt); return true; },
+    });
+    expect(registry.composerSendKey('canvas')).toBe('canvas|a,b');
+    const draft = registry.detachComposer('canvas')!;
+    expect(draft.prompt).toBe('later');
+    expect(registry.restoreComposer('canvas', draft)).toBe(true);
+    expect(restored).toEqual(['later']);
+    expect(registry.composerSendKey('missing')).toBeNull();
+    registry.register(composer('main', { eligible: true }));
+    registry.focus('main');
+    expect(registry.focusComposerBySendKey('canvas|a,b')).toBe(true);
+    expect(registry.ensureTargetId()).toBe('canvas');
+    expect(registry.focusComposerBySendKey('nobody')).toBe(false);
+    expect(registry.detachComposer('missing')).toBeNull();
   });
 
   test('a followed composer stays the target as its id changes', () => {

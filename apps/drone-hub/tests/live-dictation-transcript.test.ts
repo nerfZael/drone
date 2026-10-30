@@ -93,4 +93,18 @@ describe('LiveDictationTranscript', () => {
     transcript.delta('2', ' Page and check');
     expect(apply(transcript, '')).toBe('open the settings Page and check');
   });
+
+  test('discarding drops the current text and the rest of its phrase, then takes new speech', () => {
+    const transcript = new LiveDictationTranscript();
+    transcript.retarget('a');
+    transcript.delta('1', ' scratch');
+    const composer = apply(transcript, 'Typed');
+    expect(transcript.removeWritten(composer)).toBe('Typed');
+    transcript.discardSegment();
+    transcript.delta('1', ' that');
+    transcript.completed('1', 'scratch that');
+    expect(transcript.text()).toBe('');
+    transcript.delta('2', ' Keep this');
+    expect(apply(transcript, 'Typed')).toBe('Typed\nKeep this');
+  });
 });

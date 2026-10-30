@@ -1,4 +1,5 @@
 import { chatExecutionOrder } from './chat-execution-order';
+import { requestOpenDroneChat } from './open-drone-chat-request';
 import { chatPathRef } from './chat-identity';
 import { EarlierRequestWorkingNotice } from '../chat/ChatExecutionNotice';
 import { PendingEventsCard } from '../chat/PendingEventsCard';
@@ -2892,6 +2893,8 @@ export function SelectedDroneWorkspace({
                   resetKey={`${selectedDroneIdentity}:${selectedChat ?? ''}`}
                   draftPersistenceKey={chatDraftKey}
                   droneName={currentDrone.name}
+                  sendLabel={activeChatName}
+                  returnHere={() => requestOpenDroneChat(currentDrone.id, activeChatName)}
                   focusTargetId="primary-chat"
                   promptError={stopResponseError || promptError}
                   asksChat={currentChatIsDraft ? null : { droneId: currentDrone.id, chatName: activeChatName }}

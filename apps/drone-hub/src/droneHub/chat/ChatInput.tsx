@@ -53,7 +53,7 @@ import {
 import type { CompanionTextSnapshot } from '@drone/assistant-chat';
 import { useLiveDictation } from './LiveDictationContext';
 import { LiveDictationComposerStatus } from './LiveDictationComposerStatus';
-import { useActiveComposer } from './ActiveComposerContext';
+import { useActiveComposer, type DetachedComposerDraft } from './ActiveComposerContext';
 import { mergeDraftWithContinuousDictation } from './continuous-dictation-draft';
 import {
   companionTextareaUndoValue,
@@ -209,6 +209,10 @@ export type ChatInputProps = {
    * what it dictated to the previous recipients first.
    */
   sendScopeKey?: string;
+  /** Names who a send goes to, where live dictation shows a send waiting for them. */
+  sendLabel?: string;
+  /** Shows these recipients again, for live dictation's waiting sends. */
+  returnHere?: () => void;
   draftPersistenceKey?: string;
   droneName: string;
   draftValue?: string;
@@ -288,6 +292,8 @@ function viewedDraftText(attachment: DraftChatAttachment): ViewedAttachment {
 export function ChatInput({
   resetKey,
   sendScopeKey,
+  sendLabel,
+  returnHere,
   draftPersistenceKey,
   droneName,
   draftValue,
@@ -354,6 +360,11 @@ export function ChatInput({
     throw new Error('COMPOSER_NOT_AVAILABLE');
   });
   const sendMessageShortcutRef = React.useRef<(deliveryMode?: ChatMessageDeliveryMode) => boolean>(() => false);
+  const detachDraftRef = React.useRef<() => DetachedComposerDraft | null>(() => null);
+  const restoreDraftRef = React.useRef<(draft: DetachedComposerDraft) => boolean>(() => false);
+  const sendKey = `${resetKey}|${sendScopeKey ?? ''}`;
+  const sendKeyRef = React.useRef(sendKey);
+  sendKeyRef.current = sendKey;
   const sendRecordingInClonedChatRef = React.useRef<() => boolean>(() => false);
   const sendRecordingInSideChatRef = React.useRef<(kind: SideChatKind) => boolean>(() => false);
   const toggleVoiceRecordingShortcutRef = React.useRef<() => boolean>(() => false);
@@ -455,6 +466,9 @@ export function ChatInput({
       toggleVoiceRecordingPause: () => toggleVoiceRecordingPauseShortcutRef.current(),
       discardVoiceRecording: () => discardVoiceRecordingShortcutRef.current(),
       clearComposer: () => clearComposerShortcutRef.current(),
+      sendKey: () => sendKeyRef.current,
+      detachDraft: () => detachDraftRef.current(),
+      restoreDraft: (draft) => restoreDraftRef.current(draft),
     });
   }, [
     activeComposerTargetId,
@@ -463,16 +477,31 @@ export function ChatInput({
     composerLocked,
     activeComposer.registerComposer,
   ]);
-  // What this composer would send right now, as of its last render. When it switches to another chat or closes,
-  // live dictation sends what it dictated here first, with the chat it was dictated for.
-  const committedSendRef = React.useRef<(deliveryMode?: ChatMessageDeliveryMode) => boolean>(() => false);
+  // What this composer holds, as of its last render, for the recipients it had then. When it switches to other
+  // recipients or closes, live dictation takes what it dictated here, to send to them later.
+  const committedDetachRef = React.useRef<() => DetachedComposerDraft | null>(() => null);
+  const currentTargetIdRef = React.useRef(activeComposerTargetId);
+  currentTargetIdRef.current = activeComposerTargetId;
+  // Declared before the leave effect, so on unmount its cleanup runs first and the leave knows the composer closes.
+  const unmountingRef = React.useRef(false);
   React.useLayoutEffect(() => {
-    committedSendRef.current = sendMessageShortcutRef.current;
+    unmountingRef.current = false;
+    return () => {
+      unmountingRef.current = true;
+    };
+  }, []);
+  React.useLayoutEffect(() => {
+    committedDetachRef.current = detachDraftRef.current;
   });
   React.useLayoutEffect(() => {
     const targetId = activeComposerTargetId;
-    // Cleanups run before this render's layout effects, so the ref still holds the previous chat's send.
-    return () => activeComposer.composerLeaving(targetId, committedSendRef.current);
+    // Cleanups run before this render's layout effects, so the ref still holds the previous recipients' detach.
+    return () =>
+      activeComposer.composerLeaving(
+        targetId,
+        committedDetachRef.current,
+        !unmountingRef.current && currentTargetIdRef.current === targetId,
+      );
   }, [activeComposerTargetId, activeComposer.composerLeaving, sendScopeKey]);
   const ownsActiveComposer = activeComposer.activeComposerId === activeComposerTargetId;
   const liveDictationTargeted = Boolean(
@@ -1376,6 +1405,50 @@ export function ChatInput({
     return true;
   }
 
+  detachDraftRef.current = () => {
+    if (composerLocked || submissionDisabled || voiceRecordingActive) return null;
+    const snapshot = takeSubmissionSnapshot();
+    if (!snapshot) return null;
+    // This render's onSend and returnHere: they keep the recipients the text was for, whatever shows later.
+    const submit = onSend;
+    const showRecipients = returnHere;
+    const key = sendKey;
+    const registry = activeComposer;
+    return {
+      // This render's key, not the ref: leaving runs after the next render has set the ref to the new recipients.
+      key,
+      label: sendLabel?.trim() || droneName,
+      prompt: snapshot.prompt,
+      payload: snapshot,
+      send: (deliveryMode) => {
+        void submitPromptSnapshot(snapshot, { trigger: 'keyboard', deliveryMode }, submit);
+      },
+      returnHere: showRecipients
+        ? () => {
+            showRecipients();
+            // Once they show, their composer is the target again, wherever the person clicked from. It may be a new
+            // composer by then (the main chat's remounts per chat), so it is found by its recipients.
+            let tries = 0;
+            const focusWhenBack = () => {
+              if (registry.focusComposerBySendKey(key) || ++tries > 20) return;
+              window.setTimeout(focusWhenBack, 50);
+            };
+            window.setTimeout(focusWhenBack, 0);
+          }
+        : undefined,
+    };
+  };
+
+  restoreDraftRef.current = (draft) => {
+    if (composerLocked) return false;
+    const snapshot = draft.payload as ChatSubmissionSnapshot;
+    const current = draftRef.current.trimEnd();
+    const prompt = snapshot.prompt;
+    setDraft(current && prompt ? `${current}\n${prompt}` : current || prompt);
+    if (snapshot.attachments.length > 0) setComposerAttachments((previous) => [...previous, ...snapshot.attachments]);
+    return true;
+  };
+
   sendMessageShortcutRef.current = (deliveryMode = DEFAULT_CHAT_MESSAGE_DELIVERY_MODE) =>
     sendNow({
       trigger: 'keyboard',
@@ -1983,8 +2056,10 @@ export function ChatInput({
                       {continuousVoiceDuration}
                     </span>
                   </>
-                ) : liveDictationTargeted && liveDictation ? (
+                ) : liveDictation && (liveDictationTargeted || (ownsActiveComposer && liveDictation.pendingSends.length > 0)) ? (
                   <LiveDictationComposerStatus
+                    pendingSends={liveDictation.pendingSends}
+                    onReturnToPendingSend={liveDictation.returnToPendingSend}
                     status={liveDictation.status}
                     autoSendAt={liveDictation.autoSendAt}
                     deliveryMode={liveDictation.settings.deliveryMode}

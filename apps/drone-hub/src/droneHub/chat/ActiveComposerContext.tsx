@@ -5,6 +5,22 @@ import type { CompanionTextSnapshot } from '@drone/assistant-chat';
 import type { ChatMessageDeliveryMode, SideChatKind } from './chat-send-shortcuts';
 import type { ChatVoiceRecordingStatus } from './use-chat-voice-recorder';
 
+/**
+ * What a composer held when live dictation moved on from it: sent later to the recipients it had then, unless the
+ * person comes back first and it is put back.
+ */
+export type DetachedComposerDraft = {
+  /** The composer and its recipients; the same again when someone returns to them. */
+  key: string;
+  label: string;
+  prompt: string;
+  send(deliveryMode: ChatMessageDeliveryMode): void;
+  /** Shows those recipients again, if the composer knows how. */
+  returnHere?: () => void;
+  /** Only the composer that made it reads this. */
+  payload: unknown;
+};
+
 export type ActiveComposer = {
   id: string;
   requiresExplicitFocus?: boolean;
@@ -23,6 +39,11 @@ export type ActiveComposer = {
   toggleVoiceRecordingPause?(): boolean;
   discardVoiceRecording?(): boolean;
   clearComposer?(): boolean;
+  /** See DetachedComposerDraft.key. */
+  sendKey?(): string;
+  /** Takes the composer's content out, to send later. Null when there is nothing to take. */
+  detachDraft?(): DetachedComposerDraft | null;
+  restoreDraft?(draft: DetachedComposerDraft): boolean;
 };
 
 /**
@@ -34,7 +55,8 @@ export type VoiceShortcutOverride = {
   sendMessage(deliveryMode?: ChatMessageDeliveryMode): boolean;
   toggleVoiceRecordingPause(): boolean;
   discardVoiceRecording(): boolean;
-  composerLeaving(id: string, send: (deliveryMode?: ChatMessageDeliveryMode) => boolean): void;
+  /** `keepsId`: the composer stays, with other recipients (the canvas's); otherwise it shows another chat or closes. */
+  composerLeaving(id: string, detach: () => DetachedComposerDraft | null, keepsId: boolean): void;
 };
 
 type ActiveComposerContextValue = {
@@ -74,8 +96,13 @@ type ActiveComposerContextValue = {
    * gone (the default composer takes over).
    */
   followComposer(resolve: () => string | null | undefined): void;
-  /** A composer is about to show another chat or close; `send` still sends what it holds now. */
-  composerLeaving(id: string, send: (deliveryMode?: ChatMessageDeliveryMode) => boolean): void;
+  /** A composer is about to show other recipients or close; `detach` still takes what it holds now, for them. */
+  composerLeaving(id: string, detach: () => DetachedComposerDraft | null, keepsId: boolean): void;
+  composerSendKey(id: string): string | null;
+  /** Makes the composer that sends to these recipients the target, whatever its id is now. */
+  focusComposerBySendKey(key: string): boolean;
+  detachComposer(id: string): DetachedComposerDraft | null;
+  restoreComposer(id: string, draft: DetachedComposerDraft): boolean;
 };
 
 const ActiveComposerContext = React.createContext<ActiveComposerContextValue | null>(null);
@@ -223,8 +250,27 @@ export class ActiveComposerRegistry {
     return this.voiceOverride !== null;
   }
 
-  composerLeaving(id: string, send: (deliveryMode?: ChatMessageDeliveryMode) => boolean): void {
-    this.voiceOverride?.composerLeaving(id, send);
+  composerLeaving(id: string, detach: () => DetachedComposerDraft | null, keepsId: boolean): void {
+    this.voiceOverride?.composerLeaving(id, detach, keepsId);
+  }
+
+  composerSendKey(id: string): string | null {
+    return this.composers.get(id)?.sendKey?.() ?? null;
+  }
+
+  focusComposerBySendKey(key: string): boolean {
+    const composer = [...this.composers.values()].find((candidate) => candidate.sendKey?.() === key);
+    if (!composer) return false;
+    this.focus(composer.id);
+    return this.ensureTargetId() === composer.id;
+  }
+
+  detachComposer(id: string): DetachedComposerDraft | null {
+    return this.composers.get(id)?.detachDraft?.() ?? null;
+  }
+
+  restoreComposer(id: string, draft: DetachedComposerDraft): boolean {
+    return this.composers.get(id)?.restoreDraft?.(draft) ?? false;
   }
 
   hasComposer(id: string): boolean {
@@ -391,7 +437,15 @@ export function ActiveComposerProvider({ children }: { children: React.ReactNode
     [registry],
   );
   const composerLeaving = React.useCallback(
-    (id: string, send: (deliveryMode?: ChatMessageDeliveryMode) => boolean) => registry.composerLeaving(id, send),
+    (id: string, detach: () => DetachedComposerDraft | null, keepsId: boolean) =>
+      registry.composerLeaving(id, detach, keepsId),
+    [registry],
+  );
+  const composerSendKey = React.useCallback((id: string) => registry.composerSendKey(id), [registry]);
+  const detachComposer = React.useCallback((id: string) => registry.detachComposer(id), [registry]);
+  const focusComposerBySendKey = React.useCallback((key: string) => registry.focusComposerBySendKey(key), [registry]);
+  const restoreComposer = React.useCallback(
+    (id: string, draft: DetachedComposerDraft) => registry.restoreComposer(id, draft),
     [registry],
   );
   const hasVoiceShortcutOverride = React.useCallback(() => registry.hasVoiceShortcutOverride(), [registry]);
@@ -424,8 +478,16 @@ export function ActiveComposerProvider({ children }: { children: React.ReactNode
       hasVoiceShortcutOverride,
       followComposer,
       composerLeaving,
+      composerSendKey,
+      focusComposerBySendKey,
+      detachComposer,
+      restoreComposer,
     }),
     [
+      focusComposerBySendKey,
+      composerSendKey,
+      detachComposer,
+      restoreComposer,
       followComposer,
       hasVoiceShortcutOverride,
       composerLeaving,

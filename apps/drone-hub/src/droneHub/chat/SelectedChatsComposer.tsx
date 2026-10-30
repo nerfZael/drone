@@ -53,6 +53,8 @@ type SelectedChatsComposerProps = {
    * takes the place of the per-send model override.
    */
   runtimePicker?: React.ReactNode;
+  /** Selects these chats again, for live dictation's waiting sends. */
+  returnHere?: () => void;
 };
 
 export function SelectedChatsComposer(props: SelectedChatsComposerProps) {
@@ -145,7 +147,7 @@ export function SelectedChatsComposer(props: SelectedChatsComposerProps) {
           event.stopPropagation();
         }
       }}>
-      <ChatInput resetKey={props.selectionKey} sendScopeKey={sendScopeKey} droneName={targetLabel} focusTargetId={`${surface}:${props.selectionKey}`}
+      <ChatInput resetKey={props.selectionKey} sendScopeKey={sendScopeKey} sendLabel={targetLabel} returnHere={props.returnHere} droneName={targetLabel} focusTargetId={`${surface}:${props.selectionKey}`}
         draftValue={props.draft} onDraftValueChange={props.onDraftChange} onDraftContentChange={props.onDraftContentChange}
         promptError={props.error} waiting={props.sending} disabled={props.sending} sendDisabled={props.selectedCount === 0} attachmentsEnabled attachmentMode="files"
         // On the canvas the empty composer folds to one slim line, and opens when clicked or typed in: the board

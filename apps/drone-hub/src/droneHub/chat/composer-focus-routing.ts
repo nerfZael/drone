@@ -85,7 +85,9 @@ export function routeComposerFocus(
     composer = scope?.querySelector<HTMLElement>(COMPOSER_SELECTOR) ?? null;
   }
   const leftScope = hadActiveScope && !composerScope;
-  if (!composer && !side && (hadActiveSide || leftScope)) {
+  // Working anywhere in the main chat makes it the target again, also after the canvas's composer had it.
+  const inMainChat = Boolean(target.closest('[data-main-workspace-chat]'));
+  if (!composer && !side && (hadActiveSide || leftScope || inMainChat)) {
     composer = doc.querySelector<HTMLElement>(`[data-main-workspace-chat] ${COMPOSER_SELECTOR}`);
   }
   if (!side && !hadActiveSide && !leftScope && !composer) return;

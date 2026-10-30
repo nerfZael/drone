@@ -1,4 +1,5 @@
 import { deletableChatNames } from '@drone/hub-model/sidebar';
+import { OPEN_DRONE_CHAT_EVENT, type OpenDroneChatRequest } from './droneHub/app/open-drone-chat-request';
 import { applyChatModelOverrides } from './droneHub/chat/selected-chat-model-overrides';
 import type { CanvasSendPrompt, CanvasDraftCreation } from './droneHub/canvas/canvas-messaging';
 import { droneRenameErrorMessage } from './droneHub/app/drone-rename';
@@ -2339,6 +2340,16 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     showShortcutToast,
     visibleToolTabs,
   ]);
+  React.useEffect(() => {
+    const open = (event: Event) => {
+      const detail = (event as CustomEvent<OpenDroneChatRequest>).detail;
+      if (!detail?.droneId) return;
+      expandGroupsForDroneIds([detail.droneId]);
+      selectDroneChat(detail.droneId, detail.chatName || 'default');
+    };
+    window.addEventListener(OPEN_DRONE_CHAT_EVENT, open);
+    return () => window.removeEventListener(OPEN_DRONE_CHAT_EVENT, open);
+  }, [expandGroupsForDroneIds, selectDroneChat]);
   React.useEffect(
     () => () => {
       if (typeof window === 'undefined') return;

@@ -5,7 +5,7 @@ import {
   type BrowserMicrophoneLease,
   type BrowserMicrophoneOwner,
 } from './browser-microphone-coordinator';
-import { useActiveComposer } from './ActiveComposerContext';
+import { useActiveComposer, type DetachedComposerDraft } from './ActiveComposerContext';
 import type { ChatMessageDeliveryMode } from './chat-send-shortcuts';
 import { LiveDictationConnection } from './live-dictation-connection';
 import { LiveDictationTranscript } from './live-dictation-transcript';
@@ -24,6 +24,14 @@ export type LiveDictationSettings = {
   noiseHandling: ContinuousVoiceNoiseHandling;
 };
 
+/** Dictation taken from a composer you moved on from, sent to its recipients when its countdown ends. */
+export type LiveDictationPendingSend = {
+  id: number;
+  label: string;
+  dueAt: number;
+  canReturn: boolean;
+};
+
 type LiveDictationContextValue = {
   status: LiveDictationStatus;
   error: string;
@@ -31,8 +39,11 @@ type LiveDictationContextValue = {
   settings: LiveDictationSettings;
   /** When the composer sends by itself if it stays quiet, or null when nothing waits to be sent. */
   autoSendAt: number | null;
+  pendingSends: LiveDictationPendingSend[];
   toggle(): Promise<void>;
   setDeliveryMode(mode: ChatMessageDeliveryMode): void;
+  /** Shows a waiting send's recipients again; arriving there puts its text back instead of sending it. */
+  returnToPendingSend(id: number): void;
 };
 
 const DEFAULT_SETTINGS: LiveDictationSettings = {
@@ -73,6 +84,8 @@ export function liveDictationStatusLabel(status: LiveDictationStatus): string {
 
 const LiveDictationContext = React.createContext<LiveDictationContextValue | null>(null);
 
+type PendingSend = LiveDictationPendingSend & { draft: DetachedComposerDraft };
+
 type Session = {
   connection: LiveDictationConnection;
   transcript: LiveDictationTranscript;
@@ -80,8 +93,16 @@ type Session = {
   lastActivityAt: number;
   /** The composer revision after this session's last write; any other revision means the person typed. */
   writtenRevision: string | null;
+  /** The composer a waiting send's text was put back into; it counts as dictated there until sent or left. */
+  restoredTo: string | null;
   sending: boolean;
 };
+
+/** Whether the session has text of its own in its composer: dictated there, or put back there. */
+function holdsText(session: Session): boolean {
+  const { targetId, written } = session.transcript.current;
+  return Boolean(written) || (targetId !== null && session.restoredTo === targetId);
+}
 
 export function LiveDictationProvider({ children }: { children: React.ReactNode }) {
   const activeComposer = useActiveComposer();
@@ -95,6 +116,13 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
   settingsRef.current = settings;
   const [autoSendAt, setAutoSendAt] = React.useState<number | null>(null);
   const sessionRef = React.useRef<Session | null>(null);
+  const [pendingSends, setPendingSendsState] = React.useState<PendingSend[]>([]);
+  const pendingSendsRef = React.useRef<PendingSend[]>([]);
+  const nextPendingIdRef = React.useRef(1);
+  const setPendingSends = React.useCallback((next: PendingSend[]) => {
+    pendingSendsRef.current = next;
+    setPendingSendsState(next);
+  }, []);
   const microphoneOwner = React.useSyncExternalStore(
     browserMicrophoneCoordinator.subscribe,
     browserMicrophoneCoordinator.getSnapshot,
@@ -140,8 +168,9 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
   const sendSegment = React.useCallback(
     (session: Session, send: (mode: ChatMessageDeliveryMode) => boolean, requested?: ChatMessageDeliveryMode) => {
       writeComposer(session);
-      if (!session.transcript.current.written) return false;
+      if (!holdsText(session)) return false;
       if (!send(deliveryModeFor(requested))) return false;
+      session.restoredTo = null;
       session.transcript.restartSegment(session.transcript.current.targetId);
       setAutoSendAt(null);
       return true;
@@ -161,6 +190,52 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
     },
     [sendSegment],
   );
+
+  /**
+   * Moving on from a composer: what this session dictated there (and anything typed with it) waits as a pending send
+   * for the recipients it had, so the person can still come back to it.
+   */
+  const parkSegment = React.useCallback(
+    (session: Session, detach: () => DetachedComposerDraft | null) => {
+      writeComposer(session);
+      if (!holdsText(session)) return;
+      session.restoredTo = null;
+      const draft = detach();
+      if (!draft) return;
+      setPendingSends([
+        // One waiting send per set of recipients: leaving them again replaces it with what is there now.
+        ...pendingSendsRef.current.filter((pending) => pending.draft.key !== draft.key),
+        {
+          id: nextPendingIdRef.current++,
+          label: draft.label,
+          dueAt: Date.now() + settingsRef.current.silenceMillis,
+          canReturn: Boolean(draft.returnHere),
+          draft,
+        },
+      ]);
+      setAutoSendAt(null);
+    },
+    [setPendingSends, writeComposer],
+  );
+
+  /** Back at a waiting send's recipients: its text goes back into their composer instead of being sent. */
+  const restorePendingSend = React.useCallback(() => {
+    const composer = activeComposerRef.current;
+    // Read only: this runs on a timer, which must not move the target itself.
+    const targetId = composer.activeComposerId;
+    if (!targetId || pendingSendsRef.current.length === 0) return;
+    const key = composer.composerSendKey(targetId);
+    const pending = key ? pendingSendsRef.current.find((candidate) => candidate.draft.key === key) : undefined;
+    if (!pending || !composer.restoreComposer(targetId, pending.draft)) return;
+    setPendingSends(pendingSendsRef.current.filter((candidate) => candidate !== pending));
+    const session = sessionRef.current;
+    if (session && session.transcript.current.targetId === targetId) {
+      // New speech continues after the restored text, which is the session's again: it is sent or left with it.
+      session.transcript.restartSegment(targetId);
+      session.restoredTo = targetId;
+      session.lastActivityAt = Date.now();
+    }
+  }, [setPendingSends]);
 
   /** Waits briefly for words already spoken to finish transcribing, so a send does not cut a phrase off. */
   const settle = React.useCallback(async (session: Session, millis: number) => {
@@ -202,6 +277,7 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
     setStatus('idle');
   }, [endSession, setStatus, settle, writeComposer]);
 
+  /** E: takes back what was dictated since the last send, and keeps listening. */
   const discard = React.useCallback(() => {
     const session = sessionRef.current;
     if (!session) return false;
@@ -211,15 +287,17 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
       try {
         const snapshot = composer.readComposer(targetId);
         const content = session.transcript.removeWritten(snapshot.content);
-        if (content !== null) composer.applyCapturedComposer(targetId, snapshot.revision, content);
+        if (content !== null) {
+          session.writtenRevision = composer.applyCapturedComposer(targetId, snapshot.revision, content).revision;
+        }
       } catch {
         // The composer is gone; nothing of this session is left to remove.
       }
     }
-    endSession(session);
-    setStatus('idle');
+    session.transcript.discardSegment();
+    setAutoSendAt(null);
     return true;
-  }, [endSession, setStatus]);
+  }, []);
 
   const togglePause = React.useCallback(() => {
     const session = sessionRef.current;
@@ -297,7 +375,7 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
         setStatus('error');
       },
     });
-    session = { connection, transcript, lease, lastActivityAt: Date.now(), writtenRevision: null, sending: false };
+    session = { connection, transcript, lease, lastActivityAt: Date.now(), writtenRevision: null, restoredTo: null, sending: false };
     sessionRef.current = session;
     activeComposerRef.current.setVoiceShortcutOverride({
       // Q stops live dictation instead of starting a voice message.
@@ -310,32 +388,70 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
       toggleVoiceRecordingPause: () =>
         isTextEntryElement(document.activeElement) ? false : togglePause(),
       discardVoiceRecording: () => (isTextEntryElement(document.activeElement) ? false : discard()),
-      composerLeaving: (id, send) => {
+      composerLeaving: (id, detach, keepsId) => {
         if (sessionRef.current !== session || session.transcript.current.targetId !== id) return;
-        sendSegment(session, (mode) => send(mode));
+        parkSegment(session, detach);
         // Still this id: a composer that keeps its id for new recipients (the canvas's) goes on receiving text.
         session.transcript.restartSegment(id);
+        // Same composer, other recipients (the canvas's): if a send waits for them, its text returns before any new
+        // words land. A composer that shows another chat gets a new id; the active composer's change restores there.
+        if (keepsId) restorePendingSend();
       },
     });
     await connection.start();
-  }, [discard, endSession, sendNow, sendSegment, setStatus, stop, togglePause, writeComposer]);
+  }, [discard, endSession, parkSegment, restorePendingSend, sendNow, setStatus, stop, togglePause, writeComposer]);
 
-  // The active composer changed: send what was dictated into the one left behind, then dictate into the new one.
+  // The active composer changed: what was dictated into the one left behind waits to be sent, and dictation goes on
+  // in the new one, which gets back what was waiting for it.
   React.useEffect(() => {
     const session = sessionRef.current;
-    if (!session) return;
     const nextId = activeComposer.activeComposerId;
-    const previousId = session.transcript.current.targetId;
-    if (previousId === nextId) return;
-    if (!previousId || !session.transcript.current.written) {
-      // Nothing reached a composer yet: what was said goes to the new one.
-      session.transcript.retarget(nextId);
-    } else {
-      if (activeComposer.hasComposer(previousId)) sendActiveSegment(session);
-      session.transcript.restartSegment(nextId);
+    if (session) {
+      const previousId = session.transcript.current.targetId;
+      if (previousId !== nextId) {
+        if (!previousId || !holdsText(session)) {
+          // Nothing reached a composer yet: what was said goes to the new one.
+          session.transcript.retarget(nextId);
+        } else {
+          if (activeComposer.hasComposer(previousId)) {
+            parkSegment(session, () => activeComposerRef.current.detachComposer(previousId));
+          }
+          session.transcript.restartSegment(nextId);
+        }
+      }
     }
-    writeComposer(session);
-  }, [activeComposer.activeComposerId, activeComposer.hasComposer, sendActiveSegment, writeComposer]);
+    restorePendingSend();
+    if (session) writeComposer(session);
+  }, [activeComposer.activeComposerId, activeComposer.hasComposer, parkSegment, restorePendingSend, writeComposer]);
+
+  // Waiting sends go when their countdown ends, also after live dictation stopped. Coming back cancels them; the
+  // canvas's composer keeps its id while its recipients change, so that is checked here too.
+  React.useEffect(() => {
+    if (pendingSends.length === 0) return;
+    const timer = setInterval(() => {
+      restorePendingSend();
+      const now = Date.now();
+      const due = pendingSendsRef.current.filter((pending) => pending.dueAt <= now);
+      if (due.length === 0) return;
+      setPendingSends(pendingSendsRef.current.filter((pending) => !due.includes(pending)));
+      for (const pending of due) pending.draft.send(settingsRef.current.deliveryMode);
+    }, 100);
+    return () => clearInterval(timer);
+  }, [pendingSends.length, restorePendingSend, setPendingSends]);
+
+  // Closing the Hub does not take back what was said: waiting sends go now.
+  React.useEffect(() => {
+    const flush = () => {
+      const pending = pendingSendsRef.current;
+      pendingSendsRef.current = [];
+      for (const send of pending) send.draft.send(settingsRef.current.deliveryMode);
+    };
+    window.addEventListener('pagehide', flush);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      flush();
+    };
+  }, []);
 
   // Sends after the configured quiet. Paused dictation waits for the person to come back.
   React.useEffect(() => {
@@ -344,7 +460,7 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
       const session = sessionRef.current;
       if (!session || session.sending) return;
       const targetId = session.transcript.current.targetId;
-      if (!targetId || !session.transcript.current.written) {
+      if (!targetId || !holdsText(session)) {
         setAutoSendAt(null);
         return;
       }
@@ -396,9 +512,28 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
       .catch(() => undefined);
   }, []);
 
+  const returnToPendingSend = React.useCallback((id: number) => {
+    pendingSendsRef.current.find((pending) => pending.id === id)?.draft.returnHere?.();
+  }, []);
+
+  const publicPendingSends = React.useMemo<LiveDictationPendingSend[]>(
+    () => pendingSends.map(({ id, label, dueAt, canReturn }) => ({ id, label, dueAt, canReturn })),
+    [pendingSends],
+  );
+
   const value = React.useMemo<LiveDictationContextValue>(
-    () => ({ status, error, microphoneOwner, settings, autoSendAt, toggle, setDeliveryMode }),
-    [autoSendAt, error, microphoneOwner, settings, setDeliveryMode, status, toggle],
+    () => ({
+      status,
+      error,
+      microphoneOwner,
+      settings,
+      autoSendAt,
+      pendingSends: publicPendingSends,
+      toggle,
+      setDeliveryMode,
+      returnToPendingSend,
+    }),
+    [autoSendAt, error, microphoneOwner, publicPendingSends, returnToPendingSend, settings, setDeliveryMode, status, toggle],
   );
 
   return <LiveDictationContext.Provider value={value}>{children}</LiveDictationContext.Provider>;

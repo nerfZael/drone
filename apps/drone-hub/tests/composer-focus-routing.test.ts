@@ -204,6 +204,14 @@ describe('floating chat shortcut focus', () => {
     h.shortcuts();
     expect(h.actions).toEqual(['main:q', 'main:w', 'main:e', 'main:s']);
   });
+  test('clicking the main chat takes the target back from a followed composer such as the canvas bar', () => {
+    const h = fixture();
+    h.register('canvas', true);
+    h.registry.focusWithin(() => 'canvas');
+    expect(h.registry.ensureTargetId()).toBe('canvas');
+    h.focus(h.main.append());
+    expect(h.registry.ensureTargetId()).toBe('main');
+  });
 });
 
 test('D promotes the focused fork from its tab and returns a promoted main through the same toolbar action', () => {

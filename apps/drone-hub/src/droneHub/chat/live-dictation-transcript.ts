@@ -3,7 +3,7 @@
  * wrote into it. Pure, so the Hub provider only has to read and write composers.
  */
 
-type Item = { id: string; deltas: string; completed: string | null };
+type Item = { id: string; deltas: string; completed: string | null; discarded?: boolean };
 type Part = { itemId: string; from: number };
 
 export type LiveDictationSegment = {
@@ -57,6 +57,10 @@ export class LiveDictationTranscript {
 
   completed(itemId: string, transcript: string): void {
     const item = this.ensureItem(itemId);
+    if (item.discarded) {
+      this.items.delete(itemId);
+      return;
+    }
     // The final text replaces the streamed one. Keep the item's leading space, so phrases stay apart.
     const clean = transcript.trim();
     item.completed = clean ? ` ${clean}` : '';
@@ -103,6 +107,19 @@ export class LiveDictationTranscript {
   /** Text spoken from now on goes to a new segment for this target. Text already spoken stays with the old one. */
   restartSegment(targetId: string | null): void {
     this.restart(targetId, null);
+  }
+
+  /**
+   * Drops this segment's text, words still arriving for its phrases included, and starts an empty one. The items stay
+   * known, so their late words are not taken for new speech.
+   */
+  discardSegment(): void {
+    for (const part of this.segment.parts) {
+      const item = this.items.get(part.itemId);
+      if (item && item.completed !== null) this.items.delete(part.itemId);
+      else if (item) item.discarded = true;
+    }
+    this.segment = { targetId: this.segment.targetId, parts: [], written: '', writtenLengths: new Map() };
   }
 
   /** Moves the segment to another composer without sending it, e.g. when it had no composer yet. */

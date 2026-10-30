@@ -138,7 +138,7 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
   {
     id: 'toggleContinuousDictation',
     label: 'Toggle live dictation',
-    description: 'Starts or stops live dictation: speech streams into the active chat composer and sends after a quiet pause.',
+    description: 'Starts or stops live dictation: speech streams into the active chat composer and sends after a quiet pause. Text left in a chat you move on from waits that long too, and comes back if you return first. While dictating, E clears the current text and keeps listening.',
   },
   {
     id: 'toggleLiveDictationDelivery',

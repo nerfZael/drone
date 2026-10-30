@@ -4001,11 +4001,34 @@ export function DroneCanvasDock({
     ],
   );
 
-  // Changing the selection during live dictation sends to the chats left behind and dictates to the new ones.
+  // Whether the person's last click or key press was on the canvas. A selection that follows a chat opened elsewhere
+  // is not someone choosing recipients here.
+  const lastInputOnCanvasRef = React.useRef(false);
+  React.useEffect(() => {
+    const win = viewportRef.current?.ownerDocument.defaultView ?? window;
+    const note = (event: Event) => {
+      const viewport = viewportRef.current;
+      const target = event.target instanceof Element ? event.target : null;
+      // The message bar is not where chats are chosen: its waiting-send chips open other chats, for one.
+      lastInputOnCanvasRef.current = Boolean(
+        viewport && target && viewport.contains(target) && !target.closest('[data-canvas-message-bar]'),
+      );
+    };
+    // On the window, so this runs before the document's focus routing: React applies that routing (and the selection
+    // it may change) before a later listener on the same click would run.
+    win.addEventListener('pointerdown', note, true);
+    win.addEventListener('keydown', note, true);
+    return () => {
+      win.removeEventListener('pointerdown', note, true);
+      win.removeEventListener('keydown', note, true);
+    };
+  }, []);
+
+  // Choosing other chats on the canvas during live dictation sends to the chats left behind and dictates to the new ones.
   const selectionSignature = selectedDroneIds.join('|');
   React.useEffect(() => {
     const status = liveDictationStatusRef.current;
-    if (!selectionSignature || status === 'idle' || status === 'error') return;
+    if (!selectionSignature || status === 'idle' || status === 'error' || !lastInputOnCanvasRef.current) return;
     followCanvasComposer();
   }, [followCanvasComposer, selectionSignature]);
 
@@ -4582,6 +4605,7 @@ export function DroneCanvasDock({
             if (messageError) setMessageError(null);
           }}
           onSend={sendCanvasPrompt}
+          returnHere={selectedDroneIds.length ? () => setSelectedDroneIds(selectedDroneIds) : undefined}
           draftControls={selectedDraftNodeId ? {
             // Above the input, so it can be set before typing or recording.
             meta: <DraftTargetSelect droneId={draftTargetDroneId(selectedDraftNodeId)} repoPath={draftRepoPath}
