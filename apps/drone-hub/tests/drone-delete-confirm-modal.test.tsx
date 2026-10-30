@@ -4,10 +4,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { DroneDeleteConfirmModal } from '../src/droneHub/app/DroneDeleteConfirmModal';
 
 describe('drone delete confirmation modal', () => {
-  test('presents archive targets as a compact name-only list', () => {
+  test('presents trash targets as a compact name-only list', () => {
     const html = renderToStaticMarkup(
       <DroneDeleteConfirmModal
-        deleteMode="archive"
+        deleteMode="trash"
         drones={[
           { id: 'drone-alpha-id', label: 'Alpha' },
           { id: 'drone-beta-id', label: 'Beta' },
@@ -17,15 +17,15 @@ describe('drone delete confirmation modal', () => {
       />,
     );
 
-    expect(html).toContain('<span>Archive</span>');
+    expect(html).toContain('<span>Trash</span>');
     expect(html).toContain('2 drones');
-    expect(html).not.toContain('Confirm Archive');
+    expect(html).not.toContain('Confirm Trash');
     expect(html).toContain('Alpha');
     expect(html).toContain('Beta');
     expect(html).not.toContain('drone-alpha-id');
     expect(html).not.toContain('drone-beta-id');
     expect(html).toContain('role="list"');
-    expect(html).toContain('text-[var(--muted-dim)]">Archive</span>');
+    expect(html).toContain('text-[var(--muted-dim)]">Trash</span>');
   });
 
   test('uses native form submission so Enter confirms the action', () => {

@@ -193,11 +193,11 @@ export function useDroneMutationActions({
         return false;
       }
       if (opts?.confirmed !== true) {
-        const ok = await confirmDialog(deleteMode === 'archive'
+        const ok = await confirmDialog(deleteMode === 'trash'
           ? {
-              title: `Archive drone "${droneName}"?`,
-              message: 'This removes it from the active list now. You can restore it from Settings > Archive before it auto-deletes.',
-              confirmLabel: 'Archive',
+              title: `Trash drone "${droneName}"?`,
+              message: 'This removes it from the active list now. You can restore it from Settings > Trash before it auto-deletes.',
+              confirmLabel: 'Trash',
             }
           : {
               title: `Delete drone "${droneName}"?`,
@@ -214,13 +214,13 @@ export function useDroneMutationActions({
         return false;
       }
       try {
-        if (deleteMode === 'archive') {
-          await requestJson(`/api/drones/${encodeURIComponent(droneId)}/archive`, { method: 'POST' });
+        if (deleteMode === 'trash') {
+          await requestJson(`/api/drones/${encodeURIComponent(droneId)}/trash`, { method: 'POST' });
         } else {
           await requestJson(`/api/drones/${encodeURIComponent(droneId)}`, { method: 'DELETE' });
         }
         setOptimisticallyDeletedDrones((prev) => ({ ...prev, [droneId]: true }));
-        // Keep canvas consistent with sidebar deletion/archive actions.
+        // Keep canvas consistent with sidebar deletion/trash actions.
         const canvasState = useDroneCanvasStore.getState();
         const canvasNodeIds = Object.keys(canvasState.nodesByDroneId ?? {});
         const nodeIdsToRemove = canvasNodeIds.filter((nodeId) => {
@@ -244,7 +244,7 @@ export function useDroneMutationActions({
           return next;
         });
         if (opts?.showAlert !== false) {
-          await alertDialog({ title: `${deleteMode === 'archive' ? 'Archive' : 'Delete'} failed`, message: msg });
+          await alertDialog({ title: `${deleteMode === 'trash' ? 'Trash' : 'Delete'} failed`, message: msg });
         }
         return false;
       } finally {

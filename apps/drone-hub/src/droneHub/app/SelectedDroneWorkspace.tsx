@@ -546,7 +546,7 @@ type SelectedDroneWorkspaceProps = {
     kind: SideChatKind,
     sourceChatName?: string,
   ) => Promise<boolean>;
-  /** Archives or deletes (per the delete setting, after asking) a side chat of this drone. */
+  /** Trashes or deletes (per the delete setting, after asking) a side chat of this drone. */
   onDeleteSideChat: (chatName: string) => Promise<{ ok: boolean; error?: string | null }>;
   publishSelectedDraft: () => Promise<boolean>;
   publishingDraft: boolean;

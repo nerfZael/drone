@@ -300,9 +300,15 @@ function transcriptToMessages(chatName: string, transcripts: any[]): ChatMessage
   return messages;
 }
 
-async function resolveDeleteMode(options: HubTransportOptions, requestOptions?: RequestOptions): Promise<'archive' | 'permanent'> {
+async function resolveDeleteMode(
+  options: HubTransportOptions,
+  requestOptions?: RequestOptions,
+): Promise<'trash' | 'legacy-archive' | 'permanent'> {
   const response = await requestJson<any>(options, '/api/settings/delete-action', { method: 'GET' }, requestOptions);
-  return response?.deleteAction?.mode === 'archive' ? 'archive' : 'permanent';
+  const mode = response?.deleteAction?.mode;
+  // Hubs from before the archive was renamed to trash report 'archive' and only know its old route.
+  if (mode === 'archive') return 'legacy-archive';
+  return mode === 'trash' ? 'trash' : 'permanent';
 }
 
 export function hubTransport(options: HubTransportOptions): DroneTransport {
@@ -439,10 +445,10 @@ export function hubTransport(options: HubTransportOptions): DroneTransport {
       return { id: idOrName, name: nextName, runtime: 'container' };
     },
 
-    async archiveDrone(idOrName: string, requestOptions?: RequestOptions): Promise<void> {
+    async trashDrone(idOrName: string, requestOptions?: RequestOptions): Promise<void> {
       await requestJson<any>(
         options,
-        `/api/drones/${encodeURIComponent(idOrName)}/archive`,
+        `/api/drones/${encodeURIComponent(idOrName)}/trash`,
         { method: 'POST', body: JSON.stringify({}) },
         requestOptions,
       );
@@ -451,8 +457,17 @@ export function hubTransport(options: HubTransportOptions): DroneTransport {
     async removeDrone(idOrName: string, input?: RemoveDroneInput, requestOptions?: RequestOptions): Promise<void> {
       const mode =
         input?.mode && input.mode !== 'auto' ? input.mode : await resolveDeleteMode(options, requestOptions);
-      if (mode === 'archive') {
-        await this.archiveDrone(idOrName, requestOptions);
+      if (mode === 'trash') {
+        await this.trashDrone(idOrName, requestOptions);
+        return;
+      }
+      if (mode === 'legacy-archive') {
+        await requestJson<any>(
+          options,
+          `/api/drones/${encodeURIComponent(idOrName)}/archive`,
+          { method: 'POST', body: JSON.stringify({}) },
+          requestOptions,
+        );
         return;
       }
       const search = new URLSearchParams();

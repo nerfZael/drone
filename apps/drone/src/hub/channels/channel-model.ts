@@ -37,7 +37,7 @@ export type Channel = {
 export type ChannelMemberRecord = {
   channelId: string;
   chatId: string;
-  /** Where the chat was when last seen; kept so a chat that is archived or deleted still has a name. */
+  /** Where the chat was when last seen; kept so a chat that is trashed or deleted still has a name. */
   droneId: string;
   chatName: string;
   droneName: string;

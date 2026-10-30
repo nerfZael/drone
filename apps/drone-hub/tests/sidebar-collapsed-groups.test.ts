@@ -39,7 +39,7 @@ describe('sidebar collapsed groups', () => {
   });
 
   test('keeps the expansion key when a nested group moves to another parent', () => {
-    const nextGroupPath = reparentSidebarGroupPath('Review/Ready', 'Archive');
+    const nextGroupPath = reparentSidebarGroupPath('Review/Ready', 'Trash');
     const currentScopedPath = 'repo-scope:repo:/work/a:Review/Ready';
     const nextScopedPath = replaceSidebarGroupPathSuffix(
       currentScopedPath,
@@ -47,15 +47,15 @@ describe('sidebar collapsed groups', () => {
       nextGroupPath,
     );
 
-    expect(nextGroupPath).toBe('Archive/Ready');
-    expect(nextScopedPath).toBe('repo-scope:repo:/work/a:Archive/Ready');
+    expect(nextGroupPath).toBe('Trash/Ready');
+    expect(nextScopedPath).toBe('repo-scope:repo:/work/a:Trash/Ready');
     expect(renameCollapsedGroupKeysByPrefix(
       { [currentScopedPath]: false, [`${currentScopedPath}/Later`]: true },
       currentScopedPath,
       nextScopedPath,
     )).toEqual({
-      'repo-scope:repo:/work/a:Archive/Ready': false,
-      'repo-scope:repo:/work/a:Archive/Ready/Later': true,
+      'repo-scope:repo:/work/a:Trash/Ready': false,
+      'repo-scope:repo:/work/a:Trash/Ready/Later': true,
     });
   });
 
@@ -66,10 +66,10 @@ describe('sidebar collapsed groups', () => {
     expect(renameCollapsedGroupKeysByPrefix(
       { [current]: false, [`${current}/Ready`]: true, [otherDrone]: true },
       current,
-      'chat-group:drone-a:Archive/Review',
+      'chat-group:drone-a:Trash/Review',
     )).toEqual({
-      'chat-group:drone-a:Archive/Review': false,
-      'chat-group:drone-a:Archive/Review/Ready': true,
+      'chat-group:drone-a:Trash/Review': false,
+      'chat-group:drone-a:Trash/Review/Ready': true,
       [otherDrone]: true,
     });
   });

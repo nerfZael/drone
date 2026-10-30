@@ -19,13 +19,13 @@ const {
   upsertCanonicalDroneLifecycle,
 } = require('../../dist/hub/drone-lifecycle-service.js');
 const {
-  archiveChatInStore,
+  trashChatInStore,
   CHAT_STORE_MIGRATIONS,
-  deleteArchivedChatFromStore,
+  deleteTrashedChatFromStore,
   deleteChatFromStore,
-  importArchivedChatsFromRegistry,
+  importTrashedChatsFromRegistry,
   importDroneChatsFromRegistry,
-  listArchivedChatsFromStore,
+  listTrashedChatsFromStore,
   listChatsFromStore,
   resetTranscriptStoreForTests,
   upsertChatInStore,
@@ -59,12 +59,12 @@ function prompt(id) {
 }
 
 async function seedLifecycle(state, droneId) {
-  const archived = state === 'archived'
+  const trashed = state === 'trashed'
     ? {
-        archivedAt: '2026-07-10T09:00:00.000Z',
+        trashedAt: '2026-07-10T09:00:00.000Z',
         deleteAt: '2026-07-11T09:00:00.000Z',
-        archiveRetention: '1d',
-        archiveRuntimePolicy: 'delete',
+        trashRetention: '1d',
+        trashRuntimePolicy: 'delete',
       }
     : {};
   await upsertCanonicalDroneLifecycle(state, droneId, {
@@ -72,7 +72,7 @@ async function seedLifecycle(state, droneId) {
     name: droneId,
     runtime: 'container',
     containerName: `${droneId}-container`,
-    ...archived,
+    ...trashed,
   });
 }
 
@@ -154,23 +154,23 @@ test('permanent deletion atomically clears every chat aggregate and blocks stale
   await upsertChatInStore({ droneId, chatName: 'old-active', chatEntry: chat('old active') });
   await deleteChatFromStore({ droneId, chatName: 'old-active' });
 
-  await upsertChatInStore({ droneId, chatName: 'review', chatEntry: chat('archived review') });
-  await archiveChatInStore({
+  await upsertChatInStore({ droneId, chatName: 'review', chatEntry: chat('trashed review') });
+  await trashChatInStore({
     droneId,
     chatName: 'review',
-    archivedAt: '2026-07-10T09:02:00.000Z',
+    trashedAt: '2026-07-10T09:02:00.000Z',
     deleteAt: '2026-07-11T09:02:00.000Z',
-    archiveRetention: '1d',
+    trashRetention: '1d',
   });
-  await upsertChatInStore({ droneId, chatName: 'old-archive', chatEntry: chat('old archive') });
-  await archiveChatInStore({
+  await upsertChatInStore({ droneId, chatName: 'old-trash', chatEntry: chat('old trash') });
+  await trashChatInStore({
     droneId,
-    chatName: 'old-archive',
-    archivedAt: '2026-07-10T09:03:00.000Z',
+    chatName: 'old-trash',
+    trashedAt: '2026-07-10T09:03:00.000Z',
     deleteAt: '2026-07-11T09:03:00.000Z',
-    archiveRetention: '1d',
+    trashRetention: '1d',
   });
-  await deleteArchivedChatFromStore({ droneId, archivedChatName: 'old-archive' });
+  await deleteTrashedChatFromStore({ droneId, trashedChatName: 'old-trash' });
 
   const queue = getPromptQueueRepository();
   assert.ok(queue);
@@ -181,17 +181,17 @@ test('permanent deletion atomically clears every chat aggregate and blocks stale
   assert.equal(result.alreadyDeleted, false);
   assert.equal(result.activeChatsDeleted, 1);
   assert.equal(result.turnsDeleted, 1);
-  assert.equal(result.archivedChatsDeleted, 1);
+  assert.equal(result.trashedChatsDeleted, 1);
   assert.ok(result.chatTombstonesDeleted >= 1);
-  assert.equal(result.archivedChatTombstonesDeleted, 1);
+  assert.equal(result.trashedChatTombstonesDeleted, 1);
   assert.equal(result.promptsDeleted, 1);
 
   for (const table of [
     'canonical_chats',
     'canonical_chat_turns',
-    'canonical_archived_chats',
+    'canonical_trashed_chats',
     'canonical_chat_tombstones',
-    'canonical_archived_chat_tombstones',
+    'canonical_trashed_chat_tombstones',
     'prompts',
     'prompt_queue_pauses',
   ]) assert.equal(countRows(table, droneId), 0, `${table} should be empty`);
@@ -220,19 +220,19 @@ test('permanent deletion atomically clears every chat aggregate and blocks stale
   assert.equal(countEvents('drone.lifecycle.deleted', droneId), 1);
 
   await importDroneChatsFromRegistry({ droneId, chats: { default: chat('stale active') } });
-  await importArchivedChatsFromRegistry({
+  await importTrashedChatsFromRegistry({
     droneId,
-    archivedChats: {
+    trashedChats: {
       review: {
-        ...chat('stale archive'),
-        archivedAt: '2026-07-10T09:02:00.000Z',
+        ...chat('stale trash'),
+        trashedAt: '2026-07-10T09:02:00.000Z',
         deleteAt: '2026-07-11T09:02:00.000Z',
-        archiveRetention: '1d',
+        trashRetention: '1d',
       },
     },
   });
   assert.deepEqual(listChatsFromStore({ droneId }).chats, []);
-  assert.deepEqual(listArchivedChatsFromStore({ droneId }).archivedChats, []);
+  assert.deepEqual(listTrashedChatsFromStore({ droneId }).trashedChats, []);
   assert.equal(await queue.backfillLegacy({ droneId, chatName: 'default', prompts: [prompt('stale-prompt')] }), 0);
   await assert.rejects(
     upsertChatInStore({ droneId, chatName: 'default', chatEntry: chat('explicit stale write') }),
@@ -280,31 +280,31 @@ test('a cleanup failure rolls back lifecycle, chats, prompts, tombstone, and out
   );
 });
 
-test('permanent archived-drone deletion uses the same canonical cleanup boundary', async () => {
-  tempDataDir('archived');
-  const droneId = 'delete-archived';
-  await seedLifecycle('archived', droneId);
+test('permanent trashed-drone deletion uses the same canonical cleanup boundary', async () => {
+  tempDataDir('trashed');
+  const droneId = 'delete-trashed';
+  await seedLifecycle('trashed', droneId);
   await upsertChatInStore({ droneId, chatName: 'default', chatEntry: chat('active') });
   await upsertChatInStore({ droneId, chatName: 'review', chatEntry: chat('review') });
-  await archiveChatInStore({
+  await trashChatInStore({
     droneId,
     chatName: 'review',
-    archivedAt: '2026-07-10T09:02:00.000Z',
+    trashedAt: '2026-07-10T09:02:00.000Z',
     deleteAt: '2026-07-11T09:02:00.000Z',
-    archiveRetention: '1d',
+    trashRetention: '1d',
   });
   const queue = getPromptQueueRepository();
   assert.ok(queue);
-  await queue.enqueue({ droneId, chatName: 'default', prompt: prompt('prompt-archived') });
+  await queue.enqueue({ droneId, chatName: 'default', prompt: prompt('prompt-trashed') });
 
-  const result = await permanentlyDeleteCanonicalDrone({ droneId, lifecycleState: 'archived' });
+  const result = await permanentlyDeleteCanonicalDrone({ droneId, lifecycleState: 'trashed' });
   assert.equal(result.removedLifecycle, true);
   assert.equal(result.activeChatsDeleted, 1);
-  assert.equal(result.archivedChatsDeleted, 1);
+  assert.equal(result.trashedChatsDeleted, 1);
   assert.equal(result.promptsDeleted, 1);
   assert.equal(await getCanonicalDroneLifecycle(droneId), null);
   assert.deepEqual(listChatsFromStore({ droneId }).chats, []);
-  assert.deepEqual(listArchivedChatsFromStore({ droneId }).archivedChats, []);
+  assert.deepEqual(listTrashedChatsFromStore({ droneId }).trashedChats, []);
   assert.equal(countRows('canonical_drone_chat_tombstones', droneId), 1);
   assert.equal(countRows('hub_drone_lifecycle_tombstones', droneId), 1);
 });

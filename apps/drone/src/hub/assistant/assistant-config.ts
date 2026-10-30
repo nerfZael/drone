@@ -379,7 +379,7 @@ const ASSISTANT_TOOL_SUMMARY_DEFINITIONS: AssistantToolSummary[] = [
     name: 'delete_chat',
     label: 'Delete chat',
     category: 'actions',
-    description: 'Delete or archive a chat when another chat remains.',
+    description: 'Delete a chat, or move it to the trash, when another chat remains.',
   },
   {
     name: 'create_chat_group',

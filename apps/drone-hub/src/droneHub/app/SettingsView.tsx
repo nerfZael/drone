@@ -5,7 +5,6 @@ import { UsageAnalyticsView } from '../usage/UsageAnalyticsView';
 import React from 'react';
 import { UiBadge, UiToolbarButton } from '../../ui/components';
 import { AgentsSettingsSection } from './AgentsSettingsSection';
-import { ArchiveSettingsTab } from './ArchiveSettingsTab';
 import { BackupsSettingsTab } from './BackupsSettingsTab';
 import { ComponentLibraryPreview } from './ComponentLibraryPreview';
 import { ExternalAgentModelsSettingsSection } from './ExternalAgentModelsSettingsSection';
@@ -18,6 +17,7 @@ import { SkillLibrarySection } from './SkillLibrarySection';
 import { SyncSettingsTab } from './SyncSettingsTab';
 import { SystemLogsSettingsTab } from './SystemLogsSettingsTab';
 import { TrashBehaviorSettingsTab } from './TrashBehaviorSettingsTab';
+import { TrashSettingsTab } from './TrashSettingsTab';
 import { WorkspacesSettingsTab } from '../workspaces/WorkspacesSettingsTab';
 import { NextActionsSettingsTab } from './NextActionsSettingsTab';
 import { useNextActionsSettingsDraft } from './use-next-actions-settings';
@@ -121,8 +121,8 @@ export function SettingsView({
     companion.saving ||
     nextActions.saving ||
     chatAsks.saving ||
-    deleteAction.archivedDronesLoading ||
-    deleteAction.archivedChatsLoading ||
+    deleteAction.trashedDronesLoading ||
+    deleteAction.trashedChatsLoading ||
     llm.savingOpenAiSettings ||
     llm.clearingOpenAiSettings ||
     llm.savingGeminiSettings ||
@@ -187,9 +187,9 @@ export function SettingsView({
         void chatAsks.reset();
       }
       onSelectTab(tabId);
-      if (tabId === 'archive') {
-        void deleteAction.loadArchivedDrones();
-        void deleteAction.loadArchivedChats();
+      if (tabId === 'trash') {
+        void deleteAction.loadTrashedDrones();
+        void deleteAction.loadTrashedChats();
       }
     },
     [activeTab, chatAsks, companion, deleteAction, nextActions, onSelectTab],
@@ -247,8 +247,8 @@ export function SettingsView({
     void voiceInput.load();
     void syncSets.loadSyncSets();
     void agents.loadAgentsSettings();
-    void deleteAction.loadArchivedDrones();
-    void deleteAction.loadArchivedChats();
+    void deleteAction.loadTrashedDrones();
+    void deleteAction.loadTrashedChats();
     void profile.loadProfileSettings();
     void backups.loadBackupSettings();
     void subscriptions.load();
@@ -286,8 +286,14 @@ export function SettingsView({
     if (activeTab === 'sync') return <SyncSettingsTab syncSets={syncSets} />;
     if (activeTab === 'backups') return <BackupsSettingsTab backups={backups} />;
     if (activeTab === 'profiles') return <ProfilesSettingsTab profile={profile} />;
-    if (activeTab === 'trash') return <TrashBehaviorSettingsTab deleteAction={deleteAction} />;
-    if (activeTab === 'archive') return <ArchiveSettingsTab deleteAction={deleteAction} />;
+    if (activeTab === 'trash') {
+      return (
+        <>
+          <TrashBehaviorSettingsTab deleteAction={deleteAction} />
+          <TrashSettingsTab deleteAction={deleteAction} />
+        </>
+      );
+    }
     if (activeTab === 'shortcuts') return <ShortcutSettingsSection />;
     if (activeTab === 'skills') return <SkillLibrarySection skillLibrary={skillLibrary} />;
     if (activeTab === 'mcp') return <McpServersSection mcp={mcpServers} />;

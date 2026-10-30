@@ -50,7 +50,7 @@ test('Node sync-set commands seed from raw migration state and never use registr
   const legacy = syncSet('legacy', 'Legacy');
   await saveRegistry({
     version: 2,
-    drones: {}, pending: {}, archived: {},
+    drones: {}, pending: {}, trashed: {},
     settings: { syncSets: { items: [legacy], updatedAt: legacy.updatedAt } },
   });
   let compatibilityReads = 0;

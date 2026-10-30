@@ -21,31 +21,31 @@ describe('sidebar chat delete confirmation', () => {
     });
   });
 
-  test('describes one bulk archive confirmation and keeps default', () => {
+  test('describes one bulk trash confirmation and keeps default', () => {
     const confirmation = buildSidebarChatDeleteConfirmation({
       chatNames: ['review', 'planning'],
       droneLabel: 'Alpha',
-      deleteMode: 'archive',
+      deleteMode: 'trash',
       defaultChatKept: true,
     });
 
-    expect(confirmation.title).toBe('Archive 2 chats?');
-    expect(confirmation.message).toContain('Archive 2 selected chats from “Alpha”?');
-    expect(confirmation.message).toContain('restore archived chats');
+    expect(confirmation.title).toBe('Trash 2 chats?');
+    expect(confirmation.message).toContain('Trash 2 selected chats from “Alpha”?');
+    expect(confirmation.message).toContain('restore trashed chats');
     expect(confirmation.message).toContain('The default chat will be kept.');
-    expect(confirmation.confirmLabel).toBe('Archive chats');
+    expect(confirmation.confirmLabel).toBe('Trash chats');
   });
 
-  test('distinguishes archived chats from permanently deleted drafts', () => {
+  test('distinguishes trashed chats from permanently deleted drafts', () => {
     expect(buildSidebarChatDeleteConfirmation({
       chatNames: ['review', 'scratch'],
       draftChatNames: ['scratch'],
       droneLabel: 'Alpha',
-      deleteMode: 'archive',
+      deleteMode: 'trash',
     })).toEqual({
-      title: 'Archive and delete 2 chats?',
-      message: 'Archive 1 chat and permanently delete 1 draft chat from “Alpha”? You can restore archived chats from Settings > Archive before they auto-delete.',
-      confirmLabel: 'Archive and delete',
+      title: 'Trash and delete 2 chats?',
+      message: 'Trash 1 chat and permanently delete 1 draft chat from “Alpha”? You can restore trashed chats from Settings > Trash before they auto-delete.',
+      confirmLabel: 'Trash and delete',
       destructive: true,
     });
   });
@@ -139,23 +139,23 @@ describe('buildCanvasChatDeleteConfirmation', () => {
       buildCanvasChatDeleteConfirmation({
         targets: [{ droneId: 'alpha', chatName: 'plan' }, { droneId: 'beta', chatName: 'notes' }, { droneId: 'beta', chatName: 'more' }],
         droneLabelById: labels,
-        deleteMode: 'archive',
+        deleteMode: 'trash',
         isDraft: noDrafts,
       }),
     ).toEqual({
-      title: 'Archive 3 chats?',
-      message: 'Archive 3 selected chats across 2 drones? You can restore archived chats from Settings > Archive before they auto-delete.',
-      confirmLabel: 'Archive chats',
+      title: 'Trash 3 chats?',
+      message: 'Trash 3 selected chats across 2 drones? You can restore trashed chats from Settings > Trash before they auto-delete.',
+      confirmLabel: 'Trash chats',
       destructive: true,
     });
     expect(
       buildCanvasChatDeleteConfirmation({
         targets: [{ droneId: 'alpha', chatName: 'plan' }, { droneId: 'beta', chatName: 'draft' }],
         droneLabelById: labels,
-        deleteMode: 'archive',
+        deleteMode: 'trash',
         isDraft: (_droneId, chatName) => chatName === 'draft',
       }),
-    ).toMatchObject({ title: 'Archive and delete 2 chats?', confirmLabel: 'Archive and delete' });
+    ).toMatchObject({ title: 'Trash and delete 2 chats?', confirmLabel: 'Trash and delete' });
   });
 });
 

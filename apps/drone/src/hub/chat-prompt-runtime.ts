@@ -1635,7 +1635,7 @@ export function createChatPromptRuntime(deps: ChatPromptRuntimeDependencies) {
 
   const STOPPED_BY_USER_ERROR = 'Stopped by user.';
   const STOPPED_BEFORE_SUBMISSION_ERROR = 'Stopped before submission.';
-  const STOPPED_BY_ARCHIVE_ERROR = 'Stopped because the drone was archived.';
+  const STOPPED_BY_TRASH_ERROR = 'Stopped because the drone was moved to the trash.';
   const STOPPED_BY_DELETE_ERROR = 'Stopped because the drone was deleted.';
   const STOPPED_BY_LIFECYCLE_STOP_ERROR = 'Stopped because the drone was stopped.';
   const STOPPED_BY_LIFECYCLE_RESTART_ERROR = 'Stopped because the drone was restarted.';
@@ -2024,7 +2024,7 @@ export function createChatPromptRuntime(deps: ChatPromptRuntimeDependencies) {
     return { attempted, resolved };
   }
 
-  type DroneChatStopReason = 'archive' | 'delete' | 'stop' | 'restart';
+  type DroneChatStopReason = 'trash' | 'delete' | 'stop' | 'restart';
   type DroneChatStopPlan = {
     chatNames: string[];
     builtinChatNames: string[];
@@ -2033,7 +2033,7 @@ export function createChatPromptRuntime(deps: ChatPromptRuntimeDependencies) {
   };
 
   function droneChatStopError(reason: DroneChatStopReason): string {
-    if (reason === 'archive') return STOPPED_BY_ARCHIVE_ERROR;
+    if (reason === 'trash') return STOPPED_BY_TRASH_ERROR;
     if (reason === 'delete') return STOPPED_BY_DELETE_ERROR;
     return reason === 'restart'
       ? STOPPED_BY_LIFECYCLE_RESTART_ERROR
@@ -2398,7 +2398,7 @@ export function createChatPromptRuntime(deps: ChatPromptRuntimeDependencies) {
         /drone daemon not reachable/i.test(msg) ||
         /custom agents are not supported on host runtime/i.test(msg)
       ) {
-        // Best-effort: continue removing/archive chat state even if live runtime cleanup is unavailable.
+        // Best-effort: continue removing or trashing chat state even if live runtime cleanup is unavailable.
       } else {
         throw e;
       }

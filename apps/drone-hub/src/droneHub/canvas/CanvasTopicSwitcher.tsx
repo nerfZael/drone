@@ -23,7 +23,7 @@ export function topicDroneIds(topic: Pick<CanvasTopic, 'items'>): string[] {
 export type CanvasTopicSearchTarget = { key: string; label: string; detail: string; item: CanvasTopicItem };
 
 /**
- * Asks whether deleting a topic takes its drones (and their chats) too, archived or deleted as the
+ * Asks whether deleting a topic takes its drones (and their chats) too, trashed or deleted as the
  * delete setting says. Only the topic goes by default; drones in other topics are called out.
  */
 export function CanvasTopicDeleteDialog({ topic, topics, droneNameById, deleteMode, onDeleteTopic, onDeleteTopicAndDrones, onCancel }: {
@@ -42,7 +42,7 @@ export function CanvasTopicDeleteDialog({ topic, topics, droneNameById, deleteMo
   const droneIds = topicDroneIds(topic).filter((droneId) => droneNameById[droneId] !== undefined);
   const shared = droneIds.filter((droneId) =>
     topics.some((other) => other.id !== topic.id && topicDroneIds(other).includes(droneId))).length;
-  const verb = deleteMode === 'archive' ? 'Archive' : 'Delete';
+  const verb = deleteMode === 'trash' ? 'Trash' : 'Delete';
   const count = `${droneIds.length} drone${droneIds.length === 1 ? '' : 's'}`;
   const names = droneIds.slice(0, LISTED_DRONES_MAX).map((droneId) => droneNameById[droneId] || droneId);
   const more = droneIds.length - names.length;
@@ -73,7 +73,7 @@ export function CanvasTopicDeleteDialog({ topic, topics, droneNameById, deleteMo
       {droneIds.length > 0 ? (
         <div className="grid gap-1 text-[12px] text-[var(--muted)]">
           <div className="text-[var(--fg)]">{names.join(', ')}{more > 0 ? ` and ${more} more` : ''}</div>
-          {deleteMode === 'archive' ? <div>Archived drones can be restored from Settings &gt; Archive before they auto-delete.</div> : null}
+          {deleteMode === 'trash' ? <div>Trashed drones can be restored from Settings &gt; Trash before they auto-delete.</div> : null}
           {shared > 0 ? (
             <div data-canvas-topic-delete-shared="">
               {shared === droneIds.length ? (droneIds.length === 1 ? 'It is' : 'All of them are') : `${shared} of them ${shared === 1 ? 'is' : 'are'}`} also in other topics, which would lose {shared === 1 ? 'it' : 'them'} too.
@@ -98,7 +98,7 @@ export function CanvasTopicSwitcher({ defaultRepoPath, onOpened, droneNameById, 
   /** Names of the drones that still exist. */
   droneNameById: Record<string, string>;
   deleteMode?: DroneDeleteMode;
-  /** Deletes (or archives) drones without asking again: the topic's delete dialog already asked. */
+  /** Deletes (or trashes) drones without asking again: the topic's delete dialog already asked. */
   onDeleteDrones?: (droneIds: string[]) => void;
   /** What the search can add to the open topic, read when the menu opens. */
   searchTargets?: () => CanvasTopicSearchTarget[];

@@ -7,7 +7,7 @@ import { ChatTranscriptRepository } from '../../src/hub/transcript-store';
 import { ResourceSubscriptionRepository } from '../../src/hub/subscriptions/resource-subscription-repository';
 import { memoryHubDatabase } from './helpers/memory-hub-database';
 
-test('chat archive and deletion update subscriptions in the same transaction', async () => {
+test('chat trash and deletion update subscriptions in the same transaction', async () => {
   const { database, close } = memoryHubDatabase();
   try {
     const subscriptions = new ResourceSubscriptionRepository(database);
@@ -38,12 +38,12 @@ test('chat archive and deletion update subscriptions in the same transaction', a
       `),
     );
     await assert.rejects(
-      chats.archiveChat({
+      chats.trashChat({
         droneId: 'drone-a',
         chatName: 'review',
-        archivedAt: '2026-08-04T00:00:00.000Z',
+        trashedAt: '2026-08-04T00:00:00.000Z',
         deleteAt: '2026-08-05T00:00:00.000Z',
-        archiveRetention: '1d',
+        trashRetention: '1d',
       }),
       /blocked subscription pause/,
     );
@@ -51,14 +51,14 @@ test('chat archive and deletion update subscriptions in the same transaction', a
     assert.equal(subscriptions.get(owned.subscription.id)?.status, 'active');
 
     database.read((connection) => connection.exec('DROP TRIGGER block_subscription_pause'));
-    const archived = await chats.archiveChat({
+    const trashed = await chats.trashChat({
       droneId: 'drone-a',
       chatName: 'review',
-      archivedAt: '2026-08-04T00:00:00.000Z',
+      trashedAt: '2026-08-04T00:00:00.000Z',
       deleteAt: '2026-08-05T00:00:00.000Z',
-      archiveRetention: '1d',
+      trashRetention: '1d',
     });
-    assert.equal(archived.archived, true);
+    assert.equal(trashed.trashed, true);
     assert.equal(subscriptions.get(owned.subscription.id)?.status, 'paused');
 
     database.read((connection) =>
@@ -72,16 +72,16 @@ test('chat archive and deletion update subscriptions in the same transaction', a
       `),
     );
     await assert.rejects(
-      chats.deleteArchivedChat({ droneId: 'drone-a', archivedChatName: 'review' }),
+      chats.deleteTrashedChat({ droneId: 'drone-a', trashedChatName: 'review' }),
       /blocked subscription cancellation/,
     );
-    assert.equal(chats.readArchivedChat({ droneId: 'drone-a', chatName: 'review' })?.chat.id, 'chat-a');
+    assert.equal(chats.readTrashedChat({ droneId: 'drone-a', chatName: 'review' })?.chat.id, 'chat-a');
     assert.equal(subscriptions.get(owned.subscription.id)?.status, 'paused');
 
     database.read((connection) => connection.exec('DROP TRIGGER block_subscription_cancel'));
-    const deleted = await chats.deleteArchivedChat({
+    const deleted = await chats.deleteTrashedChat({
       droneId: 'drone-a',
-      archivedChatName: 'review',
+      trashedChatName: 'review',
     });
     assert.equal(deleted.deleted, true);
     assert.equal(subscriptions.get(owned.subscription.id)?.status, 'cancelled');

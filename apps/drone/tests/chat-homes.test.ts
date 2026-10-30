@@ -4,14 +4,14 @@ import path from 'node:path';
 
 import { ChatHomes, chatHomesDirectory } from '../src/hub/chat-homes';
 import {
-  archiveChatInStore,
+  trashChatInStore,
   commitPermanentDroneDeletionInStore,
   deleteActiveChatFromStore,
-  deleteArchivedChatFromStore,
+  deleteTrashedChatFromStore,
   listChatIdentitiesFromStore,
   readChatMetadataFromStore,
   resetTranscriptStoreForTests,
-  restoreArchivedChatInStore,
+  restoreTrashedChatInStore,
   subscribeChatRemovals,
   upsertChatInStore,
 } from '../src/hub/transcript-store';
@@ -26,7 +26,7 @@ afterEach(async () => {
 });
 
 describe('chat homes follow their chats', () => {
-  test('kept while archived or renamed, deleted with the chat, the archive purge, or the drone', async () => {
+  test('kept while trashed or renamed, deleted with the chat, the trash purge, or the drone', async () => {
     await withTempDroneDataDir('chat-homes-', async () => {
       const homes = new ChatHomes();
       const removals: number[] = [];
@@ -49,23 +49,23 @@ describe('chat homes follow their chats', () => {
         const folder = (key: string) => path.join(chatHomesDirectory(), ids[key]!);
         expect(listChatIdentitiesFromStore().chats).toHaveLength(5);
 
-        await archiveChatInStore({
+        await trashChatInStore({
           droneId: 'd1',
           chatName: 'b',
-          archivedAt: '2026-10-20T00:00:00.000Z',
+          trashedAt: '2026-10-20T00:00:00.000Z',
           deleteAt: '2026-10-21T00:00:00.000Z',
-          archiveRetention: '1d',
+          trashRetention: '1d',
         });
-        expect(listChatIdentitiesFromStore().chats.find((chat) => chat.chatId === ids['d1/b'])?.archived).toBe(true);
+        expect(listChatIdentitiesFromStore().chats.find((chat) => chat.chatId === ids['d1/b'])?.trashed).toBe(true);
         expect(await homes.sweep()).toEqual([]);
-        await restoreArchivedChatInStore({ droneId: 'd1', archivedChatName: 'b' });
+        await restoreTrashedChatInStore({ droneId: 'd1', trashedChatName: 'b' });
         expect(await homes.sweep()).toEqual([]);
-        await archiveChatInStore({
+        await trashChatInStore({
           droneId: 'd1',
           chatName: 'b',
-          archivedAt: '2026-10-20T00:00:00.000Z',
+          trashedAt: '2026-10-20T00:00:00.000Z',
           deleteAt: '2026-10-21T00:00:00.000Z',
-          archiveRetention: '1d',
+          trashRetention: '1d',
         });
 
         const before = removals.length;
@@ -74,7 +74,7 @@ describe('chat homes follow their chats', () => {
         expect(await homes.sweep()).toEqual([ids['d1/a']]);
         expect(fs.existsSync(folder('d1/a'))).toBe(false);
 
-        await deleteArchivedChatFromStore({ droneId: 'd1', archivedChatName: 'b' });
+        await deleteTrashedChatFromStore({ droneId: 'd1', trashedChatName: 'b' });
         expect(await homes.sweep()).toEqual([ids['d1/b']]);
 
         await commitPermanentDroneDeletionInStore({ droneId: 'd2', lifecycleState: 'real' });

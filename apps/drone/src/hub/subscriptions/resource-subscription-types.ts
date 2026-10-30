@@ -33,10 +33,10 @@ export type ResourceSubscriptionType =
   | 'workspace';
 export type ResourceSubscriptionStatus = 'active' | 'completed' | 'cancelled' | 'paused';
 export const RESOURCE_SUBSCRIPTION_PAUSE_REASONS = [
-  'subscriber_chat_archived',
-  'resource_chat_archived',
-  'subscriber_drone_archived',
-  'resource_drone_archived',
+  'subscriber_chat_trashed',
+  'resource_chat_trashed',
+  'subscriber_drone_trashed',
+  'resource_drone_trashed',
 ] as const;
 export type ResourceSubscriptionPauseReason = (typeof RESOURCE_SUBSCRIPTION_PAUSE_REASONS)[number];
 

@@ -45,7 +45,7 @@ async function canonicalRepositoryForRead(): Promise<DroneLifecycleRepository | 
     !repository.isLegacyBackfillComplete() &&
     repository.list('real').length === 0 &&
     repository.list('pending').length === 0 &&
-    repository.list('archived').length === 0
+    repository.list('trashed').length === 0
   ) {
     const registry = await loadRegistryCompatibilityBase();
     await repository.backfillLegacyInsertOnly(registry);
@@ -64,7 +64,7 @@ function requireRepository(repository: DroneLifecycleRepository | null): DroneLi
 }
 
 function hydrateCanonicalLifecycle(record: CanonicalDroneLifecycleRecord, registry: any): any {
-  const bucket = record.state === 'real' ? registry?.drones : record.state === 'pending' ? registry?.pending : registry?.archived;
+  const bucket = record.state === 'real' ? registry?.drones : record.state === 'pending' ? registry?.pending : registry?.trashed;
   const legacy = findDroneEntryByIdentity({ drones: bucket }, record.id)?.entry ?? bucket?.[record.id] ?? null;
   // Lifecycle columns/payload win; independently owned chat aggregates remain
   // readable from the compatibility registry until their own migration lands.
@@ -79,8 +79,8 @@ function hydrateCanonicalLifecycle(record: CanonicalDroneLifecycleRecord, regist
   };
 }
 
-function lifecycleBucketName(state: CanonicalDroneLifecycleState): 'drones' | 'pending' | 'archived' {
-  return state === 'real' ? 'drones' : state === 'pending' ? 'pending' : 'archived';
+function lifecycleBucketName(state: CanonicalDroneLifecycleState): 'drones' | 'pending' | 'trashed' {
+  return state === 'real' ? 'drones' : state === 'pending' ? 'pending' : 'trashed';
 }
 
 function compatibilityLifecycleRecord(
@@ -97,10 +97,10 @@ function compatibilityLifecycleRecord(
     containerName: String(entry.containerName ?? '').trim() || null,
     runtimeKind: String(runtimeRaw && typeof runtimeRaw === 'object' ? runtimeRaw.kind : runtimeRaw ?? 'container'),
     phase: String(entry.phase ?? entry.hub?.phase ?? '').trim() || null,
-    archivedAt: state === 'archived' ? String(entry.archivedAt ?? '').trim() || null : null,
-    deleteAt: state === 'archived' ? String(entry.deleteAt ?? '').trim() || null : null,
-    archiveRetention: state === 'archived' ? String(entry.archiveRetention ?? '').trim() || null : null,
-    archiveRuntimePolicy: state === 'archived' ? String(entry.archiveRuntimePolicy ?? '').trim() || null : null,
+    trashedAt: state === 'trashed' ? String(entry.trashedAt ?? '').trim() || null : null,
+    deleteAt: state === 'trashed' ? String(entry.deleteAt ?? '').trim() || null : null,
+    trashRetention: state === 'trashed' ? String(entry.trashRetention ?? '').trim() || null : null,
+    trashRuntimePolicy: state === 'trashed' ? String(entry.trashRuntimePolicy ?? '').trim() || null : null,
     lifecycle: entry,
     version: 1,
     updatedAt: new Date().toISOString(),
@@ -150,7 +150,7 @@ export async function upsertCanonicalDroneLifecycle(
     return await updateRegistry((registry: any) => {
       const bucketName = lifecycleBucketName(state);
       const transitionedEntry = preservePendingNameOnPromotion(registry, state, droneId, entry);
-      for (const otherBucket of ['drones', 'pending', 'archived'] as const) {
+      for (const otherBucket of ['drones', 'pending', 'trashed'] as const) {
         if (otherBucket === bucketName) continue;
         const found = findDroneEntryByIdentity({ drones: registry?.[otherBucket] }, droneId);
         if (found) delete registry[otherBucket][found.key];
@@ -176,7 +176,7 @@ export async function upsertCanonicalDroneLifecycleBatch(
     return await updateRegistry((registry: any) => entries.map(({ state, droneId, entry }) => {
       const bucketName = lifecycleBucketName(state);
       const transitionedEntry = preservePendingNameOnPromotion(registry, state, droneId, entry);
-      for (const otherBucket of ['drones', 'pending', 'archived'] as const) {
+      for (const otherBucket of ['drones', 'pending', 'trashed'] as const) {
         if (otherBucket === bucketName) continue;
         const found = findDroneEntryByIdentity({ drones: registry?.[otherBucket] }, droneId);
         if (found) delete registry[otherBucket][found.key];
@@ -206,7 +206,7 @@ export async function deleteCanonicalDroneLifecycle(
   if (!repository) {
     requireRepository(repository);
     return await updateRegistry((registry: any) => {
-      const states = state ? [state] : (['real', 'pending', 'archived'] as CanonicalDroneLifecycleState[]);
+      const states = state ? [state] : (['real', 'pending', 'trashed'] as CanonicalDroneLifecycleState[]);
       for (const candidate of states) {
         const bucketName = lifecycleBucketName(candidate);
         const found = findDroneEntryByIdentity({ drones: registry?.[bucketName] }, droneId);

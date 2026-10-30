@@ -59,12 +59,12 @@ describe('DroneLifecycleRepository', () => {
 
     await first.upsert('real', 'drone-a', realEntry('drone-a', {
       chats: { default: { turns: [{ prompt: 'large transcript' }] } },
-      archivedChats: { old: { turns: [{ prompt: 'old transcript' }] } },
+      trashedChats: { old: { turns: [{ prompt: 'old transcript' }] } },
     }));
     const stored = first.get('drone-a');
     assert.equal(stored.state, 'real');
     assert.equal(Object.hasOwn(stored.lifecycle, 'chats'), false);
-    assert.equal(Object.hasOwn(stored.lifecycle, 'archivedChats'), false);
+    assert.equal(Object.hasOwn(stored.lifecycle, 'trashedChats'), false);
 
     const database = requireHubDatabase();
     assert.deepEqual(
@@ -74,6 +74,7 @@ describe('DroneLifecycleRepository', () => {
       [
         { version: 1, name: 'canonical drone lifecycle tables' },
         { version: 2, name: 'deleted drone lifecycle tombstones' },
+        { version: 3, name: 'rename archived drones to trashed' },
       ],
     );
   });
@@ -98,37 +99,37 @@ describe('DroneLifecycleRepository', () => {
     assert.equal(repository.get('later').version, 1);
   });
 
-  test('never resurrects deleted real, pending, or archived identities during legacy backfill', async () => {
+  test('never resurrects deleted real, pending, or trashed identities during legacy backfill', async () => {
     useTempDataDir('backfill-tombstones');
     const repository = await getDroneLifecycleRepository();
-    const archived = realEntry('archived', {
-      archivedAt: '2026-07-02T00:00:00.000Z',
+    const trashed = realEntry('trashed', {
+      trashedAt: '2026-07-02T00:00:00.000Z',
       deleteAt: '2026-07-03T00:00:00.000Z',
-      archiveRetention: '1d',
+      trashRetention: '1d',
     });
     const legacy = {
       drones: { real: realEntry('real') },
       pending: { pending: realEntry('pending', { phase: 'draft', draft: true }) },
-      archived: { archived },
+      trashed: { trashed },
     };
 
     await repository.backfillLegacyInsertOnly(legacy);
     await repository.delete('real', 'real');
     await repository.delete('pending', 'pending');
-    await repository.delete('archived', 'archived');
+    await repository.delete('trashed', 'trashed');
     await repository.backfillLegacyInsertOnly(legacy);
 
     assert.equal(repository.get('real'), null);
     assert.equal(repository.get('pending'), null);
-    assert.equal(repository.get('archived'), null);
+    assert.equal(repository.get('trashed'), null);
     assert.deepEqual(
       requireHubDatabase().read((connection) => connection.prepare(`
         SELECT drone_id, prior_state FROM hub_drone_lifecycle_tombstones ORDER BY drone_id
       `).all()),
       [
-        { drone_id: 'archived', prior_state: 'archived' },
         { drone_id: 'pending', prior_state: 'pending' },
         { drone_id: 'real', prior_state: 'real' },
+        { drone_id: 'trashed', prior_state: 'trashed' },
       ],
     );
   });
@@ -158,21 +159,21 @@ describe('DroneLifecycleRepository', () => {
     assert.equal(repository.get('concurrent').lifecycle.right, 2);
   });
 
-  test('atomically transitions real, archived, restored, and deleted lifecycle states', async () => {
+  test('atomically transitions real, trashed, restored, and deleted lifecycle states', async () => {
     useTempDataDir('transitions');
     const repository = await getDroneLifecycleRepository();
     await repository.upsert('real', 'transition', realEntry('transition'));
-    await repository.upsert('archived', 'transition', realEntry('transition', {
-      archivedAt: '2026-07-02T00:00:00.000Z',
+    await repository.upsert('trashed', 'transition', realEntry('transition', {
+      trashedAt: '2026-07-02T00:00:00.000Z',
       deleteAt: '2026-07-03T00:00:00.000Z',
-      archiveRetention: '1d',
-      archiveRuntimePolicy: 'stop',
+      trashRetention: '1d',
+      trashRuntimePolicy: 'stop',
     }));
     assert.equal(repository.list('real').length, 0);
-    assert.equal(repository.get('transition').state, 'archived');
+    assert.equal(repository.get('transition').state, 'trashed');
 
     await repository.upsert('real', 'transition', realEntry('transition', { name: 'restored' }));
-    assert.equal(repository.list('archived').length, 0);
+    assert.equal(repository.list('trashed').length, 0);
     assert.equal(repository.get('transition').name, 'restored');
     const removed = await repository.delete('transition', 'real');
     assert.equal(removed.state, 'real');

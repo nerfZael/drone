@@ -27,7 +27,7 @@ function runtime(overrides = {}) {
   });
 }
 
-test('archived cleanup continues when its already-stopped daemon is unreachable', async () => {
+test('trashed cleanup continues when its already-stopped daemon is unreachable', async () => {
   const lifecycle = runtime({
     stopAllDroneChatActivity: async () => {
       throw new Error('fetch failed');
@@ -35,8 +35,8 @@ test('archived cleanup continues when its already-stopped daemon is unreachable'
   });
 
   const result = await lifecycle.removeDroneRuntimeArtifacts({
-    droneId: 'archived-a',
-    droneEntry: { id: 'archived-a', runtime: 'host' },
+    droneId: 'trashed-a',
+    droneEntry: { id: 'trashed-a', runtime: 'host' },
     keepVolume: false,
     updateLiveRegistry: false,
   });

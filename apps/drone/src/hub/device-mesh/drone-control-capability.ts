@@ -750,7 +750,7 @@ export function createDroneControlCapability(
           : [];
         const preferences = object(preferencesResult.uiPreferences);
         const deleteMode =
-          object(deleteSettingsResult.deleteAction).mode === 'archive' ? 'archive' : 'permanent';
+          object(deleteSettingsResult.deleteAction).mode === 'trash' ? 'trash' : 'permanent';
         const groups: unknown[] = Array.isArray(groupsResult.groups) ? groupsResult.groups : [];
         const repoPaths = textList(
           Array.isArray(reposResult.repos)
@@ -1003,16 +1003,16 @@ export function createDroneControlCapability(
       }
       if (operation === 'drone.delete') {
         // Do not guess for a destructive operation. Falling back to permanent deletion when the
-        // settings request fails can bypass an explicitly configured archive policy.
+        // settings request fails can bypass an explicitly configured trash policy.
         const settings = await hubServices.settings.readDeleteAction();
         const deleteMode =
-          object(settings.deleteAction).mode === 'archive' ? 'archive' : 'permanent';
+          object(settings.deleteAction).mode === 'trash' ? 'trash' : 'permanent';
         await localHubRequest(
           requestAccess,
-          deleteMode === 'archive'
-            ? `/api/drones/${encodedDrone}/archive`
+          deleteMode === 'trash'
+            ? `/api/drones/${encodedDrone}/trash`
             : `/api/drones/${encodedDrone}`,
-          { method: deleteMode === 'archive' ? 'POST' : 'DELETE' },
+          { method: deleteMode === 'trash' ? 'POST' : 'DELETE' },
         );
         return { deleted: true, droneId };
       }

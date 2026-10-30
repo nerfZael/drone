@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 
-const { createArchiveRuntime } = require('../../dist/hub/archive-runtime.js');
+const { createTrashRuntime } = require('../../dist/hub/trash-runtime.js');
 
 function record(state, id, name, extra = {}) {
   return {
@@ -11,10 +11,10 @@ function record(state, id, name, extra = {}) {
     containerName: null,
     runtimeKind: 'host',
     phase: null,
-    archivedAt: null,
+    trashedAt: null,
     deleteAt: null,
-    archiveRetention: null,
-    archiveRuntimePolicy: null,
+    trashRetention: null,
+    trashRuntimePolicy: null,
     lifecycle: { id, name, runtime: 'stale-runtime', ...extra },
     ...extra,
   };
@@ -25,12 +25,12 @@ function dependencies(overrides = {}) {
     CHAT_NAME_MAX_LEN: 80,
     DRONE_DISPLAY_NAME_MAX_LEN: 80,
     allocateUntitledDisplayName: () => 'Untitled',
-    archiveChatInStore: async () => ({ archived: false, chats: [] }),
-    archiveRetentionMs: () => 86_400_000,
+    trashChatInStore: async () => ({ trashed: false, chats: [] }),
+    trashRetentionMs: () => 86_400_000,
     buildNewChatEntry: ({ droneEntry, createdAt }) => ({ droneName: droneEntry.name, createdAt }),
     collectDockerSnapshotImageRefsFromChatEntry: () => [],
     collectDockerSnapshotImageRefsFromDroneEntry: () => [],
-    deleteArchivedChatFromStore: async () => ({ deleted: false }),
+    deleteTrashedChatFromStore: async () => ({ deleted: false }),
     deleteNativeChatSessionsForDrone: async () => {},
     droneDisplayNameExists: (registry, name) =>
       [...Object.values(registry.drones ?? {}), ...Object.values(registry.pending ?? {})]
@@ -39,9 +39,9 @@ function dependencies(overrides = {}) {
     dvmContainerExists: async () => true,
     dvmStart: async () => {},
     hubLog: () => {},
-    importArchivedChatsFromRegistry: async () => {},
+    importTrashedChatsFromRegistry: async () => {},
     importDroneChatsFromRegistry: async () => {},
-    listExpiredArchivedChatsFromStore: () => ({ available: true, archivedChats: [] }),
+    listExpiredTrashedChatsFromStore: () => ({ available: true, trashedChats: [] }),
     listCanonicalDroneLifecycleForRead: async () => [],
     listChatsFromStore: () => ({ available: true, chats: [] }),
     loadRegistry: async () => {
@@ -51,19 +51,19 @@ function dependencies(overrides = {}) {
     normalizeChatName: (value) => String(value ?? '').trim(),
     normalizeDroneIdentity: (value) => String(value ?? '').trim(),
     nowIso: () => '2026-08-09T12:00:00.000Z',
-    parseArchiveRetentionId: (value) => value,
-    parseArchiveRuntimePolicy: (value) => value,
+    parseTrashRetentionId: (value) => value,
+    parseTrashRuntimePolicy: (value) => value,
     pauseResourceSubscriptionsForDrone: async () => {},
     permanentlyDeleteCanonicalDrone: async () => ({ removedLifecycle: true }),
     readChatFromStore: () => ({ available: true, chat: null }),
     readDroneChatCleanupProjectionFromStore: () => ({
       available: true,
       chats: {},
-      archivedChats: {},
+      trashedChats: {},
     }),
     removeDockerSnapshotImagesBestEffort: async () => {},
     removeDroneRuntimeArtifacts: async () => ({ containerGone: true, removeErr: null }),
-    restoreArchivedChatInStore: async () => ({ restored: false, chatName: '', renamed: false, chats: [] }),
+    restoreTrashedChatInStore: async () => ({ restored: false, chatName: '', renamed: false, chats: [] }),
     resumeResourceSubscriptionsForChat: async () => {},
     resumeResourceSubscriptionsForDrone: async () => {},
     revokeMcpAccessTokensForDrone: async () => {},
@@ -73,42 +73,42 @@ function dependencies(overrides = {}) {
   };
 }
 
-test('archive chat uses targeted canonical lifecycle and transcript reads', async () => {
+test('trash chat uses targeted canonical lifecycle and transcript reads', async () => {
   const lifecycle = record('real', 'drone-a', 'Alpha', { agent: { kind: 'builtin', id: 'codex' } });
-  let archivedInput = null;
-  const runtime = createArchiveRuntime(dependencies({
+  let trashedInput = null;
+  const runtime = createTrashRuntime(dependencies({
     listCanonicalDroneLifecycleForRead: async (state) => state === 'real' ? [lifecycle] : [],
     listChatsFromStore: () => ({ available: true, chats: ['default'] }),
     readChatFromStore: () => ({ available: true, chat: { id: 'chat-a', turns: [] } }),
-    archiveChatInStore: async (input) => {
-      archivedInput = input;
-      return { archived: true, archivedChat: { chat: { id: 'chat-a' } }, chats: ['default'] };
+    trashChatInStore: async (input) => {
+      trashedInput = input;
+      return { trashed: true, trashedChat: { chat: { id: 'chat-a' } }, chats: ['default'] };
     },
   }));
 
-  const result = await runtime.archiveChatById({
+  const result = await runtime.trashChatById({
     droneId: 'drone-a',
     chatName: 'default',
-    archiveRetention: '1d',
+    trashRetention: '1d',
   });
 
-  assert.equal(result.archived, true);
-  assert.equal(archivedInput.droneId, 'drone-a');
-  assert.equal(archivedInput.fallbackChat.chatEntry.droneName, 'Alpha');
+  assert.equal(result.trashed, true);
+  assert.equal(trashedInput.droneId, 'drone-a');
+  assert.equal(trashedInput.fallbackChat.chatEntry.droneName, 'Alpha');
 });
 
-test('restore archived drone allocates names from lightweight canonical lifecycle rows', async () => {
-  const archived = record('archived', 'drone-a', 'Alpha', {
-    archivedAt: '2026-08-08T12:00:00.000Z',
+test('restore trashed drone allocates names from lightweight canonical lifecycle rows', async () => {
+  const trashed = record('trashed', 'drone-a', 'Alpha', {
+    trashedAt: '2026-08-08T12:00:00.000Z',
     deleteAt: '2026-08-10T12:00:00.000Z',
-    archiveRetention: '1d',
-    archiveRuntimePolicy: 'keep-running',
+    trashRetention: '1d',
+    trashRuntimePolicy: 'keep-running',
   });
   const existing = record('real', 'drone-b', 'Alpha');
   let upsert = null;
-  const runtime = createArchiveRuntime(dependencies({
+  const runtime = createTrashRuntime(dependencies({
     listCanonicalDroneLifecycleForRead: async (state) => {
-      if (state === 'archived') return [archived];
+      if (state === 'trashed') return [trashed];
       if (state === 'real') return [existing];
       return [];
     },
@@ -117,7 +117,7 @@ test('restore archived drone allocates names from lightweight canonical lifecycl
     },
   }));
 
-  const result = await runtime.restoreArchivedDroneById({ id: 'drone-a' });
+  const result = await runtime.restoreTrashedDroneById({ id: 'drone-a' });
 
   assert.equal(result.restored, true);
   assert.equal(result.name, 'Alpha (2)');
@@ -126,32 +126,32 @@ test('restore archived drone allocates names from lightweight canonical lifecycl
     id: 'drone-a',
     name: 'Alpha (2)',
   });
-  assert.equal('archivedAt' in upsert.entry, false);
+  assert.equal('trashedAt' in upsert.entry, false);
 });
 
-test('expired chat cleanup consumes targeted expiry keys and deletes one archive at a time', async () => {
+test('expired chat cleanup consumes targeted expiry keys and deletes one trash at a time', async () => {
   const lifecycle = record('real', 'drone-a', 'Alpha');
   const deleted = [];
   let cutoff = null;
-  const runtime = createArchiveRuntime(dependencies({
+  const runtime = createTrashRuntime(dependencies({
     listCanonicalDroneLifecycleForRead: async (state) => state === 'real' ? [lifecycle] : [],
-    listExpiredArchivedChatsFromStore: (input) => {
+    listExpiredTrashedChatsFromStore: (input) => {
       cutoff = input.deleteAtOrBefore;
       return {
         available: true,
-        archivedChats: [
+        trashedChats: [
           { droneId: 'drone-a', chatName: 'one' },
           { droneId: 'drone-a', chatName: 'two' },
         ],
       };
     },
-    deleteArchivedChatFromStore: async ({ droneId, archivedChatName }) => {
-      deleted.push({ droneId, chatName: archivedChatName });
-      return { deleted: true, archivedChat: { chat: { id: archivedChatName } } };
+    deleteTrashedChatFromStore: async ({ droneId, trashedChatName }) => {
+      deleted.push({ droneId, chatName: trashedChatName });
+      return { deleted: true, trashedChat: { chat: { id: trashedChatName } } };
     },
   }));
 
-  await runtime.cleanupExpiredArchivedChats({ reason: 'test' });
+  await runtime.cleanupExpiredTrashedChats({ reason: 'test' });
 
   assert.ok(Number.isFinite(Date.parse(cutoff)));
   assert.deepEqual(deleted, [

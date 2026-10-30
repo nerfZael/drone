@@ -624,7 +624,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     for (const batch of takeSeenChatRenames()) moveRenamedChatsClientState(batch);
   }, [drones]);
   React.useEffect(() => {
-    // Deleted or archived anywhere: the chat's home leaves the File Explorers and its files close.
+    // Deleted or trashed anywhere: the chat's home leaves the File Explorers and its files close.
     if (dronesLoading || drones.length === 0) return;
     closeGoneChatHomes(new Set(drones.flatMap((drone) => Object.values(drone.chatIds ?? {}))));
   }, [drones, dronesLoading]);
@@ -1143,7 +1143,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     renderedSidebarNodeTreeRef.current = nodeTree;
   }, []);
   const deleteActionSettingsState = useDeleteActionSettings(requestJson, {
-    archiveEnabled: appView === 'settings' && settingsActiveTab === 'archive',
+    trashEnabled: appView === 'settings' && settingsActiveTab === 'trash',
   });
   const setupStatusState = useSetupStatus(requestJson);
   const { llmSettings } = llmSettingsState;
@@ -1518,8 +1518,8 @@ export function useDroneHubAppModel(): DroneHubAppModel {
       if (targets.length === 0) return false;
       const targetIds = targets.map((row) => String(row.id ?? '').trim()).filter(Boolean);
       const operationMode =
-        deleteActionSettingsState.deleteSettings?.deleteAction.mode === 'archive'
-          ? 'archive'
+        deleteActionSettingsState.deleteSettings?.deleteAction.mode === 'trash'
+          ? 'trash'
           : 'permanent';
       markDroneDeleteOperations(targetIds, operationMode);
       const results: Array<{ row: DroneDeleteConfirmModalDrone; deleted: boolean }> = new Array(
@@ -1565,14 +1565,14 @@ export function useDroneHubAppModel(): DroneHubAppModel {
         const preview = failedLabels.slice(0, 4).join(', ');
         const suffix = failedLabels.length > 4 ? `, and ${failedLabels.length - 4} more` : '';
         const action =
-          deleteActionSettingsState.deleteSettings?.deleteAction.mode === 'archive'
-            ? 'archive'
+          deleteActionSettingsState.deleteSettings?.deleteAction.mode === 'trash'
+            ? 'trash'
             : 'delete';
         const message = `Could not ${action} ${preview}${suffix}.`;
         if (droneDeleteConfirmRef.current && droneDeleteConfirmRef.current.drones.length > 0) {
           showShortcutToast(
             message,
-            action === 'archive' ? 'Archive failed' : 'Delete failed',
+            action === 'trash' ? 'Trash failed' : 'Delete failed',
             'error',
           );
         } else {
@@ -5106,7 +5106,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
         if (data.autoRenameChat) autoRenameChatFromFirstPromptRef.current(droneId, chatName, prompt);
         return true;
       } catch (error: any) {
-        // A created chat stays: its chip shows it, empty, and it can be archived from there.
+        // A created chat stays: its chip shows it, empty, and it can be trashed from there.
         if (!created) {
           removePendingComposerSideChat(droneId, chatName);
           forgetNewChatId(droneId, chatName, chatId);

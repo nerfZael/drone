@@ -194,14 +194,14 @@ describe('chat management route helpers', () => {
     });
   });
 
-  test('deleting or archiving a chat takes its side chats from the store, even when the drone carries no chats', async () => {
+  test('deleting or trashing a chat takes its side chats from the store, even when the drone carries no chats', async () => {
     const stored: Record<string, any> = {
       plan: { id: 'plan-id' },
       fork: { id: 'fork-id', visibility: 'side-chat', sideChatOrigin: { sourceChatName: 'plan', sourceChatId: 'plan-id' } },
       nested: { id: 'nested-id', visibility: 'side-chat', sideChatOrigin: { sourceChatName: 'fork', sourceChatId: 'fork-id' } },
       other: { id: 'other-id' },
     };
-    const run = async (mode: 'permanent' | 'archive', method: 'DELETE' | 'POST', stuck = '') => {
+    const run = async (mode: 'permanent' | 'trash', method: 'DELETE' | 'POST', stuck = '') => {
       const calls: string[] = [];
       let response: any = null;
       const res = {
@@ -217,7 +217,7 @@ describe('chat management route helpers', () => {
         {
           normalizeChatName: (value: unknown) => String(value),
           resolveDroneOrRespond: async () => ({ id: 'drone-a', drone: { id: 'drone-a', name: 'Alpha' } }),
-          resolveEffectiveDeleteActionSettings: async () => ({ mode, archiveRetention: '1d' }),
+          resolveEffectiveDeleteActionSettings: async () => ({ mode, trashRetention: '1d' }),
           isDraftChatEntry: () => false,
           stopSingleDroneChatActivity: async ({ chatName }: any) => {
             if (chatName === stuck) throw new Error('daemon unreachable');
@@ -231,9 +231,9 @@ describe('chat management route helpers', () => {
             calls.push(`delete:${chatName}`);
             return { deletedChat: stored[chatName], chats: ['other'] };
           },
-          archiveChatById: async ({ chatName }: any) => {
-            calls.push(`archive:${chatName}`);
-            return { hadDrone: true, hadChat: true, archived: true, chats: ['other'] };
+          trashChatById: async ({ chatName }: any) => {
+            calls.push(`trash:${chatName}`);
+            return { hadDrone: true, hadChat: true, trashed: true, chats: ['other'] };
           },
           collectDockerSnapshotImageRefsFromChatEntry: () => [],
           inferChatAgent: () => ({ kind: 'builtin', id: 'claude' }),
@@ -252,7 +252,7 @@ describe('chat management route helpers', () => {
         },
       );
       const handler = createChatManagementRouteHandler(dependencies as any);
-      const parts = ['api', 'drones', 'drone-a', 'chats', 'plan', ...(method === 'POST' ? ['archive'] : [])];
+      const parts = ['api', 'drones', 'drone-a', 'chats', 'plan', ...(method === 'POST' ? ['trash'] : [])];
       await handler({
         req: { headers: {} } as any,
         res: res as any,
@@ -267,20 +267,20 @@ describe('chat management route helpers', () => {
     expect(deleted.calls).toEqual(['stop:fork', 'stop:nested', 'stop:plan', 'delete:plan', 'delete:fork', 'delete:nested']);
     expect(deleted.response.body).toMatchObject({ ok: true, deletedChat: 'plan', deletedSideChats: ['fork', 'nested'] });
 
-    // The delete setting archives instead: the side chats are archived as well.
-    const archivedByDelete = await run('archive', 'DELETE');
-    expect(archivedByDelete.calls.filter((call) => !call.startsWith('stop:'))).toEqual([
-      'archive:plan',
-      'archive:fork',
-      'archive:nested',
+    // The delete setting trashes instead: the side chats are trashed as well.
+    const trashedByDelete = await run('trash', 'DELETE');
+    expect(trashedByDelete.calls.filter((call) => !call.startsWith('stop:'))).toEqual([
+      'trash:plan',
+      'trash:fork',
+      'trash:nested',
     ]);
-    expect(archivedByDelete.response.body).toMatchObject({ archivedChat: 'plan', archivedSideChats: ['fork', 'nested'] });
+    expect(trashedByDelete.response.body).toMatchObject({ trashedChat: 'plan', trashedSideChats: ['fork', 'nested'] });
 
-    const archived = await run('permanent', 'POST');
-    expect(archived.calls.filter((call) => !call.startsWith('stop:'))).toEqual(['archive:plan', 'archive:fork', 'archive:nested']);
+    const trashed = await run('permanent', 'POST');
+    expect(trashed.calls.filter((call) => !call.startsWith('stop:'))).toEqual(['trash:plan', 'trash:fork', 'trash:nested']);
 
     // A side chat that cannot stop keeps everything: nothing is left without its source.
-    for (const [mode, method] of [['permanent', 'DELETE'], ['archive', 'DELETE'], ['permanent', 'POST']] as const) {
+    for (const [mode, method] of [['permanent', 'DELETE'], ['trash', 'DELETE'], ['permanent', 'POST']] as const) {
       const stuck = await run(mode, method, 'nested');
       expect(stuck.calls).toEqual(['stop:fork']);
       expect(stuck.response).toMatchObject({ status: 500, body: { ok: false, error: 'could not stop side chat nested: daemon unreachable' } });

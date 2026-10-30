@@ -191,9 +191,12 @@ const CATALOG_MIGRATIONS: readonly HubDatabaseMigration[] = [
       const lifecycleSources = [
         { table: 'hub_canonical_drones', jsonColumn: 'lifecycle_json' },
         { table: 'hub_canonical_pending_drones', jsonColumn: 'lifecycle_json' },
+        { table: 'hub_canonical_trashed_drones', jsonColumn: 'lifecycle_json' },
+        // The trash tables kept their archive names until they were renamed.
         { table: 'hub_canonical_archived_drones', jsonColumn: 'lifecycle_json' },
         { table: 'hub_drones', jsonColumn: 'drone_json' },
         { table: 'hub_pending_drones', jsonColumn: 'pending_json' },
+        { table: 'hub_trashed_drones', jsonColumn: 'trashed_json' },
         { table: 'hub_archived_drones', jsonColumn: 'archived_json' },
       ];
       for (const { table, jsonColumn } of lifecycleSources) {

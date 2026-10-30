@@ -1,4 +1,4 @@
-export type SettingsTabId = 'notifications' | 'custom-events' | 'usage' | 'general' | 'next-actions' | 'asks' | 'companion' | 'workspaces' | 'recordings' | 'devices' | 'sync' | 'backups' | 'profiles' | 'trash' | 'archive' | 'shortcuts' | 'skills' | 'mcp' | 'agents' | 'components' | 'system';
+export type SettingsTabId = 'notifications' | 'custom-events' | 'usage' | 'general' | 'next-actions' | 'asks' | 'companion' | 'workspaces' | 'recordings' | 'devices' | 'sync' | 'backups' | 'profiles' | 'trash' | 'shortcuts' | 'skills' | 'mcp' | 'agents' | 'components' | 'system';
 
 export const SETTINGS_TABS: Array<{
   id: SettingsTabId;
@@ -71,14 +71,8 @@ export const SETTINGS_TABS: Array<{
   {
     id: 'trash',
     label: 'Trash',
-    title: 'Trash behavior',
-    description: 'Decide whether delete actions archive first or remove drones and chats permanently.',
-  },
-  {
-    id: 'archive',
-    label: 'Archive',
-    title: 'Archive',
-    description: 'Review archived drones and chats, then restore or delete them for real.',
+    title: 'Trash',
+    description: 'Choose whether delete moves drones and chats to the trash first, then restore or permanently delete what is in it.',
   },
   {
     id: 'shortcuts',

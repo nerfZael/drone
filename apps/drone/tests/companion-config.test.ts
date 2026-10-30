@@ -169,7 +169,7 @@ describe('Companion settings', () => {
         'You are Companion, a concise voice-first assistant embedded in Drone Hub.',
         'Use tools to inspect Drone Hub and perform requested UI changes. Do not describe UI actions instead of using tools.',
         'Read a composer or editor target before patching it. Use the target-specific patch tool and retry after rereading when a revision is stale.',
-        'Use keyword chat search only when it helps answer the request. Archived chats are unavailable.',
+        'Use keyword chat search only when it helps answer the request. Trashed chats are unavailable.',
         'You may highlight drones but cannot open or navigate to drones or chats.',
       ].join('\n'),
     });

@@ -36,16 +36,16 @@ export async function commitDroneMetadataPatch(opts: {
   if (!repository) {
     const state = opts.state ?? 'real';
     return await updateRegistry((registry: any) => {
-      const bucketName = state === 'real' ? 'drones' : state === 'pending' ? 'pending' : 'archived';
+      const bucketName = state === 'real' ? 'drones' : state === 'pending' ? 'pending' : 'trashed';
       const bucket = registry?.[bucketName];
       const found = findDroneEntryByIdentity({ drones: bucket }, opts.droneId);
       if (!found) throw new Error(`unknown drone: ${opts.droneId}`);
       const current = found.entry;
       const chats = current.chats;
-      const archivedChats = current.archivedChats;
+      const trashedChats = current.trashedChats;
       const next = opts.transform({ ...current });
       if (chats !== undefined) next.chats = chats;
-      if (archivedChats !== undefined) next.archivedChats = archivedChats;
+      if (trashedChats !== undefined) next.trashedChats = trashedChats;
       registry[bucketName][found.key] = next;
       const runtimeRaw = next.runtime;
       const stableId = normalizeDroneIdentity(next.id) || normalizeDroneIdentity(opts.droneId);
@@ -56,10 +56,10 @@ export async function commitDroneMetadataPatch(opts: {
         containerName: String(next.containerName ?? '').trim() || null,
         runtimeKind: String(runtimeRaw && typeof runtimeRaw === 'object' ? runtimeRaw.kind : runtimeRaw ?? 'container'),
         phase: String(next.phase ?? '').trim() || null,
-        archivedAt: state === 'archived' ? String(next.archivedAt ?? '').trim() || null : null,
-        deleteAt: state === 'archived' ? String(next.deleteAt ?? '').trim() || null : null,
-        archiveRetention: state === 'archived' ? String(next.archiveRetention ?? '').trim() || null : null,
-        archiveRuntimePolicy: state === 'archived' ? String(next.archiveRuntimePolicy ?? '').trim() || null : null,
+        trashedAt: state === 'trashed' ? String(next.trashedAt ?? '').trim() || null : null,
+        deleteAt: state === 'trashed' ? String(next.deleteAt ?? '').trim() || null : null,
+        trashRetention: state === 'trashed' ? String(next.trashRetention ?? '').trim() || null : null,
+        trashRuntimePolicy: state === 'trashed' ? String(next.trashRuntimePolicy ?? '').trim() || null : null,
         lifecycle: next,
         version: 1,
         updatedAt: new Date().toISOString(),
@@ -143,7 +143,7 @@ export async function renameDroneDisplayName(opts: {
   });
   if ((globalThis as any).Bun) {
     await updateRegistry((registry: any) => {
-      for (const bucketName of ['drones', 'pending', 'archived']) {
+      for (const bucketName of ['drones', 'pending', 'trashed']) {
         const found = findDroneEntryByIdentity({ drones: registry?.[bucketName] }, opts.droneId);
         if (found) found.entry.name = opts.name;
       }

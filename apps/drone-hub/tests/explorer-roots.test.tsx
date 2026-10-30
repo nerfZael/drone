@@ -75,7 +75,7 @@ describe('explorer roots', () => {
       .toEqual(['host:guides']);
   });
 
-  test("a deleted or archived chat's home leaves every drone's explorer; other roots stay", () => {
+  test("a deleted or trashed chat's home leaves every drone's explorer; other roots stay", () => {
     const home = (chatId: string) => ({ id: `host:chat-home-${chatId}`, browseId: `host:chat-home-${chatId}`, name: `${chatId} home`, kind: 'folder' as const, path: `/homes/${chatId}` });
     addExplorerRoot('homes-a', home('c1'));
     addExplorerRoot('homes-a', pin('host:guides'));

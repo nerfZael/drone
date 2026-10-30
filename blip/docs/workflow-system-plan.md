@@ -69,7 +69,7 @@ A drone owns workflows, but a workflow invocation must not reuse one of the dron
 
 Every `call` creates either a fresh hidden chat on the owner drone or a fresh hidden child drone, according to its runner. Both runner kinds use a canonical Drone Hub chat backed by Blip or Codex and carry workflow-origin metadata containing the workflow, run, and invocation IDs. The workflow run stores stable execution-drone, child-drone, chat, and prompt-run IDs instead of creating a separate transcript system.
 
-Hidden means the chat is omitted from the ordinary sidebar, chat switcher, and Canvas. It is still a complete, fully interactive chat. Clicking an invocation in the Workflows tab opens it in the existing chat surface, where the user may send more messages, stop it, rename it, archive it, or delete it. The workflow captures only the result associated with its own prompt-run ID; later user turns do not rewrite the invocation result. If a user interrupts or deletes the chat before that prompt finishes, the invocation fails clearly.
+Hidden means the chat is omitted from the ordinary sidebar, chat switcher, and Canvas. It is still a complete, fully interactive chat. Clicking an invocation in the Workflows tab opens it in the existing chat surface, where the user may send more messages, stop it, rename it, move it to the trash, or delete it. The workflow captures only the result associated with its own prompt-run ID; later user turns do not rewrite the invocation result. If a user interrupts or deletes the chat before that prompt finishes, the invocation fails clearly.
 
 Later runner adapters may use:
 
@@ -854,7 +854,7 @@ Every state transition increments `revision`. Definition updates increment the w
 
 Deleting a workflow is rejected while it has a pending or active run. After confirmation or approval, version 1 deletes the definition, retained runs, and every chat or child drone created by those runs. Owner-drone deletion also removes child drones through the existing fleet-descendant lifecycle.
 
-A workflow-created chat or child drone is fully interactive, but its retention parent is the workflow run. Deleting a terminal run permanently deletes every runner resource created by that run. If a user independently renames, archives, or deletes one first, the retained workflow run remains valid because it stores its own bounded result projection. The Workflows tab shows when the linked resource is unavailable.
+A workflow-created chat or child drone is fully interactive, but its retention parent is the workflow run. Deleting a terminal run permanently deletes every runner resource created by that run. If a user independently renames, trashes, or deletes one first, the retained workflow run remains valid because it stores its own bounded result projection. The Workflows tab shows when the linked resource is unavailable.
 
 On Hub restart, completed and terminal runs remain inspectable. Version 1 marks formerly active runs as failed with an interruption reason and aborts or closes any recoverable child handles. Automatic run resume is deferred.
 
@@ -1044,7 +1044,7 @@ Browser-safe DTOs may move to a shared protocol package if both backend and fron
 - Runner support remains intentionally limited to Blip and Codex; other built-in, native, and external agents still need explicit adapters.
 - Hidden workflow chats add one deliberate visibility state that ordinary chat lists, the sidebar, the chat switcher, and Canvas must consistently exclude.
 - Hidden workflow child drones add a second visibility boundary. They remain addressable for direct workflow navigation but are excluded from ordinary drone lists, counts, sidebar groups, Canvas ordering, and MCP discovery.
-- User actions can interrupt, archive, rename, or delete an active workflow chat. The executor must map those actions to clear invocation state rather than assuming exclusive control.
+- User actions can interrupt, trash, rename, or delete an active workflow chat. The executor must map those actions to clear invocation state rather than assuming exclusive control.
 - Run deletion is deliberately destructive because it also deletes its chats and child drones. The UI must make the cascade explicit.
 - Full-definition MCP updates may be large, but they are simpler and safer than partial operations. Definition size must be bounded.
 - Timeout-only workflows can still create many short invocations. Normalized invocation rows and pagination avoid an unbounded run JSON blob, but retained history can still consume substantial storage.
@@ -1143,7 +1143,7 @@ Browser-safe DTOs may move to a shared protocol package if both backend and fron
 
 - [x] Mark interrupted runs consistently during Hub startup.
 - [ ] Test stale updates, duplicate execution requests, approval races, cancellation races, and drone deletion.
-- [ ] Test run and workflow deletion cascades, including already-missing or archived chats.
+- [ ] Test run and workflow deletion cascades, including already-missing or trashed chats.
 - [x] Test drone-principal, host-principal, and native-assistant authorization.
 - [ ] Test malformed output, optional fan-out and loop caps, timeout termination, and write serialization.
 - [ ] Test every valid and invalid permission combination and its effective tool catalog.
@@ -1215,6 +1215,6 @@ Browser-safe DTOs may move to a shared protocol package if both backend and fron
 
 A: No in version 1. Add an explicit workflow copy or export operation later so cloning does not silently duplicate automation and history.
 
-### 2. What should happen to workflow records during recoverable drone archival versus permanent deletion?
+### 2. What should happen to workflow records while a drone is in the trash versus permanent deletion?
 
-A: Keep workflows while a drone is archived or recoverable. Cascade only during the final deletion path that removes the drone's other durable records.
+A: Keep workflows while a drone is in the trash. Cascade only during the final deletion path that removes the drone's other durable records.

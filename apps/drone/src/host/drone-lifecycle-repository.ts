@@ -7,7 +7,7 @@ import {
 } from './hub-database';
 import { appendHubOutboxEvent, initializeHubOutbox, type AppendHubOutboxEvent } from './hub-outbox';
 
-export type CanonicalDroneLifecycleState = 'real' | 'pending' | 'archived';
+export type CanonicalDroneLifecycleState = 'real' | 'pending' | 'trashed';
 
 export type CanonicalDroneLifecycleRecord = {
   state: CanonicalDroneLifecycleState;
@@ -16,10 +16,10 @@ export type CanonicalDroneLifecycleRecord = {
   containerName: string | null;
   runtimeKind: string;
   phase: string | null;
-  archivedAt: string | null;
+  trashedAt: string | null;
   deleteAt: string | null;
-  archiveRetention: string | null;
-  archiveRuntimePolicy: string | null;
+  trashRetention: string | null;
+  trashRuntimePolicy: string | null;
   lifecycle: Record<string, any>;
   version: number;
   updatedAt: string;
@@ -51,16 +51,16 @@ type LifecycleRow = {
   container_name: string | null;
   runtime_kind: string;
   phase: string | null;
-  archived_at?: string | null;
+  trashed_at?: string | null;
   delete_at?: string | null;
-  archive_retention?: string | null;
-  archive_runtime_policy?: string | null;
+  trash_retention?: string | null;
+  trash_runtime_policy?: string | null;
   lifecycle_json: string;
   version: number;
   updated_at: string;
 };
 
-const LIFECYCLE_MIGRATIONS: readonly HubDatabaseMigration[] = [
+export const LIFECYCLE_MIGRATIONS: readonly HubDatabaseMigration[] = [
   {
     version: 1,
     name: 'canonical drone lifecycle tables',
@@ -128,12 +128,54 @@ const LIFECYCLE_MIGRATIONS: readonly HubDatabaseMigration[] = [
       `);
     },
   },
+  {
+    version: 3,
+    name: 'rename archived drones to trashed',
+    migrate(connection) {
+      connection.exec(`
+        ALTER TABLE hub_canonical_archived_drones RENAME TO hub_canonical_trashed_drones;
+        ALTER TABLE hub_canonical_trashed_drones RENAME COLUMN archived_at TO trashed_at;
+        ALTER TABLE hub_canonical_trashed_drones RENAME COLUMN archive_retention TO trash_retention;
+        ALTER TABLE hub_canonical_trashed_drones RENAME COLUMN archive_runtime_policy TO trash_runtime_policy;
+        DROP INDEX idx_hub_canonical_archived_drones_delete_at;
+        CREATE INDEX idx_hub_canonical_trashed_drones_delete_at
+          ON hub_canonical_trashed_drones (delete_at);
+        UPDATE hub_canonical_trashed_drones
+        SET lifecycle_json = json_set(lifecycle_json, '$.trashedAt', trashed_at, '$.trashRetention', trash_retention)
+        WHERE json_valid(lifecycle_json);
+        UPDATE hub_canonical_trashed_drones
+        SET lifecycle_json = json_set(lifecycle_json, '$.trashRuntimePolicy', trash_runtime_policy)
+        WHERE json_valid(lifecycle_json) AND trash_runtime_policy IS NOT NULL;
+        UPDATE hub_canonical_trashed_drones
+        SET lifecycle_json = json_remove(lifecycle_json, '$.archivedAt', '$.archiveRetention', '$.archiveRuntimePolicy')
+        WHERE json_valid(lifecycle_json);
+        UPDATE hub_canonical_drones
+        SET lifecycle_json = json_remove(lifecycle_json, '$.archivedAt', '$.archiveRetention', '$.archiveRuntimePolicy')
+        WHERE json_valid(lifecycle_json);
+        UPDATE hub_canonical_pending_drones
+        SET lifecycle_json = json_remove(lifecycle_json, '$.archivedAt', '$.archiveRetention', '$.archiveRuntimePolicy')
+        WHERE json_valid(lifecycle_json);
+
+        CREATE TABLE hub_drone_lifecycle_tombstones_next (
+          drone_id TEXT NOT NULL PRIMARY KEY,
+          prior_state TEXT NOT NULL CHECK (prior_state IN ('real', 'pending', 'trashed')),
+          deleted_at TEXT NOT NULL,
+          reason TEXT NOT NULL
+        );
+        INSERT INTO hub_drone_lifecycle_tombstones_next (drone_id, prior_state, deleted_at, reason)
+          SELECT drone_id, CASE prior_state WHEN 'archived' THEN 'trashed' ELSE prior_state END, deleted_at, reason
+          FROM hub_drone_lifecycle_tombstones;
+        DROP TABLE hub_drone_lifecycle_tombstones;
+        ALTER TABLE hub_drone_lifecycle_tombstones_next RENAME TO hub_drone_lifecycle_tombstones;
+      `);
+    },
+  },
 ];
 
 const TABLES: Record<CanonicalDroneLifecycleState, string> = {
   real: 'hub_canonical_drones',
   pending: 'hub_canonical_pending_drones',
-  archived: 'hub_canonical_archived_drones',
+  trashed: 'hub_canonical_trashed_drones',
 };
 
 function normalizeId(raw: unknown): string {
@@ -145,10 +187,10 @@ function normalizeId(raw: unknown): string {
 function cloneLifecyclePayload(raw: unknown): Record<string, any> {
   const source = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, any>) : {};
   const payload = { ...source };
-  // Chat, transcript, prompt, and archived-chat state have independent owners.
+  // Chat, transcript, prompt, and trashed-chat state have independent owners.
   // Lifecycle writes must never pull those aggregates back into a large row.
   delete payload.chats;
-  delete payload.archivedChats;
+  delete payload.trashedChats;
   return JSON.parse(JSON.stringify(payload));
 }
 
@@ -181,10 +223,10 @@ function rowToRecord(state: CanonicalDroneLifecycleState, row: LifecycleRow | un
     containerName: row.container_name,
     runtimeKind: row.runtime_kind,
     phase: row.phase,
-    archivedAt: row.archived_at ?? null,
+    trashedAt: row.trashed_at ?? null,
     deleteAt: row.delete_at ?? null,
-    archiveRetention: row.archive_retention ?? null,
-    archiveRuntimePolicy: row.archive_runtime_policy ?? null,
+    trashRetention: row.trash_retention ?? null,
+    trashRuntimePolicy: row.trash_runtime_policy ?? null,
     lifecycle,
     version: Number(row.version),
     updatedAt: row.updated_at,
@@ -201,7 +243,7 @@ function selectById(
 }
 
 function selectAnyById(connection: HubDatabaseConnection, id: string): CanonicalDroneLifecycleRecord | null {
-  return selectById(connection, 'real', id) ?? selectById(connection, 'pending', id) ?? selectById(connection, 'archived', id);
+  return selectById(connection, 'real', id) ?? selectById(connection, 'pending', id) ?? selectById(connection, 'trashed', id);
 }
 
 function hasLifecycleTombstone(connection: HubDatabaseConnection, id: string): boolean {
@@ -243,7 +285,7 @@ function assertActiveNameAvailable(
   id: string,
   name: string,
 ): void {
-  if (state === 'archived') return;
+  if (state === 'trashed') return;
   const conflict = connection.prepare(`
     SELECT drone_id FROM hub_canonical_drones WHERE name = ? AND drone_id != ?
     UNION ALL
@@ -289,27 +331,27 @@ function writeRecord(
   const fields = lifecycleFields(id, promotedEntry, now);
   assertActiveNameAvailable(connection, state, fields.id, fields.name);
   deleteOtherStates(connection, fields.id, state);
-  if (state === 'archived') {
-    const archivedAt = String(fields.lifecycle.archivedAt ?? '').trim();
+  if (state === 'trashed') {
+    const trashedAt = String(fields.lifecycle.trashedAt ?? '').trim();
     const deleteAt = String(fields.lifecycle.deleteAt ?? '').trim();
-    const archiveRetention = String(fields.lifecycle.archiveRetention ?? '').trim();
-    if (!archivedAt || !deleteAt || !archiveRetention) throw new Error(`Archived drone ${fields.id} is missing archive metadata`);
-    const archiveRuntimePolicy = String(fields.lifecycle.archiveRuntimePolicy ?? '').trim() || null;
+    const trashRetention = String(fields.lifecycle.trashRetention ?? '').trim();
+    if (!trashedAt || !deleteAt || !trashRetention) throw new Error(`Trashed drone ${fields.id} is missing trash metadata`);
+    const trashRuntimePolicy = String(fields.lifecycle.trashRuntimePolicy ?? '').trim() || null;
     connection.prepare(`
-      INSERT INTO ${TABLES.archived} (
-        drone_id, name, container_name, runtime_kind, phase, archived_at, delete_at,
-        archive_retention, archive_runtime_policy, lifecycle_json, version, updated_at
+      INSERT INTO ${TABLES.trashed} (
+        drone_id, name, container_name, runtime_kind, phase, trashed_at, delete_at,
+        trash_retention, trash_runtime_policy, lifecycle_json, version, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(drone_id) DO UPDATE SET
         name = excluded.name, container_name = excluded.container_name,
         runtime_kind = excluded.runtime_kind, phase = excluded.phase,
-        archived_at = excluded.archived_at, delete_at = excluded.delete_at,
-        archive_retention = excluded.archive_retention,
-        archive_runtime_policy = excluded.archive_runtime_policy,
+        trashed_at = excluded.trashed_at, delete_at = excluded.delete_at,
+        trash_retention = excluded.trash_retention,
+        trash_runtime_policy = excluded.trash_runtime_policy,
         lifecycle_json = excluded.lifecycle_json, version = excluded.version, updated_at = excluded.updated_at
     `).run(
       fields.id, fields.name, fields.containerName, fields.runtimeKind, fields.phase,
-      archivedAt, deleteAt, archiveRetention, archiveRuntimePolicy,
+      trashedAt, deleteAt, trashRetention, trashRuntimePolicy,
       JSON.stringify(fields.lifecycle), version, now,
     );
   } else {
@@ -365,10 +407,10 @@ export class DroneLifecycleRepository {
           inserted = true;
         }
       }
-      for (const [key, entry] of Object.entries(registryRaw?.archived ?? {}) as Array<[string, any]>) {
+      for (const [key, entry] of Object.entries(registryRaw?.trashed ?? {}) as Array<[string, any]>) {
         const id = normalizeId(String(entry?.id ?? key));
         if (!selectAnyById(connection, id) && !hasLifecycleTombstone(connection, id)) {
-          writeRecord(connection, 'archived', id, entry, now, 1);
+          writeRecord(connection, 'trashed', id, entry, now, 1);
           inserted = true;
         }
       }

@@ -6,13 +6,13 @@ import { expect, test } from 'bun:test';
 import { resetHubDatabaseForTests } from '../src/host/hub-database';
 import { resetDroneRootDirForTests } from '../src/host/paths';
 import {
-  archiveChatInStore,
+  trashChatInStore,
   searchActiveChatMessages,
   upsertChatInStore,
   upsertTranscriptTurnInStore,
 } from '../src/hub/transcript-store';
 
-test('active chat keyword search indexes visible text and drops archived chats', async () => {
+test('active chat keyword search indexes visible text and drops trashed chats', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'drone-chat-search-'));
   const previous = process.env.DRONE_DATA_DIR;
   process.env.DRONE_DATA_DIR = path.join(root, 'data');
@@ -75,12 +75,12 @@ test('active chat keyword search indexes visible text and drops archived chats',
       chatName: 'review',
       chatEntry: { id: 'surviving-chat', createdAt: '2026-08-15T11:00:00.000Z' },
     });
-    await archiveChatInStore({
+    await trashChatInStore({
       droneId: 'search-drone',
       chatName: 'default',
-      archivedAt: '2026-08-15T11:00:00.000Z',
+      trashedAt: '2026-08-15T11:00:00.000Z',
       deleteAt: '2026-09-15T11:00:00.000Z',
-      archiveRetention: '30d',
+      trashRetention: '30d',
     });
     expect(
       (

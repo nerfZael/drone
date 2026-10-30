@@ -21,11 +21,11 @@ function createDroneLifecycleServiceHandler(
   deps: DroneLifecycleRouteDependencies,
 ): LegacyRouteHandler {
   const {
-    archiveDroneById,
-    archiveRetentionMs,
-    cleanupExpiredArchivedChats,
+    trashDroneById,
+    trashRetentionMs,
+    cleanupExpiredTrashedChats,
     commitDroneMetadataPatch,
-    deleteArchivedChatById,
+    deleteTrashedChatById,
     deleteCanonicalDroneLifecycle,
     deleteNativeChatSessionsForDrone,
     dequeueProvisioning,
@@ -37,13 +37,13 @@ function createDroneLifecycleServiceHandler(
     findDroneIdByRef,
     hubLog,
     isDraftDroneEntry,
-    listArchivedChatMetadataFromStore,
+    listTrashedChatMetadataFromStore,
     listCanonicalDroneLifecycleForRead,
     loadRegistry,
     looksLikeContainerNotRunningError,
     looksLikeMissingContainerError,
-    normalizeArchiveRetention,
-    normalizeArchiveRuntimePolicy,
+    normalizeTrashRetention,
+    normalizeTrashRuntimePolicy,
     normalizeChatName,
     normalizeDisabledRepoKeys,
     normalizeDroneIdentity,
@@ -52,22 +52,22 @@ function createDroneLifecycleServiceHandler(
     nowIso,
     parseIsoToMs,
     readDroneChatCleanupProjectionFromStore,
-    removeArchivedDroneById,
+    removeTrashedDroneById,
     removeDroneTreeById,
     renameDrone,
-    resolveArchiveDeleteAtIso,
+    resolveTrashDeleteAtIso,
     resolveCanonicalDroneOrPendingForReadRef,
     resolveDroneOrPendingForReadRef,
     resolveDroneOrRespond,
     resolveEffectiveDeleteActionSettings,
-    restoreArchivedChatById,
-    restoreArchivedDroneById,
+    restoreTrashedChatById,
+    restoreTrashedDroneById,
     revokeMcpAccessTokensForDrone,
     runDroneLifecycleAction,
     setDroneEnvironmentMetadata,
     setDroneGroup,
     stopAllDroneChatActivity,
-    triggerArchiveCleanup,
+    triggerTrashCleanup,
     withLockedDroneContainer,
   } = deps;
 
@@ -82,12 +82,12 @@ function createDroneLifecycleServiceHandler(
     else delete entry.containerName;
     if (record.phase) entry.phase = record.phase;
     else delete entry.phase;
-    if (record.state === 'archived') {
-      entry.archivedAt = record.archivedAt;
+    if (record.state === 'trashed') {
+      entry.trashedAt = record.trashedAt;
       entry.deleteAt = record.deleteAt;
-      entry.archiveRetention = record.archiveRetention;
-      if (record.archiveRuntimePolicy) entry.archiveRuntimePolicy = record.archiveRuntimePolicy;
-      else delete entry.archiveRuntimePolicy;
+      entry.trashRetention = record.trashRetention;
+      if (record.trashRuntimePolicy) entry.trashRuntimePolicy = record.trashRuntimePolicy;
+      else delete entry.trashRuntimePolicy;
     }
     return entry;
   }
@@ -98,7 +98,7 @@ function createDroneLifecycleServiceHandler(
     return {
       ...entry,
       chats: projected.chats,
-      archivedChats: projected.archivedChats,
+      trashedChats: projected.trashedChats,
     };
   }
 
@@ -467,13 +467,13 @@ function createDroneLifecycleServiceHandler(
         return;
       }
 
-      // POST /api/drones/:id/archive
+      // POST /api/drones/:id/trash
       if (
         method === 'POST' &&
         parts.length === 4 &&
         parts[0] === 'api' &&
         parts[1] === 'drones' &&
-        parts[3] === 'archive'
+        parts[3] === 'trash'
       ) {
         const droneRef = decodeURIComponent(parts[2]);
         const resolvedTarget = await resolveCanonicalDroneOrPendingForReadRef(droneRef);
@@ -489,8 +489,8 @@ function createDroneLifecycleServiceHandler(
         }
         const droneName = String(snapshotDrone?.name ?? droneRef).trim() || droneRef;
         const deleteSettings = await resolveEffectiveDeleteActionSettings();
-        const archiveRetention = deleteSettings.archiveRetention;
-        const archiveRuntimePolicy = deleteSettings.archiveRuntimePolicy;
+        const trashRetention = deleteSettings.trashRetention;
+        const trashRuntimePolicy = deleteSettings.trashRuntimePolicy;
 
         const pendingResult = resolvedTarget.kind === 'real'
           ? { kind: 'real' as const }
@@ -505,11 +505,11 @@ function createDroneLifecycleServiceHandler(
             ok: true,
             id: droneId,
             name: droneName,
-            archived: false,
+            trashed: false,
             removedPending: true,
-            archiveRetention,
-            archiveRuntimePolicy,
-            archivedAt: null,
+            trashRetention,
+            trashRuntimePolicy,
+            trashedAt: null,
             deleteAt: null,
           });
           return;
@@ -522,11 +522,11 @@ function createDroneLifecycleServiceHandler(
         await stopAllDroneChatActivity({
           droneId,
           droneEntry: snapshotDrone,
-          reason: 'archive',
+          reason: 'trash',
           updateLiveRegistry: true,
         });
 
-        if (archiveRuntimePolicy === 'stop' && droneRuntime(snapshotDrone) !== 'host') {
+        if (trashRuntimePolicy === 'stop' && droneRuntime(snapshotDrone) !== 'host') {
           const containerName =
             String(
               snapshotDrone?.containerName ?? snapshotDrone?.name ?? `drone-${droneId}`,
@@ -538,15 +538,15 @@ function createDroneLifecycleServiceHandler(
             if (!looksLikeContainerNotRunningError(msg) && !looksLikeMissingContainerError(msg)) {
               json(res, 500, {
                 ok: false,
-                error: `failed to stop drone container "${containerName}" before archive: ${msg}`,
+                error: `failed to stop drone container "${containerName}" before trashing it: ${msg}`,
               });
               return;
             }
           }
         }
 
-        const r = await archiveDroneById({ id: droneId, archiveRetention, archiveRuntimePolicy });
-        if (!r.hadEntry || !r.archived) {
+        const r = await trashDroneById({ id: droneId, trashRetention, trashRuntimePolicy });
+        if (!r.hadEntry || !r.trashed) {
           json(res, 404, { ok: false, error: `unknown drone: ${droneRef}` });
           return;
         }
@@ -555,40 +555,40 @@ function createDroneLifecycleServiceHandler(
           ok: true,
           id: r.id,
           name: r.name,
-          archived: r.archived,
-          archiveRetention: r.archiveRetention,
-          archiveRuntimePolicy: r.archiveRuntimePolicy,
-          archivedAt: r.archivedAt,
+          trashed: r.trashed,
+          trashRetention: r.trashRetention,
+          trashRuntimePolicy: r.trashRuntimePolicy,
+          trashedAt: r.trashedAt,
           deleteAt: r.deleteAt,
         });
         return;
       }
 
-      // GET /api/archive/drones
+      // GET /api/trash/drones
       if (
         method === 'GET' &&
         parts.length === 3 &&
         parts[0] === 'api' &&
-        parts[1] === 'archive' &&
+        parts[1] === 'trash' &&
         parts[2] === 'drones'
       ) {
-        triggerArchiveCleanup('api:archive-drones');
+        triggerTrashCleanup('api:trash-drones');
         const nowMs = parseIsoToMs(nowIso()) ?? Date.now();
-        const canonicalArchived = await listCanonicalDroneLifecycleForRead('archived');
-        const archiveEntries: Array<[string, any]> = canonicalArchived
-          ? canonicalArchived.map((record: any) => [record.id, lifecycleEntryFromRecord(record)])
-          : Object.entries((await loadRegistry())?.archived ?? {}) as Array<[string, any]>;
-        const archived = archiveEntries
+        const canonicalTrashed = await listCanonicalDroneLifecycleForRead('trashed');
+        const trashEntries: Array<[string, any]> = canonicalTrashed
+          ? canonicalTrashed.map((record: any) => [record.id, lifecycleEntryFromRecord(record)])
+          : Object.entries((await loadRegistry())?.trashed ?? {}) as Array<[string, any]>;
+        const trashed = trashEntries
           .map(([id, entry]) => {
             const droneId = normalizeDroneIdentity(id);
             if (!droneId) return null;
-            const archivedAt =
-              String(entry?.archivedAt ?? '').trim() || String(entry?.createdAt ?? nowIso());
-            const deleteAt = resolveArchiveDeleteAtIso(entry);
+            const trashedAt =
+              String(entry?.trashedAt ?? '').trim() || String(entry?.createdAt ?? nowIso());
+            const deleteAt = resolveTrashDeleteAtIso(entry);
             const deleteAtMs = parseIsoToMs(deleteAt);
             if (deleteAtMs != null && deleteAtMs <= nowMs) return null;
-            const retention = normalizeArchiveRetention(entry?.archiveRetention);
-            const runtimePolicy = normalizeArchiveRuntimePolicy(entry?.archiveRuntimePolicy);
+            const retention = normalizeTrashRetention(entry?.trashRetention);
+            const runtimePolicy = normalizeTrashRuntimePolicy(entry?.trashRuntimePolicy);
             return {
               id: droneId,
               name: String(entry?.name ?? '').trim() || droneId,
@@ -597,37 +597,37 @@ function createDroneLifecycleServiceHandler(
                   ? String(entry.group).trim()
                   : null,
               createdAt: String(entry?.createdAt ?? '').trim() || null,
-              archivedAt,
+              trashedAt,
               deleteAt,
               deleteInMs: deleteAtMs == null ? null : Math.max(0, deleteAtMs - nowMs),
-              archiveRetention: retention,
-              archiveRetentionMs: archiveRetentionMs(retention),
-              archiveRuntimePolicy: runtimePolicy,
+              trashRetention: retention,
+              trashRetentionMs: trashRetentionMs(retention),
+              trashRuntimePolicy: runtimePolicy,
               containerName: String(entry?.containerName ?? '').trim() || `drone-${droneId}`,
               repoPath: String(entry?.repoPath ?? '').trim() || '',
             };
           })
           .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry))
           .sort((a, b) => {
-            const ams = parseIsoToMs(a.archivedAt) ?? 0;
-            const bms = parseIsoToMs(b.archivedAt) ?? 0;
+            const ams = parseIsoToMs(a.trashedAt) ?? 0;
+            const bms = parseIsoToMs(b.trashedAt) ?? 0;
             return bms - ams;
           });
         json(res, 200, {
           ok: true,
-          archived,
-          total: archived.length,
+          trashed,
+          total: trashed.length,
           now: new Date(nowMs).toISOString(),
         });
         return;
       }
 
-      // GET /api/archive/chats
+      // GET /api/trash/chats
       if (
         method === 'GET' &&
         parts.length === 3 &&
         parts[0] === 'api' &&
-        parts[1] === 'archive' &&
+        parts[1] === 'trash' &&
         parts[2] === 'chats'
       ) {
         const inboundRequestId = String(req.headers['x-request-id'] ?? '').trim();
@@ -635,33 +635,33 @@ function createDroneLifecycleServiceHandler(
         res.setHeader('x-request-id', requestId);
         const startedAt = performance.now();
         const memoryBefore = captureHubProcessMemory();
-        hubLog('info', 'archive chat list request started', { requestId, memory: memoryBefore });
+        hubLog('info', 'trash chat list request started', { requestId, memory: memoryBefore });
         try {
-          await cleanupExpiredArchivedChats({ reason: 'api:archive-chats' });
+          await cleanupExpiredTrashedChats({ reason: 'api:trash-chats' });
           const nowMs = parseIsoToMs(nowIso()) ?? Date.now();
           const canonicalReal = await listCanonicalDroneLifecycleForRead('real');
-          const listed = listArchivedChatMetadataFromStore({
+          const listed = listTrashedChatMetadataFromStore({
             includeStoredContentBytes: hubMemoryDiagnosticsEnabled(),
           });
           let droneEntries: Array<[string, any]> | null = null;
           if (canonicalReal && listed.available) {
-            const archivedByDroneId = new Map<string, Array<any>>();
-            for (const chat of listed.archivedChats) {
-              const entries = archivedByDroneId.get(chat.droneId) ?? [];
+            const trashedByDroneId = new Map<string, Array<any>>();
+            for (const chat of listed.trashedChats) {
+              const entries = trashedByDroneId.get(chat.droneId) ?? [];
               entries.push(chat);
-              archivedByDroneId.set(chat.droneId, entries);
+              trashedByDroneId.set(chat.droneId, entries);
             }
             droneEntries = canonicalReal.map((record: any) => [
               record.id,
               {
                 ...lifecycleEntryFromRecord(record),
-                archivedChats: Object.fromEntries(
-                  (archivedByDroneId.get(record.id) ?? []).map((chat: any) => [
+                trashedChats: Object.fromEntries(
+                  (trashedByDroneId.get(record.id) ?? []).map((chat: any) => [
                     chat.chatName,
                     {
-                      archivedAt: chat.archivedAt,
+                      trashedAt: chat.trashedAt,
                       deleteAt: chat.deleteAt,
-                      archiveRetention: chat.archiveRetention,
+                      trashRetention: chat.trashRetention,
                     },
                   ]),
                 ),
@@ -671,66 +671,66 @@ function createDroneLifecycleServiceHandler(
           if (!droneEntries) {
             droneEntries = Object.entries((await loadRegistry())?.drones ?? {}) as Array<[string, any]>;
           }
-          const archived = droneEntries
+          const trashed = droneEntries
             .flatMap(([droneIdRaw, droneEntry]) => {
               const droneId = normalizeDroneIdentity(droneIdRaw);
               if (!droneId) return [];
               const droneName = String(droneEntry?.name ?? '').trim() || droneId;
-              return (Object.entries(droneEntry?.archivedChats ?? {}) as Array<[string, any]>)
+              return (Object.entries(droneEntry?.trashedChats ?? {}) as Array<[string, any]>)
                 .map(([chatNameRaw, entry]) => {
                   const chatName = normalizeChatName(chatNameRaw);
                   if (!chatName) return null;
-                  const archivedAt =
-                    String(entry?.archivedAt ?? '').trim() || String(entry?.createdAt ?? nowIso());
-                  const deleteAt = resolveArchiveDeleteAtIso(entry);
+                  const trashedAt =
+                    String(entry?.trashedAt ?? '').trim() || String(entry?.createdAt ?? nowIso());
+                  const deleteAt = resolveTrashDeleteAtIso(entry);
                   const deleteAtMs = parseIsoToMs(deleteAt);
                   if (deleteAtMs != null && deleteAtMs <= nowMs) return null;
-                  const retention = normalizeArchiveRetention(entry?.archiveRetention);
+                  const retention = normalizeTrashRetention(entry?.trashRetention);
                   return {
                     droneId,
                     droneName,
                     chatName,
-                    archivedAt,
+                    trashedAt,
                     deleteAt,
                     deleteInMs: deleteAtMs == null ? null : Math.max(0, deleteAtMs - nowMs),
-                    archiveRetention: retention,
-                    archiveRetentionMs: archiveRetentionMs(retention),
+                    trashRetention: retention,
+                    trashRetentionMs: trashRetentionMs(retention),
                   };
                 })
                 .filter((entry): entry is NonNullable<typeof entry> => Boolean(entry));
             })
             .sort((a, b) => {
-              const ams = parseIsoToMs(a.archivedAt) ?? 0;
-              const bms = parseIsoToMs(b.archivedAt) ?? 0;
+              const ams = parseIsoToMs(a.trashedAt) ?? 0;
+              const bms = parseIsoToMs(b.trashedAt) ?? 0;
               return bms - ams;
             });
-          const measuredStoredContentBytes = listed.archivedChats.every(
+          const measuredStoredContentBytes = listed.trashedChats.every(
             (chat: any) => typeof chat.storedContentBytes === 'number',
           );
           const storedContentBytes = listed.available && measuredStoredContentBytes
-            ? listed.archivedChats.reduce(
+            ? listed.trashedChats.reduce(
                 (total: number, chat: any) => total + (Number(chat.storedContentBytes) || 0),
                 0,
               )
             : null;
           const memoryAfter = captureHubProcessMemory();
-          hubLog('info', 'archive chat list request completed', {
+          hubLog('info', 'trash chat list request completed', {
             requestId,
             durationMs: Math.round((performance.now() - startedAt) * 10) / 10,
-            archiveCount: archived.length,
+            trashCount: trashed.length,
             storedContentBytes,
             memoryBefore,
             memoryAfter,
           });
           json(res, 200, {
             ok: true,
-            archived,
-            total: archived.length,
+            trashed,
+            total: trashed.length,
             now: new Date(nowMs).toISOString(),
           });
           return;
         } catch (error) {
-          hubLog('error', 'archive chat list request failed', {
+          hubLog('error', 'trash chat list request failed', {
             requestId,
             durationMs: Math.round((performance.now() - startedAt) * 10) / 10,
             memoryBefore,
@@ -741,24 +741,24 @@ function createDroneLifecycleServiceHandler(
         }
       }
 
-      // POST /api/archive/drones/:id/restore
+      // POST /api/trash/drones/:id/restore
       if (
         method === 'POST' &&
         parts.length === 5 &&
         parts[0] === 'api' &&
-        parts[1] === 'archive' &&
+        parts[1] === 'trash' &&
         parts[2] === 'drones' &&
         parts[4] === 'restore'
       ) {
-        const archivedDroneRef = decodeURIComponent(parts[3]);
-        const droneId = normalizeDroneIdentity(archivedDroneRef);
+        const trashedDroneRef = decodeURIComponent(parts[3]);
+        const droneId = normalizeDroneIdentity(trashedDroneRef);
         if (!droneId) {
-          json(res, 400, { ok: false, error: `invalid drone id: ${archivedDroneRef}` });
+          json(res, 400, { ok: false, error: `invalid drone id: ${trashedDroneRef}` });
           return;
         }
-        const r = await restoreArchivedDroneById({ id: droneId });
+        const r = await restoreTrashedDroneById({ id: droneId });
         if (!r.hadEntry) {
-          json(res, 404, { ok: false, error: r.error ?? `unknown archived drone: ${droneId}` });
+          json(res, 404, { ok: false, error: r.error ?? `unknown trashed drone: ${droneId}` });
           return;
         }
         if (!r.restored) {
@@ -769,26 +769,26 @@ function createDroneLifecycleServiceHandler(
         return;
       }
 
-      // POST /api/archive/drones/:id/chats/:chat/restore
+      // POST /api/trash/drones/:id/chats/:chat/restore
       if (
         method === 'POST' &&
         parts.length === 7 &&
         parts[0] === 'api' &&
-        parts[1] === 'archive' &&
+        parts[1] === 'trash' &&
         parts[2] === 'drones' &&
         parts[4] === 'chats' &&
         parts[6] === 'restore'
       ) {
-        const archivedDroneRef = decodeURIComponent(parts[3]);
-        const droneId = normalizeDroneIdentity(archivedDroneRef);
+        const trashedDroneRef = decodeURIComponent(parts[3]);
+        const droneId = normalizeDroneIdentity(trashedDroneRef);
         const chatName = normalizeChatName(decodeURIComponent(parts[5]));
         if (!droneId) {
-          json(res, 400, { ok: false, error: `invalid drone id: ${archivedDroneRef}` });
+          json(res, 400, { ok: false, error: `invalid drone id: ${trashedDroneRef}` });
           return;
         }
-        const r = await restoreArchivedChatById({ droneId, archivedChatName: chatName });
+        const r = await restoreTrashedChatById({ droneId, trashedChatName: chatName });
         if (!r.hadDrone || !r.hadChat) {
-          json(res, 404, { ok: false, error: `unknown archived chat: ${chatName}` });
+          json(res, 404, { ok: false, error: `unknown trashed chat: ${chatName}` });
           return;
         }
         if (!r.restored) {
@@ -805,24 +805,24 @@ function createDroneLifecycleServiceHandler(
         return;
       }
 
-      // DELETE /api/archive/drones/:id?keepVolume=0|1
+      // DELETE /api/trash/drones/:id?keepVolume=0|1
       if (
         method === 'DELETE' &&
         parts.length === 4 &&
         parts[0] === 'api' &&
-        parts[1] === 'archive' &&
+        parts[1] === 'trash' &&
         parts[2] === 'drones'
       ) {
-        const archivedDroneRef = decodeURIComponent(parts[3]);
-        const droneId = normalizeDroneIdentity(archivedDroneRef);
+        const trashedDroneRef = decodeURIComponent(parts[3]);
+        const droneId = normalizeDroneIdentity(trashedDroneRef);
         if (!droneId) {
-          json(res, 400, { ok: false, error: `invalid drone id: ${archivedDroneRef}` });
+          json(res, 400, { ok: false, error: `invalid drone id: ${trashedDroneRef}` });
           return;
         }
         const keepVolume = parseBoolParam(u.searchParams.get('keepVolume'), false);
-        const r = await removeArchivedDroneById({ id: droneId, keepVolume });
+        const r = await removeTrashedDroneById({ id: droneId, keepVolume });
         if (!r.hadEntry) {
-          json(res, 404, { ok: false, error: r.removeErr ?? `unknown archived drone: ${droneId}` });
+          json(res, 404, { ok: false, error: r.removeErr ?? `unknown trashed drone: ${droneId}` });
           return;
         }
         if (r.removeErr) {
@@ -831,33 +831,33 @@ function createDroneLifecycleServiceHandler(
             id: r.id,
             name: r.name,
             error: r.removeErr,
-            removedArchive: r.removedArchive,
+            removedTrash: r.removedTrash,
           });
           return;
         }
-        json(res, 200, { ok: true, id: r.id, name: r.name, removedArchive: r.removedArchive });
+        json(res, 200, { ok: true, id: r.id, name: r.name, removedTrash: r.removedTrash });
         return;
       }
 
-      // DELETE /api/archive/drones/:id/chats/:chat
+      // DELETE /api/trash/drones/:id/chats/:chat
       if (
         method === 'DELETE' &&
         parts.length === 6 &&
         parts[0] === 'api' &&
-        parts[1] === 'archive' &&
+        parts[1] === 'trash' &&
         parts[2] === 'drones' &&
         parts[4] === 'chats'
       ) {
-        const archivedDroneRef = decodeURIComponent(parts[3]);
-        const droneId = normalizeDroneIdentity(archivedDroneRef);
+        const trashedDroneRef = decodeURIComponent(parts[3]);
+        const droneId = normalizeDroneIdentity(trashedDroneRef);
         const chatName = normalizeChatName(decodeURIComponent(parts[5]));
         if (!droneId) {
-          json(res, 400, { ok: false, error: `invalid drone id: ${archivedDroneRef}` });
+          json(res, 400, { ok: false, error: `invalid drone id: ${trashedDroneRef}` });
           return;
         }
-        const r = await deleteArchivedChatById({ droneId, archivedChatName: chatName });
+        const r = await deleteTrashedChatById({ droneId, trashedChatName: chatName });
         if (!r.hadDrone || !r.hadChat) {
-          json(res, 404, { ok: false, error: `unknown archived chat: ${chatName}` });
+          json(res, 404, { ok: false, error: `unknown trashed chat: ${chatName}` });
           return;
         }
         json(res, 200, { ok: true, id: r.droneId, deletedChat: r.chatName });

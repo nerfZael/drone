@@ -2,7 +2,7 @@ export { GroupBadge } from './GroupBadge';
 export { StatusBadge } from './StatusBadge';
 export {
   DroneCard,
-  SidebarArchiveStatusIndicator,
+  SidebarTrashStatusIndicator,
   SidebarApprovalStatusIndicator,
   SidebarBlockedStatusIndicator,
   SidebarDeletingStatusIndicator,

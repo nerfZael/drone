@@ -49,7 +49,7 @@ test('canonical tombstones beat repeated legacy imports for groups and repositor
   const at = '2026-01-01T00:00:00.000Z';
   await saveRegistry({
     version: 2,
-    drones: {}, pending: {}, archived: {},
+    drones: {}, pending: {}, trashed: {},
     groups: { legacy: { name: 'legacy', createdAt: at, updatedAt: at } },
     repos: { '/repo': { path: '/repo', addedAt: at, remoteUrl: 'legacy' } },
   });
@@ -69,7 +69,7 @@ test('group reads do not reload the immutable legacy registry after initial back
   const at = '2026-01-01T00:00:00.000Z';
   await saveRegistry({
     version: 2,
-    drones: {}, pending: {}, archived: {},
+    drones: {}, pending: {}, trashed: {},
     groups: { legacy: { name: 'legacy', createdAt: at, updatedAt: at } },
   });
   assert.deepEqual((await listCanonicalGroups()).map((group) => group.name), ['legacy']);

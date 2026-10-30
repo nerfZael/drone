@@ -40,7 +40,7 @@ export function ComposerSideChatChips({
   drone: DroneSummary;
   chatName: string;
   onSelectChat: (chatName: string) => void;
-  /** Archives or deletes per the delete setting, asking first. */
+  /** Trashes or deletes per the delete setting, asking first. */
   onDeleteChat: (chatName: string) => Promise<{ ok: boolean; error?: string | null }>;
   /** Renames the chat; an open side chat stays open under its new name. */
   onRenameChat: (chatName: string, newName: string) => Promise<{ ok: boolean; error?: string | null }>;
@@ -73,7 +73,7 @@ export function ComposerSideChatChips({
   if (family.chips.length === 0) return null;
   const viewingSideChat = chatName !== family.rootChatName;
 
-  const archive = async (chip: ComposerSideChatChip) => {
+  const trash = async (chip: ComposerSideChatChip) => {
     const leavesView = chip.name === chatName || sideChatDescendantNames(drone.sideChats, [chip.name]).includes(chatName);
     const result = await onDeleteChat(chip.name);
     if (result.ok && leavesView) onSelectChat(family.rootChatName);
@@ -114,9 +114,9 @@ export function ComposerSideChatChips({
           chip={chip}
           current={chip.name === chatName}
           onSelect={() => onSelectChat(chip.name)}
-          onArchive={() => void archive(chip)}
+          onTrash={() => void trash(chip)}
           onRename={(newName) => onRenameChat(chip.name, newName)}
-          archiveVerb={deleteMode === 'archive' ? 'Archive' : 'Delete'}
+          trashVerb={deleteMode === 'trash' ? 'Trash' : 'Delete'}
         />
       ))}
     </div>
@@ -128,17 +128,17 @@ function SideChatChip({
   chip,
   current,
   onSelect,
-  onArchive,
+  onTrash,
   onRename,
-  archiveVerb,
+  trashVerb,
 }: {
   drone: DroneSummary;
   chip: ComposerSideChatChip;
   current: boolean;
   onSelect: () => void;
-  onArchive: () => void;
+  onTrash: () => void;
   onRename: (newName: string) => Promise<{ ok: boolean; error?: string | null }>;
-  archiveVerb: 'Archive' | 'Delete';
+  trashVerb: 'Trash' | 'Delete';
 }) {
   const [renaming, setRenaming] = React.useState(false);
   const [menu, setMenu] = React.useState<{ x: number; y: number; view: Window } | null>(null);
@@ -208,12 +208,12 @@ function SideChatChip({
               onSelect: () => setRenaming(true),
             },
             {
-              id: 'archive-side-chat',
-              label: archiveVerb,
+              id: 'trash-side-chat',
+              label: trashVerb,
               separatorBefore: true,
               tone: 'danger' as const,
               icon: <IconTrash className="h-3.5 w-3.5" />,
-              onSelect: onArchive,
+              onSelect: onTrash,
             },
           ]}
         />
@@ -244,9 +244,9 @@ function SideChatChip({
       {chip.pending ? null : (
         <button
           type="button"
-          onClick={onArchive}
-          aria-label={`${archiveVerb} side chat ${chip.label}`}
-          title={`${archiveVerb} side chat`}
+          onClick={onTrash}
+          aria-label={`${trashVerb} side chat ${chip.label}`}
+          title={`${trashVerb} side chat`}
           // Over the chip's end, shown on hover or focus: the row never shifts under the pointer.
           className="absolute right-0.5 top-1/2 inline-flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded bg-[var(--hover)] text-[var(--muted-dim)] opacity-0 hover:text-[var(--fg)] focus-visible:opacity-100 group-hover/side-chat:opacity-100"
         >

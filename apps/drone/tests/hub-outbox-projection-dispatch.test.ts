@@ -33,7 +33,7 @@ describe('chat outbox projection dispatch', () => {
     expect(registryWrites).toBe(0);
   });
 
-  it.each(['chat.created', 'chat.deleted', 'chat.archived', 'chat.restored', 'chat.renamed'])(
+  it.each(['chat.created', 'chat.deleted', 'chat.trashed', 'chat.restored', 'chat.renamed'])(
     'keeps %s on the full registry projection',
     (eventType) => {
       let chatWrites = 0;

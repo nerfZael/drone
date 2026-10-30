@@ -2,7 +2,7 @@
 
 Settings → Usage shows recorded tokens and estimated USD costs, with daily totals and grouping by agent, model, provider, chat, repository and purpose. Each native or managed external chat has an expandable Usage summary. Recording starts when the upgraded Hub first opens its usage database; there is no historical transcript import.
 
-The ledger lives in `usage.sqlite` under the active Drone data directory, separately from chat storage. It contains execution identities, normalized observations and their source usage payloads, chat attribution, and versioned prices. Deleting or archiving chats does not remove their recorded usage. Copying or forking a transcript does not create ledger entries; subsequent executions in the copy do.
+The ledger lives in `usage.sqlite` under the active Drone data directory, separately from chat storage. It contains execution identities, normalized observations and their source usage payloads, chat attribution, and versioned prices. Deleting or trashing chats does not remove their recorded usage. Copying or forking a transcript does not create ledger entries; subsequent executions in the copy do.
 
 ## Counting rules
 

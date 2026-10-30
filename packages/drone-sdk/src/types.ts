@@ -16,7 +16,7 @@ export type ListDronesInput = {
 
 export type RemoveDroneInput = {
   keepVolume?: boolean;
-  mode?: 'auto' | 'archive' | 'permanent';
+  mode?: 'auto' | 'trash' | 'permanent';
 };
 
 export type StreamOptions = RequestOptions & {
@@ -186,7 +186,7 @@ export type DroneTransport = {
   listGroups(options?: RequestOptions): Promise<DroneGroupSummary[]>;
   setDroneGroup(droneIds: string[], group: string | null, options?: RequestOptions): Promise<SetDroneGroupResult>;
   renameDrone(idOrName: string, nextName: string, options?: RequestOptions): Promise<DroneRecord>;
-  archiveDrone(idOrName: string, options?: RequestOptions): Promise<void>;
+  trashDrone(idOrName: string, options?: RequestOptions): Promise<void>;
   removeDrone(idOrName: string, input?: RemoveDroneInput, options?: RequestOptions): Promise<void>;
   listChats(droneIdOrName: string, options?: RequestOptions): Promise<ChatSummary[]>;
   ensureChat(droneIdOrName: string, chatName: string, options?: RequestOptions): Promise<ChatSummary>;

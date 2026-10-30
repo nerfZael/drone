@@ -155,12 +155,12 @@ describe('recording side chat keys', () => {
 });
 
 describe('delete confirmations name the side chats that go too', () => {
-  test('one chat, archived or deleted', () => {
+  test('one chat, trashed or deleted', () => {
     expect(
-      buildSidebarChatDeleteConfirmation({ chatNames: ['plan'], droneLabel: 'Mechdown', deleteMode: 'archive', sideChatCount: 3 })
+      buildSidebarChatDeleteConfirmation({ chatNames: ['plan'], droneLabel: 'Mechdown', deleteMode: 'trash', sideChatCount: 3 })
         .message,
     ).toBe(
-      'Archive chat “plan” from “Mechdown”? Its 3 side chats will be archived too. You can restore archived chats from Settings > Archive before they auto-delete.',
+      'Trash chat “plan” from “Mechdown”? Its 3 side chats will be trashed too. You can restore trashed chats from Settings > Trash before they auto-delete.',
     );
     expect(
       buildSidebarChatDeleteConfirmation({ chatNames: ['plan'], droneLabel: 'Mechdown', deleteMode: 'permanent', sideChatCount: 1 })
@@ -181,11 +181,11 @@ describe('delete confirmations name the side chats that go too', () => {
         chatCount: 2,
         groupLabel: 'Terrain',
         droneLabel: 'Mechdown',
-        deleteMode: 'archive',
+        deleteMode: 'trash',
         sideChatCount: 1,
       }).message,
     ).toBe(
-      'Archive all 2 chats in this group and its subgroups from “Mechdown”? Their side chat will be archived too. You can restore archived chats from Settings > Archive before they auto-delete. The group and its subgroups are not deleted.',
+      'Trash all 2 chats in this group and its subgroups from “Mechdown”? Their side chat will be trashed too. You can restore trashed chats from Settings > Trash before they auto-delete. The group and its subgroups are not deleted.',
     );
   });
 

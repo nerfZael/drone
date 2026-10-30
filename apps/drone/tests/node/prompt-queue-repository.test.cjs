@@ -1093,7 +1093,7 @@ test('active-drone lifecycle uses the canonical queue without rewriting the regi
       },
     },
     pending: {},
-    archived: {},
+    trashed: {},
   });
   const rawBeforeEnqueue = await loadRegistryRawSnapshot();
 

@@ -24,7 +24,7 @@ type MockTransportOptions = {
     chatName: string;
     prompt: string;
   }) => string | Promise<string>;
-  deleteMode?: 'archive' | 'permanent';
+  deleteMode?: 'trash' | 'permanent';
 };
 
 type StoredChat = {
@@ -63,7 +63,7 @@ function normalizePrompt(message: MessageInput): string {
 export function createMockTransport(options: MockTransportOptions = {}): DroneTransport {
   const drones = new Map<string, StoredDrone>();
   const runs = new Map<string, StoredRun>();
-  const archived = new Map<string, StoredDrone>();
+  const trashed = new Map<string, StoredDrone>();
 
   function getDroneOrThrow(idOrName: string): StoredDrone {
     const match = Array.from(drones.values()).find((drone) => drone.id === idOrName || drone.name === idOrName);
@@ -158,15 +158,15 @@ export function createMockTransport(options: MockTransportOptions = {}): DroneTr
       return { ...drone };
     },
 
-    async archiveDrone(idOrName: string): Promise<void> {
+    async trashDrone(idOrName: string): Promise<void> {
       const drone = getDroneOrThrow(idOrName);
       drones.delete(drone.id);
-      archived.set(drone.id, drone);
+      trashed.set(drone.id, drone);
     },
 
     async removeDrone(idOrName: string, _input?: RemoveDroneInput, _options?: RequestOptions): Promise<void> {
-      if ((_input?.mode ?? 'auto') === 'archive' || ((_input?.mode ?? 'auto') === 'auto' && options.deleteMode === 'archive')) {
-        await this.archiveDrone(idOrName);
+      if ((_input?.mode ?? 'auto') === 'trash' || ((_input?.mode ?? 'auto') === 'auto' && options.deleteMode === 'trash')) {
+        await this.trashDrone(idOrName);
         return;
       }
       const drone = getDroneOrThrow(idOrName);

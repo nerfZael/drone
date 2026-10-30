@@ -53,7 +53,7 @@ test('targeted lifecycle reads perform the lightweight one-time legacy backfill'
       },
     },
     pending: {},
-    archived: {},
+    trashed: {},
   });
 
   const resolved = await resolveCanonicalDroneOrPendingForReadRef('legacy worker');
@@ -151,9 +151,9 @@ test('setup counts active user drones without projecting transcript history', as
     workflowChild: { ownerDroneId: 'visible', workflowId: 'workflow', runId: 'run', invocationId: 'invocation' },
   });
   await upsertCanonicalDroneLifecycle('pending', 'pending', { id: 'pending', name: 'pending', runtime: 'host' });
-  await upsertCanonicalDroneLifecycle('archived', 'archived', {
-    id: 'archived', name: 'archived', runtime: 'host',
-    archivedAt: '2026-09-01T00:00:00.000Z', deleteAt: '2026-10-01T00:00:00.000Z', archiveRetention: '30d',
+  await upsertCanonicalDroneLifecycle('trashed', 'trashed', {
+    id: 'trashed', name: 'trashed', runtime: 'host',
+    trashedAt: '2026-09-01T00:00:00.000Z', deleteAt: '2026-10-01T00:00:00.000Z', trashRetention: '30d',
   });
   const registry = require('../../dist/host/registry.js');
   const original = registry.loadRegistry;

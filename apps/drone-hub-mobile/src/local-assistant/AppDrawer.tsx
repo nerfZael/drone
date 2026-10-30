@@ -152,7 +152,7 @@ export type AppDrawerProps = {
   activeDroneId?: string;
   activeChatName?: string;
   companionHighlightedDroneIds?: readonly string[];
-  droneOperationById?: Record<string, 'archiving' | 'deleting'>;
+  droneOperationById?: Record<string, 'trashing' | 'deleting'>;
   dronesLoading?: boolean;
   dronesReachable?: boolean;
   dronesError?: string | null;
@@ -509,7 +509,7 @@ function droneFolderContains(folder: MobileDroneGroupFolder, droneId: string): b
   );
 }
 
-type SwitchDisplayState = MobileDroneDisplayState | 'done' | 'archiving' | 'deleting';
+type SwitchDisplayState = MobileDroneDisplayState | 'done' | 'trashing' | 'deleting';
 
 function addDroneNodesToStateSummary(
   summary: MobileDroneStateSummary,
@@ -635,7 +635,7 @@ function switchStateLabel(state: SwitchDisplayState): string {
 
 function switchStateColor(state: SwitchDisplayState): string {
   if (state === 'approval') return colors.warning;
-  if (state === 'archiving') return colors.info;
+  if (state === 'trashing') return colors.info;
   if (state === 'deleting') return colors.danger;
   if (state === 'working' || state === 'starting') return colors.warning;
   if (state === 'waiting') return colors.info;
@@ -666,8 +666,8 @@ function SwitchItemStatusIndicator({
         <MutedStatusIndicator />
       ) : ready ? (
         <View style={styles.readyStateAnchor} />
-      ) : state === 'archiving' ? (
-        <OperationStatusIndicator operation="archiving" />
+      ) : state === 'trashing' ? (
+        <OperationStatusIndicator operation="trashing" />
       ) : state === 'deleting' ? (
         <OperationStatusIndicator operation="deleting" />
       ) : working ? (
@@ -706,13 +706,13 @@ function MutedStatusIndicator() {
   );
 }
 
-function OperationStatusIndicator({ operation }: { operation: 'archiving' | 'deleting' }) {
+function OperationStatusIndicator({ operation }: { operation: 'trashing' | 'deleting' }) {
   const sharedPhase = React.useContext(DrawerWorkingPhaseContext);
   const rotate = sharedPhase?.interpolate({
     inputRange: [0, 1],
     outputRange: ['0deg', '360deg'],
   });
-  const operationColor = operation === 'archiving' ? colors.info : colors.danger;
+  const operationColor = operation === 'trashing' ? colors.info : colors.danger;
   return (
     <View accessible={false} style={styles.operationStatusIndicator}>
       <Animated.View style={rotate ? { transform: [{ rotate }] } : undefined}>
@@ -729,7 +729,7 @@ function OperationStatusIndicator({ operation }: { operation: 'archiving' | 'del
         strokeLinejoin="round"
         style={styles.operationStatusGlyph}
       >
-        {operation === 'archiving' ? (
+        {operation === 'trashing' ? (
           <>
             <Path d="M1.5 4.5h9v6h-9z" />
             <Path d="M6 1.25v5M3.9 4.25 6 6.35l2.1-2.1" />
@@ -1264,7 +1264,7 @@ function DrawerDroneNode({
   showChats?: boolean;
   activeDroneId: string;
   activeChatName: string;
-  droneOperationById: Record<string, 'archiving' | 'deleting'>;
+  droneOperationById: Record<string, 'trashing' | 'deleting'>;
   onToggleDrone(droneId: string): void;
   onSelectContainer(droneId: string): void;
   onOpenChatActions?(target: DrawerChatActionTarget): void;
@@ -1300,7 +1300,7 @@ function DrawerDroneNode({
   const parentSelected = containerSelected || (selected && !hasVisibleActiveChildChat);
   const selectedChat =
     selected && chats.includes(activeChatName) ? activeChatName : (chats[0] ?? '');
-  const operation = droneOperationById[drone.id] as 'archiving' | 'deleting' | undefined;
+  const operation = droneOperationById[drone.id] as 'trashing' | 'deleting' | undefined;
   const displayState = operation ?? mobileDroneDisplayState(drone, !hasMultipleChats);
   const collapsedChatMuted = Boolean(
     !hasMultipleChats &&
@@ -1689,7 +1689,7 @@ function DrawerDroneFolder({
   sidebarChatOrderByDrone: Record<string, string[]>;
   activeDroneId: string;
   activeChatName: string;
-  droneOperationById: Record<string, 'archiving' | 'deleting'>;
+  droneOperationById: Record<string, 'trashing' | 'deleting'>;
   onToggleFolder(folderId: string): void;
   onToggleDrone(droneId: string): void;
   onSelectContainer(droneId: string): void;
@@ -1946,7 +1946,7 @@ function DrawerDroneEntry({
   sidebarChatOrderByDrone: Record<string, string[]>;
   activeDroneId: string;
   activeChatName: string;
-  droneOperationById: Record<string, 'archiving' | 'deleting'>;
+  droneOperationById: Record<string, 'trashing' | 'deleting'>;
   onToggleFolder(folderId: string): void;
   onToggleDrone(droneId: string): void;
   onSelectContainer(droneId: string): void;
@@ -2027,7 +2027,7 @@ function DrawerPinnedDrones({
   selectedContainerDroneId: string;
   activeDroneId: string;
   activeChatName: string;
-  droneOperationById: Record<string, 'archiving' | 'deleting'>;
+  droneOperationById: Record<string, 'trashing' | 'deleting'>;
   onToggleDrone(droneId: string): void;
   onSelectContainer(droneId: string): void;
   onOpenChatActions?(target: DrawerChatActionTarget): void;

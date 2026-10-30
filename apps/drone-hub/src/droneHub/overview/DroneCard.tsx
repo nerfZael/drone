@@ -113,7 +113,7 @@ export type SidebarDroneDisplayState =
   | 'blocked'
   | 'offline'
   | 'idle'
-  | 'archiving'
+  | 'trashing'
   | 'deleting';
 
 const RECENT_BLOCKED_EMPHASIS_MS = 30_000;
@@ -142,7 +142,7 @@ export function sidebarDroneDisplayState(
   includeChatActivity = true,
 ): SidebarDroneDisplayState {
   const operation = operationLabel.trim().toLowerCase();
-  if (operation.includes('archiv')) return 'archiving';
+  if (operation.includes('trash')) return 'trashing';
   if (operation.includes('delet')) return 'deleting';
   if (includeChatActivity && approvalRequired) return 'approval';
   if (includeChatActivity && (busy || drone.busy || (drone.busyChats?.length ?? 0) > 0)) {
@@ -177,7 +177,7 @@ export function sidebarItemStateToneClass(
   state: SidebarDroneDisplayState,
   unread = false,
 ): string {
-  if (state === 'archiving') return 'text-[var(--info)]';
+  if (state === 'trashing') return 'text-[var(--info)]';
   if (state === 'deleting') return 'text-[var(--red)]';
   if (state === 'working' || state === 'starting') {
     return 'text-[var(--yellow)]';
@@ -220,8 +220,8 @@ export function SidebarItemStateIndicator({
             className="h-1.5 w-1.5 rounded-full border border-[var(--muted-dim)] opacity-70"
           />
         ) : null
-      ) : state === 'archiving' ? (
-        <SidebarArchiveStatusIndicator />
+      ) : state === 'trashing' ? (
+        <SidebarTrashStatusIndicator />
       ) : state === 'deleting' ? (
         <SidebarDeletingStatusIndicator />
       ) : state === 'queued' ? (
@@ -259,10 +259,10 @@ export function SidebarMutedStatusIndicator({ className = 'h-3 w-3' }: { classNa
   );
 }
 
-export function SidebarArchiveStatusIndicator() {
+export function SidebarTrashStatusIndicator() {
   return (
     <span
-      data-sidebar-operation-indicator="archiving"
+      data-sidebar-operation-indicator="trashing"
       className="relative block h-3 w-3 text-[var(--info)]"
       aria-hidden="true"
     >
@@ -713,7 +713,7 @@ export const DroneCard = React.memo(function DroneCard({
   }, [displayState]);
   const stateLabel = isMuted ? 'Muted' : sidebarDroneStateLabel(displayState, unread);
   const showDisclosureOperationIndicator =
-    displayState === 'archiving' || displayState === 'deleting';
+    displayState === 'trashing' || displayState === 'deleting';
   const showActiveIndicator = Boolean(active) && !unread;
   const renderActiveEdge = showActiveIndicator && activeIndicatorStyle === 'edge';
   const errText = String(drone.hubMessage ?? drone.statusError ?? '').trim();

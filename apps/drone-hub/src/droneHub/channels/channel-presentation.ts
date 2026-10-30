@@ -101,5 +101,5 @@ export function plainPreview(text: string): string {
 
 export function subscriptionLabel(mode: ChannelMember['subscription'], paused = false): string {
   const label = mode === 'all' ? 'Every message' : mode === 'mentions' ? 'Mentions and replies' : 'Not subscribed';
-  return paused ? `${label} (paused while the chat is archived)` : label;
+  return paused ? `${label} (paused while the chat is in the trash)` : label;
 }

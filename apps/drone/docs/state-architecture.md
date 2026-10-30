@@ -29,8 +29,8 @@ work happen before or after a database transaction, never inside it.
 
 Each aggregate has one canonical owner:
 
-- `host/drone-lifecycle-repository.ts`: real, pending, and archived drone identity and lifecycle
-- `host/transcript-store.ts`: active/archived chat metadata, ordered transcript turns, and archive tombstones
+- `host/drone-lifecycle-repository.ts`: real, pending, and trashed drone identity and lifecycle
+- `host/transcript-store.ts`: active/trashed chat metadata, ordered transcript turns, and trash tombstones
 - `host/prompt-queue-repository.ts`: prompt enqueue, claim, retry, cancellation, and lease recovery
 - `host/assistant-store.ts`: assistant preferences, threads, messages, prompts, and subscriptions
 - `host/hub-settings-repository.ts`: provider secrets and all Hub/UI/voice/agent/backup settings, one row per key
@@ -52,9 +52,9 @@ Creating, renaming, publishing a draft, deleting a chat, and recreating the prot
 chat no longer pass through the registry compatibility layer.
 
 Permanent drone deletion is coordinated by `hub/drone-deletion-service.ts`. On the Node
-SQLite path it atomically removes the lifecycle row, every active and archived chat, transcript
+SQLite path it atomically removes the lifecycle row, every active and trashed chat, transcript
 turns, prompt rows, and chat tombstones, then appends the deletion event. This command is shared
-by the HTTP, CLI, prune, and archived-drone deletion paths.
+by the HTTP, CLI, prune, and trashed-drone deletion paths.
 
 Canonical prompt delivery is intentionally separate from transcript storage. A prompt can
 be leased, retried, cancelled, or tombstoned without rewriting chat history, while transcript
@@ -118,7 +118,7 @@ Compatibility follows these rules:
    residual transaction rolls back.
 
 The production lifecycle, prompt, settings, catalog, workflow, CLI, provisioning,
-group-orchestration, active-chat, archived-chat, and permanent-drone-deletion paths now call
+group-orchestration, active-chat, trashed-chat, and permanent-drone-deletion paths now call
 canonical owners directly. The former lifecycle/chat registry-mutation translator has been
 deleted. Searches still find `updateRegistry()` in compatibility-only features and explicit
 Bun/native-SQLite-unavailable or store-unavailable branches; those calls cannot mutate
@@ -154,7 +154,7 @@ The canonical-write retirement gate is complete:
 
 1. Composite active-chat mutations use dedicated transcript-store commands, including prompt
    coordination and protected default-chat recreation.
-2. Permanent drone deletion performs lifecycle-wide active chat, archived chat, transcript,
+2. Permanent drone deletion performs lifecycle-wide active chat, trashed chat, transcript,
    prompt, and tombstone cleanup through one application command.
 3. The lifecycle/chat compatibility translator is gone, and production Node rejects canonical
    mutations attempted through `updateRegistry()`.

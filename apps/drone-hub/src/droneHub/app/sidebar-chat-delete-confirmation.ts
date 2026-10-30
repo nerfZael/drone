@@ -25,24 +25,24 @@ export function buildSidebarChatDeleteConfirmation({
   const droneLabel = String(droneLabelRaw ?? '').trim() || 'this drone';
   const draftNameSet = new Set(draftChatNames);
   const draftCount = chatNames.filter((chatName) => draftNameSet.has(chatName)).length;
-  const archiveCount = deleteMode === 'archive' ? count - draftCount : 0;
-  const mixedDisposition = archiveCount > 0 && draftCount > 0;
-  const archive = archiveCount > 0 && draftCount === 0;
-  const action = archive ? 'Archive' : 'Delete';
+  const trashCount = deleteMode === 'trash' ? count - draftCount : 0;
+  const mixedDisposition = trashCount > 0 && draftCount > 0;
+  const trash = trashCount > 0 && draftCount === 0;
+  const action = trash ? 'Trash' : 'Delete';
   const subject = count === 1 ? `chat “${chatNames[0]}”` : `${count} selected chats`;
-  const recovery = archiveCount > 0
-    ? ' You can restore archived chats from Settings > Archive before they auto-delete.'
+  const recovery = trashCount > 0
+    ? ' You can restore trashed chats from Settings > Trash before they auto-delete.'
     : '';
   const defaultNotice = defaultChatKept ? ' The default chat will be kept.' : '';
-  const sideChatNotice = sideChatNoticeText(sideChatCount, archiveCount > 0 ? 'archived' : 'deleted', count);
+  const sideChatNotice = sideChatNoticeText(sideChatCount, trashCount > 0 ? 'trashed' : 'deleted', count);
 
   if (mixedDisposition) {
-    const archivedLabel = `${archiveCount} chat${archiveCount === 1 ? '' : 's'}`;
+    const trashedLabel = `${trashCount} chat${trashCount === 1 ? '' : 's'}`;
     const deletedLabel = `${draftCount} draft chat${draftCount === 1 ? '' : 's'}`;
     return {
-      title: `Archive and delete ${count} chats?`,
-      message: `Archive ${archivedLabel} and permanently delete ${deletedLabel} from “${droneLabel}”?${sideChatNotice}${recovery}${defaultNotice}`,
-      confirmLabel: 'Archive and delete',
+      title: `Trash and delete ${count} chats?`,
+      message: `Trash ${trashedLabel} and permanently delete ${deletedLabel} from “${droneLabel}”?${sideChatNotice}${recovery}${defaultNotice}`,
+      confirmLabel: 'Trash and delete',
       destructive: true,
     };
   }
@@ -79,24 +79,24 @@ export function buildSidebarChatGroupDeleteConfirmation({
     : 0;
   const groupLabel = String(groupLabelRaw ?? '').trim() || 'this group';
   const droneLabel = String(droneLabelRaw ?? '').trim() || 'this drone';
-  const archiveCount = deleteMode === 'archive' ? count - drafts : 0;
-  const mixedDisposition = archiveCount > 0 && drafts > 0;
-  const archive = archiveCount > 0 && drafts === 0;
-  const action = archive ? 'Archive' : 'Delete';
+  const trashCount = deleteMode === 'trash' ? count - drafts : 0;
+  const mixedDisposition = trashCount > 0 && drafts > 0;
+  const trash = trashCount > 0 && drafts === 0;
+  const action = trash ? 'Trash' : 'Delete';
   const countText = count === 1 ? 'the 1 chat' : `all ${count} chats`;
-  const recovery = archiveCount > 0
-    ? ' You can restore archived chats from Settings > Archive before they auto-delete.'
+  const recovery = trashCount > 0
+    ? ' You can restore trashed chats from Settings > Trash before they auto-delete.'
     : '';
   const defaultNotice = defaultChatKept ? ' The default chat will be kept.' : '';
-  const sideChatNotice = sideChatNoticeText(sideChatCount, archiveCount > 0 ? 'archived' : 'deleted', count);
+  const sideChatNotice = sideChatNoticeText(sideChatCount, trashCount > 0 ? 'trashed' : 'deleted', count);
 
   if (mixedDisposition) {
-    const archivedLabel = `${archiveCount} chat${archiveCount === 1 ? '' : 's'}`;
+    const trashedLabel = `${trashCount} chat${trashCount === 1 ? '' : 's'}`;
     const deletedLabel = `${drafts} draft chat${drafts === 1 ? '' : 's'}`;
     return {
-      title: `Archive and delete chats in “${groupLabel}”?`,
-      message: `Archive ${archivedLabel} and permanently delete ${deletedLabel} in this group and its subgroups from “${droneLabel}”?${sideChatNotice}${recovery} The group and its subgroups are not deleted.${defaultNotice}`,
-      confirmLabel: 'Archive and delete',
+      title: `Trash and delete chats in “${groupLabel}”?`,
+      message: `Trash ${trashedLabel} and permanently delete ${deletedLabel} in this group and its subgroups from “${droneLabel}”?${sideChatNotice}${recovery} The group and its subgroups are not deleted.${defaultNotice}`,
+      confirmLabel: 'Trash and delete',
       destructive: true,
     };
   }
@@ -142,17 +142,17 @@ export function buildCanvasChatDeleteConfirmation({
   }
   const count = chatNames.length;
   const draftCount = draftChatNames.length;
-  const archiveCount = deleteMode === 'archive' ? count - draftCount : 0;
-  const action = archiveCount > 0 && draftCount === 0 ? 'Archive' : 'Delete';
-  const recovery = archiveCount > 0
-    ? ' You can restore archived chats from Settings > Archive before they auto-delete.'
+  const trashCount = deleteMode === 'trash' ? count - draftCount : 0;
+  const action = trashCount > 0 && draftCount === 0 ? 'Trash' : 'Delete';
+  const recovery = trashCount > 0
+    ? ' You can restore trashed chats from Settings > Trash before they auto-delete.'
     : '';
-  const sideChatNotice = sideChatNoticeText(sideChatCount, archiveCount > 0 ? 'archived' : 'deleted', count);
-  if (archiveCount > 0 && draftCount > 0) {
+  const sideChatNotice = sideChatNoticeText(sideChatCount, trashCount > 0 ? 'trashed' : 'deleted', count);
+  if (trashCount > 0 && draftCount > 0) {
     return {
-      title: `Archive and delete ${count} chats?`,
-      message: `Archive ${archiveCount} chat${archiveCount === 1 ? '' : 's'} and permanently delete ${draftCount} draft chat${draftCount === 1 ? '' : 's'} across ${droneIds.length} drones?${sideChatNotice}${recovery}`,
-      confirmLabel: 'Archive and delete',
+      title: `Trash and delete ${count} chats?`,
+      message: `Trash ${trashCount} chat${trashCount === 1 ? '' : 's'} and permanently delete ${draftCount} draft chat${draftCount === 1 ? '' : 's'} across ${droneIds.length} drones?${sideChatNotice}${recovery}`,
+      confirmLabel: 'Trash and delete',
       destructive: true,
     };
   }
@@ -181,7 +181,7 @@ export function chatIsUntouchedDraft(input: {
   return !String(input.composerText ?? '').trim();
 }
 
-function sideChatNoticeText(countRaw: number, disposition: 'archived' | 'deleted', sourceCount: number): string {
+function sideChatNoticeText(countRaw: number, disposition: 'trashed' | 'deleted', sourceCount: number): string {
   const count = Number.isFinite(countRaw) ? Math.max(0, Math.floor(countRaw)) : 0;
   if (count === 0) return '';
   const owner = sourceCount === 1 ? 'Its' : 'Their';

@@ -155,7 +155,7 @@ export function readCanonicalDroneLifecycleModel(): CanonicalActiveDroneReadMode
  *
  * This is deliberately a read model, not the registry compatibility projection:
  * it performs targeted queries with bounded chat-history results, never runs
- * migration backfills, and never writes. Callers that require catalogs, settings, archives, or export fidelity
+ * migration backfills, and never writes. Callers that require catalogs, settings, the trash, or export fidelity
  * must continue to use their canonical owner or the compatibility projection.
  */
 export function readCanonicalActiveDroneModel(

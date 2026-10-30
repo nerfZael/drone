@@ -154,23 +154,23 @@ import { deleteCanonicalGroupArtifacts } from './group-orchestration';
 import { resolveTranscriptPromptAt } from './transcript-order';
 import {
   applyChatReconciliationInStore,
-  archiveChatInStore,
+  trashChatInStore,
   countTranscriptTurnsFromStore,
   createChatInStore,
-  deleteArchivedChatFromStore,
+  deleteTrashedChatFromStore,
   deleteActiveChatFromStore,
   deleteChatFromStore,
-  importArchivedChatsFromRegistry,
+  importTrashedChatsFromRegistry,
   importChatFromRegistry,
   importDroneChatsFromRegistry,
   importTranscriptTurnsFromRegistry,
-  listArchivedChatMetadataFromStore,
+  listTrashedChatMetadataFromStore,
   listChatReadStatesForDronesFromStore,
   listChatReadStatesFromStore,
-  listArchivedChatsFromStore,
+  listTrashedChatsFromStore,
   chatNameForIdFromStore,
   listChatsFromStore,
-  listExpiredArchivedChatsFromStore,
+  listExpiredTrashedChatsFromStore,
   markChatReadInStore,
   markChatUnreadInStore,
   patchChatMetadataInStore,
@@ -184,7 +184,7 @@ import {
   readTranscriptTurnsByIdsFromStore,
   renameChatInStore,
   resetTranscriptStoreForTests,
-  restoreArchivedChatInStore,
+  restoreTrashedChatInStore,
   rollbackTranscriptToTurnInStore,
   subscribeChatRemovals,
   transcriptTurnsSourceHash,
@@ -302,7 +302,7 @@ import {
 } from './hub-request';
 import { HubRouter } from './hub-router';
 import { createAssistantRuntime } from './assistant-runtime';
-import { createArchiveRuntime } from './archive-runtime';
+import { createTrashRuntime } from './trash-runtime';
 import { createChatPromptRuntime } from './chat-prompt-runtime';
 import { createChatSessionRuntime } from './chat-session-runtime';
 import { createDroneChatCreator } from './chat-creation-service';
@@ -466,7 +466,7 @@ import {
   normalizeGithubPullRequestMergeMethod,
 } from './github-pull-requests';
 import {
-  archiveRetentionMs,
+  trashRetentionMs,
   cancelCodexLogin,
   clearStoredProviderApiKey,
   codexLoginStatus,
@@ -477,8 +477,8 @@ import {
   UiPreferencesSettingsValidationError,
   hubLog,
   loadHubEnv,
-  parseArchiveRetentionId,
-  parseArchiveRuntimePolicy,
+  parseTrashRetentionId,
+  parseTrashRuntimePolicy,
   parseFilesystemUploadMaxBytes,
   parseDroneDeleteMode,
   parseLlmProvider,
@@ -1422,7 +1422,7 @@ function isRepoAttachedDrone(drone: any): boolean {
 function resourceSubscriptionChatIds(droneEntry: any): string[] {
   return [
     ...Object.values<any>(droneEntry?.chats ?? {}),
-    ...Object.values<any>(droneEntry?.archivedChats ?? {}),
+    ...Object.values<any>(droneEntry?.trashedChats ?? {}),
   ]
     .map((chatEntry) => String(chatEntry?.id ?? '').trim())
     .filter(Boolean);
@@ -3774,19 +3774,19 @@ function createHubLifecycleFeatures(
       runtimeGraph.promptRuntime.stopAllDroneChatActivity(...args),
   });
 
-  const archiveRuntime = createArchiveRuntime({
+  const trashRuntime = createTrashRuntime({
     CHAT_NAME_MAX_LEN,
     DRONE_DISPLAY_NAME_MAX_LEN,
     allocateUntitledDisplayName,
-    archiveChatInStore,
-    archiveRetentionMs,
+    trashChatInStore,
+    trashRetentionMs,
     buildNewChatEntry: (...args: any[]) =>
       runtimeGraph.chatSessionRuntime.buildNewChatEntry(...args),
     collectDockerSnapshotImageRefsFromChatEntry: (...args: any[]) =>
       runtimeGraph.dockerSnapshotRuntime.collectDockerSnapshotImageRefsFromChatEntry(...args),
     collectDockerSnapshotImageRefsFromDroneEntry: (...args: any[]) =>
       runtimeGraph.dockerSnapshotRuntime.collectDockerSnapshotImageRefsFromDroneEntry(...args),
-    deleteArchivedChatFromStore,
+    deleteTrashedChatFromStore,
     deleteNativeChatSessionsForDrone: (droneEntry: any) =>
       nativeChatRuntimePort.deleteSessions(droneEntry),
     droneDisplayNameExists,
@@ -3794,9 +3794,9 @@ function createHubLifecycleFeatures(
     dvmContainerExists,
     dvmStart,
     hubLog,
-    importArchivedChatsFromRegistry,
+    importTrashedChatsFromRegistry,
     importDroneChatsFromRegistry,
-    listExpiredArchivedChatsFromStore,
+    listExpiredTrashedChatsFromStore,
     listCanonicalDroneLifecycleForRead,
     listChatsFromStore,
     loadRegistry,
@@ -3805,8 +3805,8 @@ function createHubLifecycleFeatures(
     normalizeChatName,
     normalizeDroneIdentity,
     nowIso,
-    parseArchiveRetentionId,
-    parseArchiveRuntimePolicy,
+    parseTrashRetentionId,
+    parseTrashRuntimePolicy,
     pauseResourceSubscriptionsForDrone: (droneId: string, droneEntry: any) =>
       resourceSubscriptionRuntimePort.pauseForDrone(
         droneId,
@@ -3818,7 +3818,7 @@ function createHubLifecycleFeatures(
     removeDockerSnapshotImagesBestEffort: (...args: any[]) =>
       runtimeGraph.dockerSnapshotRuntime.removeDockerSnapshotImagesBestEffort(...args),
     removeDroneRuntimeArtifacts: droneLifecycleRuntime.removeDroneRuntimeArtifacts,
-    restoreArchivedChatInStore,
+    restoreTrashedChatInStore,
     resumeResourceSubscriptionsForChat: (chatId: string) =>
       resourceSubscriptionRuntimePort.resumeForChat(chatId),
     resumeResourceSubscriptionsForDrone: (droneId: string, droneEntry: any) =>
@@ -3831,7 +3831,7 @@ function createHubLifecycleFeatures(
     upsertCanonicalDroneLifecycle,
   });
 
-  return { archiveRuntime, droneLifecycleRuntime };
+  return { trashRuntime, droneLifecycleRuntime };
 }
 
 async function resolveHostPort(container: string, containerPort: number): Promise<number | null> {
@@ -4080,7 +4080,7 @@ async function startDroneHubApiServerWithLifecycle(
     promptRuntime,
     syncSetService,
   } = runtimeGraph;
-  const { archiveRuntime, droneLifecycleRuntime } = createHubLifecycleFeatures(
+  const { trashRuntime, droneLifecycleRuntime } = createHubLifecycleFeatures(
     runtimeGraph,
     nativeChatRuntimePort,
     resourceSubscriptionRuntimePort,
@@ -4100,21 +4100,21 @@ async function startDroneHubApiServerWithLifecycle(
   } = filesystemRuntime;
   const { removeDroneById, removeDroneTreeById } = droneLifecycleRuntime;
   const {
-    archiveChatById,
-    archiveDroneById,
-    cleanupExpiredArchivedChats,
-    deleteArchivedChatById,
-    normalizeArchiveRetention,
-    normalizeArchiveRuntimePolicy,
+    trashChatById,
+    trashDroneById,
+    cleanupExpiredTrashedChats,
+    deleteTrashedChatById,
+    normalizeTrashRetention,
+    normalizeTrashRuntimePolicy,
     parseIsoToMs,
-    removeArchivedDroneById,
-    resolveArchiveDeleteAtIso,
-    restoreArchivedChatById,
-    restoreArchivedDroneById,
-    startArchiveCleanupScheduler,
-    stopArchiveCleanupScheduler,
-    triggerArchiveCleanup,
-  } = archiveRuntime;
+    removeTrashedDroneById,
+    resolveTrashDeleteAtIso,
+    restoreTrashedChatById,
+    restoreTrashedDroneById,
+    startTrashCleanupScheduler,
+    stopTrashCleanupScheduler,
+    triggerTrashCleanup,
+  } = trashRuntime;
   const {
     HUB_WEB_TERMINAL_DEFAULT_TAIL_LINES,
     HUB_WEB_TERMINAL_MAX_BYTES,
@@ -4404,8 +4404,8 @@ async function startDroneHubApiServerWithLifecycle(
     // ignore (best-effort)
   }
 
-  startArchiveCleanupScheduler();
-  registerBackgroundResource('archive cleanup', stopArchiveCleanupScheduler);
+  startTrashCleanupScheduler();
+  registerBackgroundResource('trash cleanup', stopTrashCleanupScheduler);
   startRegistryBackupScheduler();
   registerBackgroundResource('registry backups', stopRegistryBackupScheduler);
 
@@ -4538,7 +4538,7 @@ async function startDroneHubApiServerWithLifecycle(
   const deleteNativeChatSessions = async (droneEntry: any) => {
     const chatEntries = [
       ...Object.values<any>(droneEntry?.chats ?? {}),
-      ...Object.values<any>(droneEntry?.archivedChats ?? {}),
+      ...Object.values<any>(droneEntry?.trashedChats ?? {}),
     ];
     const nativeChatIds = chatEntries
       .filter((chatEntry) => inferChatAgent(chatEntry, droneEntry).kind === 'native')
@@ -4808,21 +4808,21 @@ async function startDroneHubApiServerWithLifecycle(
       const real = await listCanonicalDroneLifecycleForRead('real');
       const remaining = await Promise.all([
         listCanonicalDroneLifecycleForRead('pending'),
-        listCanonicalDroneLifecycleForRead('archived'),
+        listCanonicalDroneLifecycleForRead('trashed'),
       ]);
       const canonical = [real, ...remaining];
       let drones: number;
       let pending: number;
-      let archived: number;
+      let trashed: number;
       if (canonical.every((records) => records != null)) {
-        [drones, pending, archived] = canonical.map((records) => records?.length ?? 0);
+        [drones, pending, trashed] = canonical.map((records) => records?.length ?? 0);
       } else {
         const regAny: any = await loadRegistry();
         drones = Object.keys(regAny?.drones ?? {}).length;
         pending = Object.keys(regAny?.pending ?? {}).length;
-        archived = Object.keys(regAny?.archived ?? {}).length;
+        trashed = Object.keys(regAny?.trashed ?? {}).length;
       }
-      if (drones + pending + archived > 0) return;
+      if (drones + pending + trashed > 0) return;
 
       let containerNames: string[] = [];
       try {
@@ -4831,7 +4831,7 @@ async function startDroneHubApiServerWithLifecycle(
         hubLog('warn', 'registry startup empty and container audit unavailable', {
           drones,
           pending,
-          archived,
+          trashed,
           error: error?.message ?? String(error),
         });
         return;
@@ -4847,7 +4847,7 @@ async function startDroneHubApiServerWithLifecycle(
       hubLog('error', 'registry startup empty while containers exist', {
         drones,
         pending,
-        archived,
+        trashed,
         containerCount: droneContainers.length,
         sampleContainers: droneContainers.slice(0, 20),
       });
@@ -5917,8 +5917,8 @@ async function startDroneHubApiServerWithLifecycle(
     hubSettings: hubApplication.settings,
     readManagedHubStateAtRootOrFallback,
     parseDroneDeleteMode,
-    parseArchiveRetentionId,
-    parseArchiveRuntimePolicy,
+    parseTrashRetentionId,
+    parseTrashRuntimePolicy,
     upsertStoredDeleteActionSettings,
     resolveFilesystemSettingsResponse,
     parseFilesystemUploadMaxBytes,
@@ -6103,8 +6103,8 @@ async function startDroneHubApiServerWithLifecycle(
     readChat: readChatFromStore,
     listChats: listChatsFromStore,
     deleteChat: deleteChatFromStore,
-    listArchivedChats: listArchivedChatsFromStore,
-    deleteArchivedChat: deleteArchivedChatFromStore,
+    listTrashedChats: listTrashedChatsFromStore,
+    deleteTrashedChat: deleteTrashedChatFromStore,
     projectChats: projectCanonicalChatsToRegistry,
     buildChatEntry: buildNewChatEntry,
     enqueuePrompt: createOrEnqueuePromptUnified,
@@ -6231,11 +6231,11 @@ async function startDroneHubApiServerWithLifecycle(
   });
 
   const handleDroneLifecycleRoute = createDroneLifecycleRouteHandler({
-    archiveDroneById,
-    archiveRetentionMs,
-    cleanupExpiredArchivedChats,
+    trashDroneById,
+    trashRetentionMs,
+    cleanupExpiredTrashedChats,
     commitDroneMetadataPatch,
-    deleteArchivedChatById,
+    deleteTrashedChatById,
     deleteCanonicalDroneLifecycle,
     deleteNativeChatSessionsForDrone: nativeChatRuntimePort.deleteSessions,
     dequeueProvisioning,
@@ -6247,13 +6247,13 @@ async function startDroneHubApiServerWithLifecycle(
     findDroneIdByRef,
     hubLog,
     isDraftDroneEntry,
-    listArchivedChatMetadataFromStore,
+    listTrashedChatMetadataFromStore,
     listCanonicalDroneLifecycleForRead,
     loadRegistry,
     looksLikeContainerNotRunningError,
     looksLikeMissingContainerError,
-    normalizeArchiveRetention,
-    normalizeArchiveRuntimePolicy,
+    normalizeTrashRetention,
+    normalizeTrashRuntimePolicy,
     normalizeChatName,
     normalizeDisabledRepoKeys,
     normalizeDroneIdentity,
@@ -6262,22 +6262,22 @@ async function startDroneHubApiServerWithLifecycle(
     nowIso,
     parseIsoToMs,
     readDroneChatCleanupProjectionFromStore,
-    removeArchivedDroneById,
+    removeTrashedDroneById,
     removeDroneTreeById,
     renameDrone: renameDroneCommand,
-    resolveArchiveDeleteAtIso,
+    resolveTrashDeleteAtIso,
     resolveCanonicalDroneOrPendingForReadRef,
     resolveDroneOrPendingForReadRef,
     resolveDroneOrRespond,
     resolveEffectiveDeleteActionSettings,
-    restoreArchivedChatById,
-    restoreArchivedDroneById,
+    restoreTrashedChatById,
+    restoreTrashedDroneById,
     revokeMcpAccessTokensForDrone,
     runDroneLifecycleAction,
     setDroneEnvironmentMetadata,
     setDroneGroup: hubApplication.groups.setDroneGroup,
     stopAllDroneChatActivity,
-    triggerArchiveCleanup,
+    triggerTrashCleanup,
     withLockedDroneContainer,
   });
 
@@ -6431,7 +6431,7 @@ async function startDroneHubApiServerWithLifecycle(
   });
 
   const handleChatRoute = createChatRouteHandler({
-    archiveChatById,
+    trashChatById,
     attachmentOnlyPromptLabel,
     autoRenameGeneratedChatFromFirstPrompt,
     buildNewChatEntry,

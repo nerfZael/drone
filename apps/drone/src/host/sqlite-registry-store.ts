@@ -121,6 +121,20 @@ class SqliteRegistryStore {
   constructor(private readonly db: DatabaseInstance) {
     this.db.pragma('journal_mode = WAL');
     this.db.pragma('synchronous = NORMAL');
+    const tableExists = this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
+    if (tableExists.get('hub_archived_drones') && tableExists.get('hub_trashed_drones')) {
+      // Every registry write rebuilds this projection, so a leftover copy under the old name is stale.
+      this.db.exec('DROP TABLE hub_archived_drones');
+    } else if (tableExists.get('hub_archived_drones')) {
+      // The trash used to be called the archive; keep its rows under the new name.
+      this.db.exec(`
+        ALTER TABLE hub_archived_drones RENAME TO hub_trashed_drones;
+        ALTER TABLE hub_trashed_drones RENAME COLUMN archived_at TO trashed_at;
+        ALTER TABLE hub_trashed_drones RENAME COLUMN archive_retention TO trash_retention;
+        ALTER TABLE hub_trashed_drones RENAME COLUMN archived_json TO trashed_json;
+        DROP INDEX IF EXISTS idx_hub_archived_drones_name;
+      `);
+    }
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS hub_registry_state (
         id TEXT NOT NULL PRIMARY KEY CHECK (id = 'current'),
@@ -199,19 +213,19 @@ class SqliteRegistryStore {
 
       CREATE INDEX IF NOT EXISTS idx_hub_pending_drones_name ON hub_pending_drones (name);
 
-      CREATE TABLE IF NOT EXISTS hub_archived_drones (
+      CREATE TABLE IF NOT EXISTS hub_trashed_drones (
         drone_id TEXT NOT NULL PRIMARY KEY,
         name TEXT NOT NULL,
         container_name TEXT,
         runtime_kind TEXT NOT NULL,
         group_name TEXT,
-        archived_at TEXT,
+        trashed_at TEXT,
         delete_at TEXT,
-        archive_retention TEXT,
-        archived_json TEXT NOT NULL
+        trash_retention TEXT,
+        trashed_json TEXT NOT NULL
       );
 
-      CREATE INDEX IF NOT EXISTS idx_hub_archived_drones_name ON hub_archived_drones (name);
+      CREATE INDEX IF NOT EXISTS idx_hub_trashed_drones_name ON hub_trashed_drones (name);
 
       CREATE TABLE IF NOT EXISTS hub_chats (
         drone_id TEXT NOT NULL,
@@ -323,18 +337,18 @@ class SqliteRegistryStore {
       )
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    const deleteArchived = this.db.prepare('DELETE FROM hub_archived_drones');
-    const insertArchived = this.db.prepare(`
-      INSERT INTO hub_archived_drones (
+    const deleteTrashed = this.db.prepare('DELETE FROM hub_trashed_drones');
+    const insertTrashed = this.db.prepare(`
+      INSERT INTO hub_trashed_drones (
         drone_id,
         name,
         container_name,
         runtime_kind,
         group_name,
-        archived_at,
+        trashed_at,
         delete_at,
-        archive_retention,
-        archived_json
+        trash_retention,
+        trashed_json
       )
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
@@ -440,18 +454,18 @@ class SqliteRegistryStore {
         );
       }
 
-      deleteArchived.run();
-      for (const [key, value] of Object.entries(normalizeRecord(registry?.archived))) {
+      deleteTrashed.run();
+      for (const [key, value] of Object.entries(normalizeRecord(registry?.trashed))) {
         const id = String((value as any)?.id ?? key);
-        insertArchived.run(
+        insertTrashed.run(
           id,
           String((value as any)?.name ?? id),
           typeof (value as any)?.containerName === 'string' ? (value as any).containerName : null,
           runtimeKind(value),
           typeof (value as any)?.group === 'string' ? (value as any).group : null,
-          typeof (value as any)?.archivedAt === 'string' ? (value as any).archivedAt : null,
+          typeof (value as any)?.trashedAt === 'string' ? (value as any).trashedAt : null,
           typeof (value as any)?.deleteAt === 'string' ? (value as any).deleteAt : null,
-          typeof (value as any)?.archiveRetention === 'string' ? (value as any).archiveRetention : null,
+          typeof (value as any)?.trashRetention === 'string' ? (value as any).trashRetention : null,
           stableJson(value),
         );
       }

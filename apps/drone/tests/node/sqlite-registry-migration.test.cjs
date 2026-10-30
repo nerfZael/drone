@@ -82,23 +82,23 @@ test('registry migrates one time to SQLite, keeps a backup, and removes registry
         },
       },
     },
-    archived: {
-      archived1: {
-        id: 'archived1',
-        name: 'archived one',
-        containerName: 'drone-archived1',
+    trashed: {
+      trashed1: {
+        id: 'trashed1',
+        name: 'trashed one',
+        containerName: 'drone-trashed1',
         containerPort: 7777,
-        token: 'archived-token',
+        token: 'trashed-token',
         repoPath: '/repo',
         createdAt: '2026-06-07T00:00:00.000Z',
-        archivedAt: '2026-06-07T01:00:00.000Z',
+        trashedAt: '2026-06-07T01:00:00.000Z',
         deleteAt: '2026-06-08T01:00:00.000Z',
-        archiveRetention: '1d',
+        trashRetention: '1d',
         chats: {
           default: {
             createdAt: '2026-06-07T00:00:00.000Z',
-            turns: [{ id: 'archived-turn', at: '2026-06-07T00:01:00.000Z', prompt: 'archived history', ok: true, output: 'kept' }],
-            pendingPrompts: [{ id: 'archived-prompt', at: '2026-06-07T00:02:00.000Z', prompt: 'archived queued', state: 'sent' }],
+            turns: [{ id: 'trashed-turn', at: '2026-06-07T00:01:00.000Z', prompt: 'trashed history', ok: true, output: 'kept' }],
+            pendingPrompts: [{ id: 'trashed-prompt', at: '2026-06-07T00:02:00.000Z', prompt: 'trashed queued', state: 'sent' }],
           },
         },
       },
@@ -152,8 +152,8 @@ test('registry migrates one time to SQLite, keeps a backup, and removes registry
   assert.equal(loaded.drones.drone1.chats.default.pendingPrompts[0].id, 'active-prompt');
   assert.equal(loaded.pending.pending1.chats.draft.turns[0].id, 'pending-turn');
   assert.equal(loaded.pending.pending1.chats.draft.pendingPrompts[0].id, 'pending-prompt');
-  assert.equal(loaded.archived.archived1.chats.default.turns[0].id, 'archived-turn');
-  assert.equal(loaded.archived.archived1.chats.default.pendingPrompts[0].id, 'archived-prompt');
+  assert.equal(loaded.trashed.trashed1.chats.default.turns[0].id, 'trashed-turn');
+  assert.equal(loaded.trashed.trashed1.chats.default.pendingPrompts[0].id, 'trashed-prompt');
   assert.deepEqual(loaded.settings.experimentalUserState, originalRegistry.settings.experimentalUserState);
   assert.deepEqual(loaded.customUserState, originalRegistry.customUserState);
 
@@ -172,7 +172,7 @@ test('registry migrates one time to SQLite, keeps a backup, and removes registry
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM hub_registry_state').get().count, 1);
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM hub_drones').get().count, 1);
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM hub_pending_drones').get().count, 1);
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM hub_archived_drones').get().count, 1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM hub_trashed_drones').get().count, 1);
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM hub_settings').get().count, 2);
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM hub_repos').get().count, 1);
     assert.equal(db.prepare('SELECT COUNT(*) AS count FROM hub_groups').get().count, 1);
@@ -198,7 +198,7 @@ test('registry migrates one time to SQLite, keeps a backup, and removes registry
   const afterRestart = await loadRegistry();
   assert.equal(afterRestart.drones.drone1.chats.default.pendingPrompts[0].id, 'active-prompt');
   assert.equal(afterRestart.pending.pending1.chats.draft.turns[0].id, 'pending-turn');
-  assert.equal(afterRestart.archived.archived1.chats.default.turns[0].id, 'archived-turn');
+  assert.equal(afterRestart.trashed.trashed1.chats.default.turns[0].id, 'trashed-turn');
   assert.deepEqual(afterRestart.settings.experimentalUserState, originalRegistry.settings.experimentalUserState);
   assert.deepEqual(afterRestart.customUserState, originalRegistry.customUserState);
 

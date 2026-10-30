@@ -15,9 +15,9 @@ export function goneChatHomeTest(event: Event): ((workspaceId: string) => boolea
 }
 
 /**
- * Takes the homes of chats that were deleted or archived out of every File Explorer, and closes their files in the
+ * Takes the homes of chats that were deleted or trashed out of every File Explorer, and closes their files in the
  * editors of this window (keeping those with unsaved changes). `activeChatIds` is every chat that still exists and is
- * not archived, wherever it was removed: here, in another window, by an agent.
+ * not trashed, wherever it was removed: here, in another window, by an agent.
  */
 export function closeGoneChatHomes(activeChatIds: ReadonlySet<string>): void {
   const gone = (workspaceId: string) => {

@@ -1655,7 +1655,7 @@ const GroupedSidebarDroneRow = React.memo(function GroupedSidebarDroneRow({ node
               actionState.startingContainer
                 ? 'Starting'
                 : actionState.deleting
-                ? ((deleteOperationModeById[drone.id] ?? deleteMode) === 'archive' ? 'Archiving' : 'Deleting')
+                ? ((deleteOperationModeById[drone.id] ?? deleteMode) === 'trash' ? 'Trashing' : 'Deleting')
                 : undefined
             }
             chatStateSummary={hasOnlyDefaultChat ? undefined : chatStateSummary}

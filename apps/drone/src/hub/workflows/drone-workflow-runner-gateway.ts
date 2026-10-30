@@ -23,10 +23,10 @@ export type DroneWorkflowRunnerGatewayDependencies = {
   readChat: (input: { droneId: string; chatName: string }) => any;
   listChats: (input: { droneId: string }) => { chats: string[] };
   deleteChat: (input: any) => Promise<any>;
-  listArchivedChats: (input: { droneId: string }) => {
-    archivedChats: Array<{ chatName: string; chat: any }>;
+  listTrashedChats: (input: { droneId: string }) => {
+    trashedChats: Array<{ chatName: string; chat: any }>;
   };
-  deleteArchivedChat: (input: { droneId: string; archivedChatName: string }) => Promise<any>;
+  deleteTrashedChat: (input: { droneId: string; trashedChatName: string }) => Promise<any>;
   projectChats: (droneId: string) => Promise<void>;
   buildChatEntry: (input: any) => any;
   enqueuePrompt: (input: any) => Promise<any>;
@@ -253,13 +253,13 @@ export function createDroneWorkflowRunnerGateway(
       dependencies.notifyChatWrite?.(target.executionDroneId, chatName);
       return;
     }
-    const archived = dependencies
-      .listArchivedChats({ droneId: target.executionDroneId })
-      .archivedChats.find((entry) => String(entry.chat?.id ?? '') === target.chatId);
-    if (archived) {
-      await dependencies.deleteArchivedChat({
+    const trashed = dependencies
+      .listTrashedChats({ droneId: target.executionDroneId })
+      .trashedChats.find((entry) => String(entry.chat?.id ?? '') === target.chatId);
+    if (trashed) {
+      await dependencies.deleteTrashedChat({
         droneId: target.executionDroneId,
-        archivedChatName: archived.chatName,
+        trashedChatName: trashed.chatName,
       });
     }
   };

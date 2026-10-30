@@ -75,6 +75,15 @@ describe('mobile sidebar tree parity', () => {
     ]);
   });
 
+  test('reads the delete mode, including hubs that still call the trash the archive', () => {
+    const deleteMode = (value: unknown) =>
+      normalizeMobileDroneListPayload({ schemaVersion: 6, drones: [], deleteMode: value }).deleteMode;
+    expect(deleteMode('trash')).toBe('trash');
+    expect(deleteMode('archive')).toBe('trash');
+    expect(deleteMode('permanent')).toBe('permanent');
+    expect(deleteMode(undefined)).toBe('permanent');
+  });
+
   test('projects the canonical desktop hierarchy and ordering without drift', () => {
     const payload = normalizeMobileDroneListPayload({
       schemaVersion: 7,

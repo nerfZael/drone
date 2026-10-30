@@ -32,7 +32,7 @@ describe('device mesh drone actions', () => {
     });
   });
 
-  test('honors archive mode when deleting through the mesh', async () => {
+  test('honors trash mode when deleting through the mesh', async () => {
     const requests: Array<{ url: string; method: string }> = [];
     globalThis.fetch = (async (input, init) => {
       const url = String(input);
@@ -40,7 +40,7 @@ describe('device mesh drone actions', () => {
       return new Response(
         JSON.stringify(
           url.endsWith('/api/settings/delete-action')
-            ? { ok: true, deleteAction: { mode: 'archive' } }
+            ? { ok: true, deleteAction: { mode: 'trash' } }
             : { ok: true },
         ),
         { status: 200, headers: { 'content-type': 'application/json' } },
@@ -54,7 +54,7 @@ describe('device mesh drone actions', () => {
     await capability.invoke('drone.delete', { droneId: 'drone one' });
 
     expect(requests.at(-1)).toEqual({
-      url: 'http://127.0.0.1:7777/api/drones/drone%20one/archive',
+      url: 'http://127.0.0.1:7777/api/drones/drone%20one/trash',
       method: 'POST',
     });
   });

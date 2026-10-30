@@ -600,7 +600,7 @@ export function useFileEditorState({
   }, []);
 
   React.useEffect(() => {
-    // A deleted or archived chat's home closes in every strip; a file with unsaved changes stays open.
+    // A deleted or trashed chat's home closes in every strip; a file with unsaved changes stays open.
     const closeGoneHomes = (event: Event) => {
       const gone = goneChatHomeTest(event);
       if (!gone) return;

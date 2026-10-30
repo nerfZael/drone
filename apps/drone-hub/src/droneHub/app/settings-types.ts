@@ -1,9 +1,9 @@
 import type { NativeAgentDefaultSettings } from '@drone/assistant-chat';
 
 export type LlmProviderId = 'openai' | 'gemini' | 'codex' | 'openrouter' | 'cerebras';
-export type DroneDeleteMode = 'permanent' | 'archive';
-export type ArchiveRetentionId = '1h' | '8h' | '1d' | '1w';
-export type ArchiveRuntimePolicy = 'keep-running' | 'stop';
+export type DroneDeleteMode = 'permanent' | 'trash';
+export type TrashRetentionId = '1h' | '8h' | '1d' | '1w';
+export type TrashRuntimePolicy = 'keep-running' | 'stop';
 export type SidebarGroupingMode = 'groups' | 'repos';
 export type SidebarDensityMode = 'compact' | 'default' | 'comfortable';
 export type ReadingDensityMode = 'default' | 'comfortable';
@@ -53,11 +53,11 @@ export type DeleteActionSettingsResponse = {
   deleteAction: {
     mode: DroneDeleteMode;
     modeSource: 'settings' | 'default';
-    archiveRetention: ArchiveRetentionId;
-    archiveRetentionSource: 'settings' | 'default';
-    archiveRetentionMs: number;
-    archiveRuntimePolicy: ArchiveRuntimePolicy;
-    archiveRuntimePolicySource: 'settings' | 'default';
+    trashRetention: TrashRetentionId;
+    trashRetentionSource: 'settings' | 'default';
+    trashRetentionMs: number;
+    trashRuntimePolicy: TrashRuntimePolicy;
+    trashRuntimePolicySource: 'settings' | 'default';
   };
 };
 
@@ -125,7 +125,7 @@ export type RegistryBackupManifest = {
   counts: {
     drones: number;
     pending: number;
-    archived: number;
+    trashed: number;
     total: number;
   };
   sha256: {
@@ -372,42 +372,42 @@ export type SetupStatusResponse = {
   dependencies: SetupDependencyCheck[];
 };
 
-export type ArchivedDroneSummary = {
+export type TrashedDroneSummary = {
   id: string;
   name: string;
   group: string | null;
   createdAt: string | null;
-  archivedAt: string;
+  trashedAt: string;
   deleteAt: string;
   deleteInMs: number | null;
-  archiveRetention: ArchiveRetentionId;
-  archiveRetentionMs: number;
-  archiveRuntimePolicy: ArchiveRuntimePolicy;
+  trashRetention: TrashRetentionId;
+  trashRetentionMs: number;
+  trashRuntimePolicy: TrashRuntimePolicy;
   containerName: string;
   repoPath: string;
 };
 
-export type ArchivedDronesResponse = {
+export type TrashedDronesResponse = {
   ok: true;
-  archived: ArchivedDroneSummary[];
+  trashed: TrashedDroneSummary[];
   total: number;
   now: string;
 };
 
-export type ArchivedChatSummary = {
+export type TrashedChatSummary = {
   droneId: string;
   droneName: string;
   chatName: string;
-  archivedAt: string;
+  trashedAt: string;
   deleteAt: string;
   deleteInMs: number | null;
-  archiveRetention: ArchiveRetentionId;
-  archiveRetentionMs: number;
+  trashRetention: TrashRetentionId;
+  trashRetentionMs: number;
 };
 
-export type ArchivedChatsResponse = {
+export type TrashedChatsResponse = {
   ok: true;
-  archived: ArchivedChatSummary[];
+  trashed: TrashedChatSummary[];
   total: number;
   now: string;
 };

@@ -30,7 +30,7 @@ export type EffectiveRegistryBackupSettings = RegistryBackupSettings & {
 export type RegistryBackupCounts = {
   drones: number;
   pending: number;
-  archived: number;
+  trashed: number;
   total: number;
 };
 export type RegistryBackupManifest = {
@@ -108,11 +108,11 @@ function countRecordEntries(value: unknown): number {
   return Object.keys(value).length;
 }
 
-function registryCounts(reg: Pick<DroneRegistry, 'drones' | 'pending' | 'archived'> | null | undefined): RegistryBackupCounts {
+function registryCounts(reg: Pick<DroneRegistry, 'drones' | 'pending' | 'trashed'> | null | undefined): RegistryBackupCounts {
   const drones = countRecordEntries(reg?.drones);
   const pending = countRecordEntries(reg?.pending);
-  const archived = countRecordEntries(reg?.archived);
-  return { drones, pending, archived, total: drones + pending + archived };
+  const trashed = countRecordEntries(reg?.trashed);
+  return { drones, pending, trashed, total: drones + pending + trashed };
 }
 
 function backupsRootDir(): string {

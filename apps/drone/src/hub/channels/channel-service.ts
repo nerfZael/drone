@@ -40,12 +40,12 @@ export type ChannelMemberView = {
   droneId: string;
   droneName: string;
   chatName: string;
-  /** False while the chat is archived or after it was deleted. */
+  /** False while the chat is trashed or after it was deleted. */
   available: boolean;
   canRead: boolean;
   canSend: boolean;
   subscription: ChannelSubscriptionMode;
-  /** The subscription exists but is paused, for example while the chat is archived. */
+  /** The subscription exists but is paused, for example while the chat is trashed. */
   subscriptionPaused: boolean;
   addedBy: { kind: 'user' } | { kind: 'chat'; chatId: string; label: string };
   addedAt: string;
@@ -441,7 +441,7 @@ export class ChannelService {
     const subscriptions = this.deps.subscriptions;
     if (!subscriptions) throw new ChannelError(409, 'channel subscriptions are unavailable');
     const location = this.deps.resolveChats([member.chatId]).get(member.chatId);
-    if (!location && mode !== 'none') throw new ChannelError(409, 'that chat is archived or deleted');
+    if (!location && mode !== 'none') throw new ChannelError(409, 'that chat is in the trash or deleted');
     try {
       await subscriptions.setChannelSubscription({
         subscriber: {

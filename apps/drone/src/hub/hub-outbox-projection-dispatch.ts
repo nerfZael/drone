@@ -3,9 +3,9 @@ import type { HubOutboxEvent } from '../host/hub-outbox';
 const CHAT_TOPOLOGY_EVENT_TYPES = new Set([
   'chat.created',
   'chat.deleted',
-  'chat.archived',
+  'chat.trashed',
   'chat.restored',
-  'chat.archive.deleted',
+  'chat.trash.deleted',
   'chat.renamed',
   'drone.chats.deleted',
 ]);

@@ -25,9 +25,9 @@ export function DroneDeleteConfirmModal({
   onConfirm,
 }: DroneDeleteConfirmModalProps) {
   const count = drones.length;
-  const archive = deleteMode === 'archive';
-  const verb = archive ? 'Archive' : 'Delete';
-  const actionText = busy ? `${archive ? 'Archiving' : 'Deleting'}...` : `${verb} ${count} drone${count === 1 ? '' : 's'}`;
+  const trash = deleteMode === 'trash';
+  const verb = trash ? 'Trash' : 'Delete';
+  const actionText = busy ? `${trash ? 'Trashing' : 'Deleting'}...` : `${verb} ${count} drone${count === 1 ? '' : 's'}`;
   const confirmButtonRef = React.useRef<HTMLButtonElement | null>(null);
 
   React.useEffect(() => {
@@ -78,8 +78,8 @@ export function DroneDeleteConfirmModal({
                 </span>
               </h2>
               <p id="delete-drone-confirm-description" className="mt-1.5 text-12 leading-5 text-[var(--muted)]">
-                {archive
-                  ? 'This removes the selected drones from the active list now. You can restore them from Settings > Archive before they auto-delete.'
+                {trash
+                  ? 'This removes the selected drones from the active list now. You can restore them from Settings > Trash before they auto-delete.'
                   : 'This removes the selected drone containers and removes them from your registry.'}
               </p>
             </div>
@@ -99,8 +99,8 @@ export function DroneDeleteConfirmModal({
                 <span className="min-w-0 flex-1 truncate text-13 font-[var(--weight-medium)] text-[var(--fg)]">
                   {drone.label}
                 </span>
-                <span className={`flex-shrink-0 text-11 ${archive ? 'text-[var(--muted-dim)]' : 'text-[var(--red)]'}`}>
-                  {archive ? 'Archive' : 'Delete'}
+                <span className={`flex-shrink-0 text-11 ${trash ? 'text-[var(--muted-dim)]' : 'text-[var(--red)]'}`}>
+                  {trash ? 'Trash' : 'Delete'}
                 </span>
               </div>
             ))}

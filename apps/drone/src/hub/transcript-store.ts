@@ -153,38 +153,38 @@ export type ChatReadState = {
 export type CreateChatStoreResult = { available: boolean; chat: any; chats: string[] };
 export type UpdateChatStoreResult = { available: boolean; chat: any; chats: string[] };
 export type DeleteActiveChatStoreResult = { available: boolean; deletedChat: any; chats: string[] };
-export type ArchivedChatRecord = {
+export type TrashedChatRecord = {
   droneId: string;
   chatName: string;
   chat: any;
-  archivedAt: string;
+  trashedAt: string;
   deleteAt: string;
-  archiveRetention: string;
+  trashRetention: string;
 };
-export type ArchivedChatStoreListResult = { available: boolean; archivedChats: ArchivedChatRecord[] };
-export type ArchivedChatMetadataRecord = Omit<ArchivedChatRecord, 'chat'> & {
+export type TrashedChatStoreListResult = { available: boolean; trashedChats: TrashedChatRecord[] };
+export type TrashedChatMetadataRecord = Omit<TrashedChatRecord, 'chat'> & {
   storedContentBytes: number | null;
 };
-export type ArchivedChatMetadataStoreListResult = {
+export type TrashedChatMetadataStoreListResult = {
   available: boolean;
-  archivedChats: ArchivedChatMetadataRecord[];
+  trashedChats: TrashedChatMetadataRecord[];
 };
-export type ExpiredArchivedChatStoreListResult = {
+export type ExpiredTrashedChatStoreListResult = {
   available: boolean;
-  archivedChats: Array<{ droneId: string; chatName: string }>;
+  trashedChats: Array<{ droneId: string; chatName: string }>;
 };
 export type DroneChatCleanupProjection = {
   available: boolean;
   chats: Record<string, any>;
-  archivedChats: Record<string, any>;
+  trashedChats: Record<string, any>;
 };
-export type ArchiveChatStoreResult = {
+export type TrashChatStoreResult = {
   available: boolean;
-  archived: boolean;
-  archivedChat: ArchivedChatRecord | null;
+  trashed: boolean;
+  trashedChat: TrashedChatRecord | null;
   chats: string[];
 };
-export type RestoreArchivedChatStoreResult = {
+export type RestoreTrashedChatStoreResult = {
   available: boolean;
   restored: boolean;
   chatName: string;
@@ -192,10 +192,10 @@ export type RestoreArchivedChatStoreResult = {
   chat: any | null;
   chats: string[];
 };
-export type DeleteArchivedChatStoreResult = {
+export type DeleteTrashedChatStoreResult = {
   available: boolean;
   deleted: boolean;
-  archivedChat: ArchivedChatRecord | null;
+  trashedChat: TrashedChatRecord | null;
 };
 export type ChatMetadataPatch = {
   set?: Record<string, unknown>;
@@ -218,8 +218,8 @@ export type TranscriptRollbackResult = {
   removedTurns: StoredTranscriptTurn[];
   turn: StoredTranscriptTurn | null;
 };
-/** A chat that exists, active or archived, by its stable id. */
-export type ChatIdentity = { chatId: string; droneId: string; chatName: string; archived: boolean };
+/** A chat that exists, active or trashed, by its stable id. */
+export type ChatIdentity = { chatId: string; droneId: string; chatName: string; trashed: boolean };
 export type ChatIdentityStoreListResult = { available: boolean; chats: ChatIdentity[] };
 
 export type PermanentDroneChatCleanupResult = {
@@ -228,9 +228,9 @@ export type PermanentDroneChatCleanupResult = {
   alreadyDeleted: boolean;
   activeChatsDeleted: number;
   turnsDeleted: number;
-  archivedChatsDeleted: number;
+  trashedChatsDeleted: number;
   chatTombstonesDeleted: number;
-  archivedChatTombstonesDeleted: number;
+  trashedChatTombstonesDeleted: number;
   promptsDeleted: number;
 };
 
@@ -737,6 +737,39 @@ export const CHAT_STORE_MIGRATIONS: readonly HubDatabaseMigration[] = [
       `);
     },
   },
+  {
+    version: 16,
+    name: 'rename the chat archive to trash',
+    migrate(connection) {
+      connection.exec(`
+        DROP TRIGGER canonical_archived_chat_ids_insert;
+        DROP TRIGGER canonical_archived_chat_ids_update;
+        DROP TRIGGER canonical_archived_chat_ids_delete;
+        ALTER TABLE canonical_archived_chats RENAME TO canonical_trashed_chats;
+        ALTER TABLE canonical_trashed_chats RENAME COLUMN archived_at TO trashed_at;
+        ALTER TABLE canonical_trashed_chats RENAME COLUMN archive_retention TO trash_retention;
+        DROP INDEX idx_canonical_archived_chats_expiry;
+        CREATE INDEX idx_canonical_trashed_chats_expiry
+          ON canonical_trashed_chats (delete_at, drone_id, chat_name);
+        ALTER TABLE canonical_archived_chat_tombstones RENAME TO canonical_trashed_chat_tombstones;
+        ALTER TABLE canonical_archived_chat_ids RENAME TO canonical_trashed_chat_ids;
+        DROP INDEX idx_canonical_archived_chat_ids_chat;
+        CREATE INDEX idx_canonical_trashed_chat_ids_chat ON canonical_trashed_chat_ids (chat_id);
+        CREATE TRIGGER canonical_trashed_chat_ids_insert AFTER INSERT ON canonical_trashed_chats BEGIN
+          INSERT OR REPLACE INTO canonical_trashed_chat_ids (drone_id, chat_name, chat_id)
+          VALUES (NEW.drone_id, NEW.chat_name, CASE WHEN json_valid(NEW.chat_json) THEN json_extract(NEW.chat_json, '$.id') END);
+        END;
+        CREATE TRIGGER canonical_trashed_chat_ids_update AFTER UPDATE ON canonical_trashed_chats BEGIN
+          DELETE FROM canonical_trashed_chat_ids WHERE drone_id = OLD.drone_id AND chat_name = OLD.chat_name;
+          INSERT OR REPLACE INTO canonical_trashed_chat_ids (drone_id, chat_name, chat_id)
+          VALUES (NEW.drone_id, NEW.chat_name, CASE WHEN json_valid(NEW.chat_json) THEN json_extract(NEW.chat_json, '$.id') END);
+        END;
+        CREATE TRIGGER canonical_trashed_chat_ids_delete AFTER DELETE ON canonical_trashed_chats BEGIN
+          DELETE FROM canonical_trashed_chat_ids WHERE drone_id = OLD.drone_id AND chat_name = OLD.chat_name;
+        END;
+      `);
+    },
+  },
 ];
 
 function createActiveChatMessageSearch(connection: HubDatabaseConnection, includeNative = false): void {
@@ -833,16 +866,16 @@ type ChatReadStateRow = {
   read_through_revision: number;
   updated_at: string | null;
 };
-type ArchivedChatRow = {
+type TrashedChatRow = {
   drone_id: string;
   chat_name: string;
-  archived_at: string;
+  trashed_at: string;
   delete_at: string;
-  archive_retention: string;
+  trash_retention: string;
   chat_json: string;
   source_hash: string;
 };
-type ArchivedChatMetadataRow = Omit<ArchivedChatRow, 'chat_json' | 'source_hash'> & {
+type TrashedChatMetadataRow = Omit<TrashedChatRow, 'chat_json' | 'source_hash'> & {
   stored_content_bytes: number | null;
 };
 
@@ -855,8 +888,8 @@ const memoryReadStates = new Map<
 >();
 const memoryCancelledPrompts = new Set<string>();
 const memoryChatTombstones = new Set<string>();
-const memoryArchivedChats = new Map<string, ArchivedChatRecord>();
-const memoryArchivedChatTombstones = new Set<string>();
+const memoryTrashedChats = new Map<string, TrashedChatRecord>();
+const memoryTrashedChatTombstones = new Set<string>();
 const memoryDroneChatTombstones = new Set<string>();
 let cachedRepository: { database: HubDatabase; repository: ChatTranscriptRepository } | null = null;
 let unavailableReason: string | null = null;
@@ -1043,44 +1076,44 @@ function metadataWithStableId(chatEntry: any, current?: any): any {
   return { ...value, id: currentId || suppliedId || crypto.randomUUID() };
 }
 
-function archivedChatValue(raw: unknown): {
+function trashedChatValue(raw: unknown): {
   chat: any;
-  archivedAt: string;
+  trashedAt: string;
   deleteAt: string;
-  archiveRetention: string;
+  trashRetention: string;
 } | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const value = normalizeStoredChatEntry(raw);
-  const archivedAtRaw = String(value.archivedAt ?? '').trim();
-  const archivedAt = Number.isFinite(Date.parse(archivedAtRaw)) ? archivedAtRaw : new Date().toISOString();
-  const archiveRetentionRaw = String(value.archiveRetention ?? '').trim();
-  const archiveRetention = ['1h', '8h', '1d', '1w'].includes(archiveRetentionRaw) ? archiveRetentionRaw : '1d';
-  const retentionMs = archiveRetention === '1h'
+  const trashedAtRaw = String(value.trashedAt ?? '').trim();
+  const trashedAt = Number.isFinite(Date.parse(trashedAtRaw)) ? trashedAtRaw : new Date().toISOString();
+  const trashRetentionRaw = String(value.trashRetention ?? '').trim();
+  const trashRetention = ['1h', '8h', '1d', '1w'].includes(trashRetentionRaw) ? trashRetentionRaw : '1d';
+  const retentionMs = trashRetention === '1h'
     ? 60 * 60 * 1000
-    : archiveRetention === '8h'
+    : trashRetention === '8h'
       ? 8 * 60 * 60 * 1000
-      : archiveRetention === '1w'
+      : trashRetention === '1w'
         ? 7 * 24 * 60 * 60 * 1000
         : 24 * 60 * 60 * 1000;
   const deleteAtRaw = String(value.deleteAt ?? '').trim();
   const deleteAt = Number.isFinite(Date.parse(deleteAtRaw))
     ? deleteAtRaw
-    : new Date(Date.parse(archivedAt) + retentionMs).toISOString();
-  delete value.archivedAt;
+    : new Date(Date.parse(trashedAt) + retentionMs).toISOString();
+  delete value.trashedAt;
   delete value.deleteAt;
-  delete value.archiveRetention;
-  return { chat: value, archivedAt, deleteAt, archiveRetention };
+  delete value.trashRetention;
+  return { chat: value, trashedAt, deleteAt, trashRetention };
 }
 
-function archivedChatRecord(row: ArchivedChatRow | undefined): ArchivedChatRecord | null {
+function trashedChatRecord(row: TrashedChatRow | undefined): TrashedChatRecord | null {
   if (!row) return null;
   return {
     droneId: row.drone_id,
     chatName: row.chat_name,
     chat: normalizeStoredChatEntry(parseJson(row.chat_json)),
-    archivedAt: row.archived_at,
+    trashedAt: row.trashed_at,
     deleteAt: row.delete_at,
-    archiveRetention: row.archive_retention,
+    trashRetention: row.trash_retention,
   };
 }
 
@@ -1512,7 +1545,7 @@ export class ChatTranscriptRepository {
   async createChat(opts: {
     droneId: string;
     chatName: string;
-    /** Chosen by the client; it must not belong to any other chat, active or archived. */
+    /** Chosen by the client; it must not belong to any other chat, active or trashed. */
     chatId?: string;
     copyFromChatName?: string;
     implicitDefaultEntry?: unknown;
@@ -1522,7 +1555,7 @@ export class ChatTranscriptRepository {
       if (this.chatRow(connection, opts.droneId, opts.chatName)) throw new Error(`chat already exists: ${opts.chatName}`);
       if (opts.chatId && (
         connection.prepare(`SELECT 1 FROM canonical_chats WHERE trim(json_extract(metadata_json, '$.id')) = ?`).get(opts.chatId)
-        || connection.prepare(`SELECT 1 FROM canonical_archived_chat_ids WHERE chat_id = ?`).get(opts.chatId)
+        || connection.prepare(`SELECT 1 FROM canonical_trashed_chat_ids WHERE chat_id = ?`).get(opts.chatId)
       )) {
         throw new Error(`chat id already exists: ${opts.chatId}`);
       }
@@ -1537,10 +1570,10 @@ export class ChatTranscriptRepository {
       }
       const entry = opts.createEntry(source);
       // Prompt queue rows are keyed by the mutable chat name rather than the
-      // chat's stable id. An archived chat can therefore leave rows behind
+      // chat's stable id. An trashed chat can therefore leave rows behind
       // that would otherwise be projected onto a new chat reusing its name.
       // Clear that old active state only after entry construction succeeds so
-      // a failed create does not mutate the archived chat's restore state.
+      // a failed create does not mutate the trashed chat's restore state.
       const hasPrompts = connection
         .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'prompts'")
         .get();
@@ -1613,113 +1646,113 @@ export class ChatTranscriptRepository {
     });
   }
 
-  async backfillArchivedChats(opts: { droneId: string; archivedChats: unknown }): Promise<ArchivedChatStoreListResult> {
-    const archivedChats = opts.archivedChats && typeof opts.archivedChats === 'object' && !Array.isArray(opts.archivedChats)
-      ? opts.archivedChats as Record<string, unknown>
+  async backfillTrashedChats(opts: { droneId: string; trashedChats: unknown }): Promise<TrashedChatStoreListResult> {
+    const trashedChats = opts.trashedChats && typeof opts.trashedChats === 'object' && !Array.isArray(opts.trashedChats)
+      ? opts.trashedChats as Record<string, unknown>
       : {};
-    return await this.database.writeTransaction('backfill legacy archived chats', (connection) => {
+    return await this.database.writeTransaction('backfill legacy trashed chats', (connection) => {
       if (this.droneChatTombstoned(connection, opts.droneId)) {
-        return this.listArchivedChatsWithConnection(connection, opts.droneId);
+        return this.listTrashedChatsWithConnection(connection, opts.droneId);
       }
-      for (const [chatName, raw] of Object.entries(archivedChats)) {
-        const value = archivedChatValue(raw);
+      for (const [chatName, raw] of Object.entries(trashedChats)) {
+        const value = trashedChatValue(raw);
         if (!value) continue;
-        const tombstone = connection.prepare(`SELECT 1 FROM canonical_archived_chat_tombstones
+        const tombstone = connection.prepare(`SELECT 1 FROM canonical_trashed_chat_tombstones
           WHERE drone_id = ? AND chat_name = ?`).get(opts.droneId, chatName);
         if (tombstone) continue;
-        connection.prepare(`INSERT OR IGNORE INTO canonical_archived_chats (
-          drone_id, chat_name, archived_at, delete_at, archive_retention, chat_json, source_hash
+        connection.prepare(`INSERT OR IGNORE INTO canonical_trashed_chats (
+          drone_id, chat_name, trashed_at, delete_at, trash_retention, chat_json, source_hash
         ) VALUES (?, ?, ?, ?, ?, ?, ?)`).run(
           opts.droneId,
           chatName,
-          value.archivedAt,
+          value.trashedAt,
           value.deleteAt,
-          value.archiveRetention,
+          value.trashRetention,
           stableJson(value.chat),
           chatEntrySourceHash(value.chat),
         );
       }
-      return this.listArchivedChatsWithConnection(connection, opts.droneId);
+      return this.listTrashedChatsWithConnection(connection, opts.droneId);
     });
   }
 
-  async archiveChat(opts: {
+  async trashChat(opts: {
     droneId: string;
     chatName: string;
-    archivedAt: string;
+    trashedAt: string;
     deleteAt: string;
-    archiveRetention: string;
+    trashRetention: string;
     fallbackChat?: { chatName: string; chatEntry: unknown };
-  }): Promise<ArchiveChatStoreResult> {
-    return await this.database.writeTransaction('archive canonical chat', (connection) => {
+  }): Promise<TrashChatStoreResult> {
+    return await this.database.writeTransaction('trash canonical chat', (connection) => {
       const chat = this.projectChatWithConnection(connection, opts.droneId, opts.chatName);
       if (!chat) {
-        return { available: true, archived: false, archivedChat: null, chats: this.listChatsWithConnection(connection, opts.droneId).chats };
+        return { available: true, trashed: false, trashedChat: null, chats: this.listChatsWithConnection(connection, opts.droneId).chats };
       }
-      if (opts.chatName === 'default' && this.listChatsWithConnection(connection, opts.droneId).chats.length <= 1) throw new Error('cannot archive the last default chat');
-      const record: ArchivedChatRecord = {
+      if (opts.chatName === 'default' && this.listChatsWithConnection(connection, opts.droneId).chats.length <= 1) throw new Error('cannot trash the last default chat');
+      const record: TrashedChatRecord = {
         droneId: opts.droneId,
         chatName: opts.chatName,
         chat,
-        archivedAt: opts.archivedAt,
+        trashedAt: opts.trashedAt,
         deleteAt: opts.deleteAt,
-        archiveRetention: opts.archiveRetention,
+        trashRetention: opts.trashRetention,
       };
-      pauseResourceSubscriptionsForChatWithConnection(connection, chat.id, opts.archivedAt);
-      connection.prepare(`INSERT INTO canonical_archived_chats (
-        drone_id, chat_name, archived_at, delete_at, archive_retention, chat_json, source_hash
+      pauseResourceSubscriptionsForChatWithConnection(connection, chat.id, opts.trashedAt);
+      connection.prepare(`INSERT INTO canonical_trashed_chats (
+        drone_id, chat_name, trashed_at, delete_at, trash_retention, chat_json, source_hash
       ) VALUES (?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(drone_id, chat_name) DO UPDATE SET
-        archived_at = excluded.archived_at,
+        trashed_at = excluded.trashed_at,
         delete_at = excluded.delete_at,
-        archive_retention = excluded.archive_retention,
+        trash_retention = excluded.trash_retention,
         chat_json = excluded.chat_json,
         source_hash = excluded.source_hash`).run(
           opts.droneId,
           opts.chatName,
-          opts.archivedAt,
+          opts.trashedAt,
           opts.deleteAt,
-          opts.archiveRetention,
+          opts.trashRetention,
           stableJson(chat),
           chatEntrySourceHash(chat),
         );
-      connection.prepare('DELETE FROM canonical_archived_chat_tombstones WHERE drone_id = ? AND chat_name = ?')
+      connection.prepare('DELETE FROM canonical_trashed_chat_tombstones WHERE drone_id = ? AND chat_name = ?')
         .run(opts.droneId, opts.chatName);
       connection.prepare('DELETE FROM canonical_chats WHERE drone_id = ? AND chat_name = ?')
         .run(opts.droneId, opts.chatName);
       connection.prepare(`INSERT OR REPLACE INTO canonical_chat_tombstones (
         drone_id, chat_name, reason, replacement_chat_name, deleted_at
-      ) VALUES (?, ?, 'deleted', NULL, ?)`).run(opts.droneId, opts.chatName, opts.archivedAt);
+      ) VALUES (?, ?, 'deleted', NULL, ?)`).run(opts.droneId, opts.chatName, opts.trashedAt);
       if (this.listChatsWithConnection(connection, opts.droneId).chats.length === 0 && opts.fallbackChat) {
         this.writeChatWithConnection(connection, opts.droneId, opts.fallbackChat.chatName, opts.fallbackChat.chatEntry);
       }
-      appendChatEvent(connection, 'chat.archived', opts.droneId, opts.chatName, {
-        archivedAt: opts.archivedAt,
+      appendChatEvent(connection, 'chat.trashed', opts.droneId, opts.chatName, {
+        trashedAt: opts.trashedAt,
         deleteAt: opts.deleteAt,
-        archiveRetention: opts.archiveRetention,
+        trashRetention: opts.trashRetention,
       });
       return {
         available: true,
-        archived: true,
-        archivedChat: record,
+        trashed: true,
+        trashedChat: record,
         chats: this.listChatsWithConnection(connection, opts.droneId).chats,
       };
     });
   }
 
-  async restoreArchivedChat(opts: {
+  async restoreTrashedChat(opts: {
     droneId: string;
-    archivedChatName: string;
+    trashedChatName: string;
     maxChatNameLength?: number;
-  }): Promise<RestoreArchivedChatStoreResult> {
-    return await this.database.writeTransaction('restore canonical archived chat', (connection) => {
-      const archived = this.archivedChatRow(connection, opts.droneId, opts.archivedChatName);
-      const record = archivedChatRecord(archived ?? undefined);
+  }): Promise<RestoreTrashedChatStoreResult> {
+    return await this.database.writeTransaction('restore canonical trashed chat', (connection) => {
+      const trashed = this.trashedChatRow(connection, opts.droneId, opts.trashedChatName);
+      const record = trashedChatRecord(trashed ?? undefined);
       if (!record) {
         return {
           available: true,
           restored: false,
-          chatName: opts.archivedChatName,
+          chatName: opts.trashedChatName,
           renamed: false,
           chat: null,
           chats: this.listChatsWithConnection(connection, opts.droneId).chats,
@@ -1728,73 +1761,73 @@ export class ChatTranscriptRepository {
       const chatName = this.allocateRestoredChatNameWithConnection(
         connection,
         opts.droneId,
-        opts.archivedChatName,
+        opts.trashedChatName,
         opts.maxChatNameLength ?? 64,
       );
       this.writeChatWithConnection(connection, opts.droneId, chatName, record.chat);
       markCurrentReadForBootstrap(connection, opts.droneId, chatName);
-      connection.prepare('DELETE FROM canonical_archived_chats WHERE drone_id = ? AND chat_name = ?')
-        .run(opts.droneId, opts.archivedChatName);
-      connection.prepare(`INSERT OR REPLACE INTO canonical_archived_chat_tombstones (
+      connection.prepare('DELETE FROM canonical_trashed_chats WHERE drone_id = ? AND chat_name = ?')
+        .run(opts.droneId, opts.trashedChatName);
+      connection.prepare(`INSERT OR REPLACE INTO canonical_trashed_chat_tombstones (
         drone_id, chat_name, reason, deleted_at
-      ) VALUES (?, ?, 'restored', ?)`).run(opts.droneId, opts.archivedChatName, new Date().toISOString());
+      ) VALUES (?, ?, 'restored', ?)`).run(opts.droneId, opts.trashedChatName, new Date().toISOString());
       appendChatEvent(connection, 'chat.restored', opts.droneId, chatName, {
-        archivedChatName: opts.archivedChatName,
+        trashedChatName: opts.trashedChatName,
       });
       return {
         available: true,
         restored: true,
         chatName,
-        renamed: chatName !== opts.archivedChatName,
+        renamed: chatName !== opts.trashedChatName,
         chat: record.chat,
         chats: this.listChatsWithConnection(connection, opts.droneId).chats,
       };
     });
   }
 
-  async deleteArchivedChat(opts: { droneId: string; archivedChatName: string }): Promise<DeleteArchivedChatStoreResult> {
-    return await this.database.writeTransaction('delete canonical archived chat', (connection) => {
-      const record = archivedChatRecord(this.archivedChatRow(connection, opts.droneId, opts.archivedChatName) ?? undefined);
-      if (!record) return { available: true, deleted: false, archivedChat: null };
+  async deleteTrashedChat(opts: { droneId: string; trashedChatName: string }): Promise<DeleteTrashedChatStoreResult> {
+    return await this.database.writeTransaction('delete canonical trashed chat', (connection) => {
+      const record = trashedChatRecord(this.trashedChatRow(connection, opts.droneId, opts.trashedChatName) ?? undefined);
+      if (!record) return { available: true, deleted: false, trashedChat: null };
       cancelResourceSubscriptionsForChatWithConnection(connection, record.chat?.id);
-      connection.prepare('DELETE FROM canonical_archived_chats WHERE drone_id = ? AND chat_name = ?')
-        .run(opts.droneId, opts.archivedChatName);
-      connection.prepare(`INSERT OR REPLACE INTO canonical_archived_chat_tombstones (
+      connection.prepare('DELETE FROM canonical_trashed_chats WHERE drone_id = ? AND chat_name = ?')
+        .run(opts.droneId, opts.trashedChatName);
+      connection.prepare(`INSERT OR REPLACE INTO canonical_trashed_chat_tombstones (
         drone_id, chat_name, reason, deleted_at
-      ) VALUES (?, ?, 'deleted', ?)`).run(opts.droneId, opts.archivedChatName, new Date().toISOString());
-      appendChatEvent(connection, 'chat.archive.deleted', opts.droneId, opts.archivedChatName, {});
-      return { available: true, deleted: true, archivedChat: record };
+      ) VALUES (?, ?, 'deleted', ?)`).run(opts.droneId, opts.trashedChatName, new Date().toISOString());
+      appendChatEvent(connection, 'chat.trash.deleted', opts.droneId, opts.trashedChatName, {});
+      return { available: true, deleted: true, trashedChat: record };
     });
   }
 
-  listArchivedChats(opts: { droneId?: string } = {}): ArchivedChatStoreListResult {
-    return this.database.read((connection) => this.listArchivedChatsWithConnection(connection, opts.droneId));
+  listTrashedChats(opts: { droneId?: string } = {}): TrashedChatStoreListResult {
+    return this.database.read((connection) => this.listTrashedChatsWithConnection(connection, opts.droneId));
   }
 
-  listArchivedChatMetadata(
+  listTrashedChatMetadata(
     opts: { droneId?: string; includeStoredContentBytes?: boolean } = {},
-  ): ArchivedChatMetadataStoreListResult {
+  ): TrashedChatMetadataStoreListResult {
     return this.database.read((connection) => {
       const contentBytesSql = opts.includeStoredContentBytes
         ? 'length(CAST(chat_json AS BLOB))'
         : 'NULL';
       const rows = (opts.droneId
-        ? connection.prepare(`SELECT drone_id, chat_name, archived_at, delete_at,
-            archive_retention, ${contentBytesSql} AS stored_content_bytes
-            FROM canonical_archived_chats
-            WHERE drone_id = ? ORDER BY archived_at DESC, chat_name`).all(opts.droneId)
-        : connection.prepare(`SELECT drone_id, chat_name, archived_at, delete_at,
-            archive_retention, ${contentBytesSql} AS stored_content_bytes
-            FROM canonical_archived_chats
-            ORDER BY archived_at DESC, drone_id, chat_name`).all()) as ArchivedChatMetadataRow[];
+        ? connection.prepare(`SELECT drone_id, chat_name, trashed_at, delete_at,
+            trash_retention, ${contentBytesSql} AS stored_content_bytes
+            FROM canonical_trashed_chats
+            WHERE drone_id = ? ORDER BY trashed_at DESC, chat_name`).all(opts.droneId)
+        : connection.prepare(`SELECT drone_id, chat_name, trashed_at, delete_at,
+            trash_retention, ${contentBytesSql} AS stored_content_bytes
+            FROM canonical_trashed_chats
+            ORDER BY trashed_at DESC, drone_id, chat_name`).all()) as TrashedChatMetadataRow[];
       return {
         available: true,
-        archivedChats: rows.map((row) => ({
+        trashedChats: rows.map((row) => ({
           droneId: row.drone_id,
           chatName: row.chat_name,
-          archivedAt: row.archived_at,
+          trashedAt: row.trashed_at,
           deleteAt: row.delete_at,
-          archiveRetention: row.archive_retention,
+          trashRetention: row.trash_retention,
           storedContentBytes: row.stored_content_bytes != null && Number.isFinite(Number(row.stored_content_bytes))
             ? Number(row.stored_content_bytes)
             : null,
@@ -1805,30 +1838,30 @@ export class ChatTranscriptRepository {
 
   listChatIdentities(): ChatIdentityStoreListResult {
     return this.database.read((connection) => {
-      const rows = connection.prepare(`SELECT drone_id, chat_name, json_extract(metadata_json, '$.id') AS chat_id, 0 AS archived
+      const rows = connection.prepare(`SELECT drone_id, chat_name, json_extract(metadata_json, '$.id') AS chat_id, 0 AS trashed
         FROM canonical_chats
         UNION ALL
-        SELECT drone_id, chat_name, chat_id, 1 AS archived
-        FROM canonical_archived_chat_ids`).all() as Array<{
+        SELECT drone_id, chat_name, chat_id, 1 AS trashed
+        FROM canonical_trashed_chat_ids`).all() as Array<{
         drone_id: string;
         chat_name: string;
         chat_id: string | null;
-        archived: number;
+        trashed: number;
       }>;
       return {
         available: true,
         chats: rows.flatMap((row) => {
           const chatId = String(row.chat_id ?? '').trim();
-          return chatId ? [{ chatId, droneId: row.drone_id, chatName: row.chat_name, archived: row.archived === 1 }] : [];
+          return chatId ? [{ chatId, droneId: row.drone_id, chatName: row.chat_name, trashed: row.trashed === 1 }] : [];
         }),
       };
     });
   }
 
-  listExpiredArchivedChats(deleteAtOrBefore: string): ExpiredArchivedChatStoreListResult {
+  listExpiredTrashedChats(deleteAtOrBefore: string): ExpiredTrashedChatStoreListResult {
     return this.database.read((connection) => {
       const rows = connection.prepare(`SELECT drone_id, chat_name
-        FROM canonical_archived_chats
+        FROM canonical_trashed_chats
         WHERE delete_at <= ?
         ORDER BY delete_at, drone_id, chat_name`).all(deleteAtOrBefore) as Array<{
         drone_id: string;
@@ -1836,14 +1869,14 @@ export class ChatTranscriptRepository {
       }>;
       return {
         available: true,
-        archivedChats: rows.map((row) => ({ droneId: row.drone_id, chatName: row.chat_name })),
+        trashedChats: rows.map((row) => ({ droneId: row.drone_id, chatName: row.chat_name })),
       };
     });
   }
 
-  readArchivedChat(opts: { droneId: string; chatName: string }): ArchivedChatRecord | null {
-    return this.database.read((connection) => archivedChatRecord(
-      this.archivedChatRow(connection, opts.droneId, opts.chatName) ?? undefined,
+  readTrashedChat(opts: { droneId: string; chatName: string }): TrashedChatRecord | null {
+    return this.database.read((connection) => trashedChatRecord(
+      this.trashedChatRow(connection, opts.droneId, opts.chatName) ?? undefined,
     ));
   }
 
@@ -1983,11 +2016,11 @@ export class ChatTranscriptRepository {
 
   async commitPermanentDroneDeletion(opts: {
     droneId: string;
-    lifecycleState: 'real' | 'archived';
+    lifecycleState: 'real' | 'trashed';
   }): Promise<PermanentDroneChatCleanupResult> {
-    const lifecycleTable = opts.lifecycleState === 'real' ? 'hub_canonical_drones' : 'hub_canonical_archived_drones';
+    const lifecycleTable = opts.lifecycleState === 'real' ? 'hub_canonical_drones' : 'hub_canonical_trashed_drones';
     const otherLifecycleTables = opts.lifecycleState === 'real'
-      ? ['hub_canonical_pending_drones', 'hub_canonical_archived_drones']
+      ? ['hub_canonical_pending_drones', 'hub_canonical_trashed_drones']
       : ['hub_canonical_drones', 'hub_canonical_pending_drones'];
     return await this.database.writeTransaction('permanently delete drone lifecycle and chats', (connection) => {
       const lifecycle = connection.prepare(`SELECT version FROM ${lifecycleTable} WHERE drone_id = ?`)
@@ -2002,9 +2035,9 @@ export class ChatTranscriptRepository {
             alreadyDeleted: false,
             activeChatsDeleted: 0,
             turnsDeleted: 0,
-            archivedChatsDeleted: 0,
+            trashedChatsDeleted: 0,
             chatTombstonesDeleted: 0,
-            archivedChatTombstonesDeleted: 0,
+            trashedChatTombstonesDeleted: 0,
             promptsDeleted: 0,
           };
         }
@@ -2015,9 +2048,9 @@ export class ChatTranscriptRepository {
       ).get(opts.droneId) as { count: number }).count);
       const activeChatsDeleted = count('canonical_chats');
       const turnsDeleted = count('canonical_chat_turns');
-      const archivedChatsDeleted = count('canonical_archived_chats');
+      const trashedChatsDeleted = count('canonical_trashed_chats');
       const chatTombstonesDeleted = count('canonical_chat_tombstones');
-      const archivedChatTombstonesDeleted = count('canonical_archived_chat_tombstones');
+      const trashedChatTombstonesDeleted = count('canonical_trashed_chat_tombstones');
       const promptsDeleted = count('prompts');
       const alreadyDeleted = Boolean(connection.prepare(`SELECT 1 FROM canonical_drone_chat_tombstones
         WHERE drone_id = ?`).get(opts.droneId));
@@ -2028,7 +2061,7 @@ export class ChatTranscriptRepository {
             `SELECT json_extract(metadata_json, '$.id') AS chat_id
              FROM canonical_chats WHERE drone_id = ?
              UNION
-             SELECT chat_id FROM canonical_archived_chat_ids WHERE drone_id = ?`,
+             SELECT chat_id FROM canonical_trashed_chat_ids WHERE drone_id = ?`,
           )
           .all(opts.droneId, opts.droneId) as Array<{ chat_id: string | null }>
       )
@@ -2051,13 +2084,13 @@ export class ChatTranscriptRepository {
       }
       connection.prepare('DELETE FROM prompts WHERE drone_id = ?').run(opts.droneId);
       connection.prepare('DELETE FROM canonical_chats WHERE drone_id = ?').run(opts.droneId);
-      connection.prepare('DELETE FROM canonical_archived_chats WHERE drone_id = ?').run(opts.droneId);
+      connection.prepare('DELETE FROM canonical_trashed_chats WHERE drone_id = ?').run(opts.droneId);
       connection.prepare('DELETE FROM canonical_chat_tombstones WHERE drone_id = ?').run(opts.droneId);
-      connection.prepare('DELETE FROM canonical_archived_chat_tombstones WHERE drone_id = ?').run(opts.droneId);
+      connection.prepare('DELETE FROM canonical_trashed_chat_tombstones WHERE drone_id = ?').run(opts.droneId);
       const lifecycleDelete = connection.prepare(`DELETE FROM ${lifecycleTable} WHERE drone_id = ?`).run(opts.droneId);
       const removedLifecycle = Number(lifecycleDelete.changes ?? 0) === 1;
-      const changed = !alreadyDeleted || removedLifecycle || activeChatsDeleted > 0 || archivedChatsDeleted > 0 ||
-        chatTombstonesDeleted > 0 || archivedChatTombstonesDeleted > 0 || promptsDeleted > 0;
+      const changed = !alreadyDeleted || removedLifecycle || activeChatsDeleted > 0 || trashedChatsDeleted > 0 ||
+        chatTombstonesDeleted > 0 || trashedChatTombstonesDeleted > 0 || promptsDeleted > 0;
       if (changed) {
         appendHubOutboxEvent(connection, {
           topic: 'chat.changes',
@@ -2068,9 +2101,9 @@ export class ChatTranscriptRepository {
             droneId: opts.droneId,
             activeChatsDeleted,
             turnsDeleted,
-            archivedChatsDeleted,
+            trashedChatsDeleted,
             chatTombstonesDeleted,
-            archivedChatTombstonesDeleted,
+            trashedChatTombstonesDeleted,
             promptsDeleted,
           },
         });
@@ -2090,9 +2123,9 @@ export class ChatTranscriptRepository {
         alreadyDeleted,
         activeChatsDeleted,
         turnsDeleted,
-        archivedChatsDeleted,
+        trashedChatsDeleted,
         chatTombstonesDeleted,
-        archivedChatTombstonesDeleted,
+        trashedChatTombstonesDeleted,
         promptsDeleted,
       };
     });
@@ -2251,35 +2284,35 @@ export class ChatTranscriptRepository {
         if (dockerSnapshot && chats[row.chat_name]) chats[row.chat_name].turns.push({ dockerSnapshot });
       }
 
-      const archivedChats: Record<string, any> = {};
-      const archivedRows = connection.prepare(`SELECT chat_name,
+      const trashedChats: Record<string, any> = {};
+      const trashedRows = connection.prepare(`SELECT chat_name,
           CASE WHEN json_valid(chat_json)
             THEN json_remove(chat_json, '$.turns', '$.pendingPrompts')
             ELSE '{}'
           END AS metadata_json
-        FROM canonical_archived_chats WHERE drone_id = ? ORDER BY chat_name`)
+        FROM canonical_trashed_chats WHERE drone_id = ? ORDER BY chat_name`)
         .all(opts.droneId) as Array<{ chat_name: string; metadata_json: string }>;
-      for (const row of archivedRows) {
-        archivedChats[row.chat_name] = { ...metadata(parseJson(row.metadata_json)), turns: [] };
+      for (const row of trashedRows) {
+        trashedChats[row.chat_name] = { ...metadata(parseJson(row.metadata_json)), turns: [] };
       }
-      const archivedSnapshots = connection.prepare(`SELECT archived.chat_name,
+      const trashedSnapshots = connection.prepare(`SELECT trashed.chat_name,
           CASE WHEN json_valid(turn.value)
             THEN json_extract(turn.value, '$.dockerSnapshot')
           END AS snapshot_json
-        FROM canonical_archived_chats AS archived,
+        FROM canonical_trashed_chats AS trashed,
           json_each(
-            CASE WHEN json_valid(archived.chat_json) THEN archived.chat_json ELSE '{}' END,
+            CASE WHEN json_valid(trashed.chat_json) THEN trashed.chat_json ELSE '{}' END,
             '$.turns'
           ) AS turn
-        WHERE archived.drone_id = ?`)
+        WHERE trashed.drone_id = ?`)
         .all(opts.droneId) as Array<{ chat_name: string; snapshot_json: string | null }>;
-      for (const row of archivedSnapshots) {
+      for (const row of trashedSnapshots) {
         const dockerSnapshot = parseJson(String(row.snapshot_json ?? ''));
-        if (dockerSnapshot && archivedChats[row.chat_name]) {
-          archivedChats[row.chat_name].turns.push({ dockerSnapshot });
+        if (dockerSnapshot && trashedChats[row.chat_name]) {
+          trashedChats[row.chat_name].turns.push({ dockerSnapshot });
         }
       }
-      return { available: true, chats, archivedChats };
+      return { available: true, chats, trashedChats };
     });
   }
 
@@ -2555,8 +2588,8 @@ export class ChatTranscriptRepository {
         DELETE FROM canonical_chat_turns;
         DELETE FROM canonical_chats;
         DELETE FROM canonical_chat_tombstones;
-        DELETE FROM canonical_archived_chats;
-        DELETE FROM canonical_archived_chat_tombstones;
+        DELETE FROM canonical_trashed_chats;
+        DELETE FROM canonical_trashed_chat_tombstones;
         DELETE FROM canonical_drone_chat_tombstones;
       `);
     });
@@ -2627,26 +2660,26 @@ export class ChatTranscriptRepository {
     };
   }
 
-  private archivedChatRow(connection: HubDatabaseConnection, droneId: string, chatName: string): ArchivedChatRow | null {
-    return (connection.prepare(`SELECT drone_id, chat_name, archived_at, delete_at,
-      archive_retention, chat_json, source_hash FROM canonical_archived_chats
-      WHERE drone_id = ? AND chat_name = ?`).get(droneId, chatName) as ArchivedChatRow | undefined) ?? null;
+  private trashedChatRow(connection: HubDatabaseConnection, droneId: string, chatName: string): TrashedChatRow | null {
+    return (connection.prepare(`SELECT drone_id, chat_name, trashed_at, delete_at,
+      trash_retention, chat_json, source_hash FROM canonical_trashed_chats
+      WHERE drone_id = ? AND chat_name = ?`).get(droneId, chatName) as TrashedChatRow | undefined) ?? null;
   }
 
-  private listArchivedChatsWithConnection(
+  private listTrashedChatsWithConnection(
     connection: HubDatabaseConnection,
     droneId?: string,
-  ): ArchivedChatStoreListResult {
+  ): TrashedChatStoreListResult {
     const rows = (droneId
-      ? connection.prepare(`SELECT drone_id, chat_name, archived_at, delete_at,
-          archive_retention, chat_json, source_hash FROM canonical_archived_chats
-          WHERE drone_id = ? ORDER BY archived_at DESC, chat_name`).all(droneId)
-      : connection.prepare(`SELECT drone_id, chat_name, archived_at, delete_at,
-          archive_retention, chat_json, source_hash FROM canonical_archived_chats
-          ORDER BY archived_at DESC, drone_id, chat_name`).all()) as ArchivedChatRow[];
+      ? connection.prepare(`SELECT drone_id, chat_name, trashed_at, delete_at,
+          trash_retention, chat_json, source_hash FROM canonical_trashed_chats
+          WHERE drone_id = ? ORDER BY trashed_at DESC, chat_name`).all(droneId)
+      : connection.prepare(`SELECT drone_id, chat_name, trashed_at, delete_at,
+          trash_retention, chat_json, source_hash FROM canonical_trashed_chats
+          ORDER BY trashed_at DESC, drone_id, chat_name`).all()) as TrashedChatRow[];
     return {
       available: true,
-      archivedChats: rows.map((row) => archivedChatRecord(row)).filter((row): row is ArchivedChatRecord => Boolean(row)),
+      trashedChats: rows.map((row) => trashedChatRecord(row)).filter((row): row is TrashedChatRecord => Boolean(row)),
     };
   }
 
@@ -3016,24 +3049,24 @@ async function memoryBackfillChat(droneId: string, chatName: string, raw: unknow
   return { available: true, sourceHash: memoryChats.get(k)?.sourceHash ?? '' };
 }
 
-async function memoryBackfillArchivedChats(droneId: string, raw: unknown): Promise<ArchivedChatStoreListResult> {
-  if (memoryDroneChatTombstones.has(droneId)) return listArchivedChatsFromStore({ droneId });
-  const archivedChats = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
-  for (const [chatName, entry] of Object.entries(archivedChats)) {
+async function memoryBackfillTrashedChats(droneId: string, raw: unknown): Promise<TrashedChatStoreListResult> {
+  if (memoryDroneChatTombstones.has(droneId)) return listTrashedChatsFromStore({ droneId });
+  const trashedChats = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+  for (const [chatName, entry] of Object.entries(trashedChats)) {
     const k = key(droneId, chatName);
-    if (memoryArchivedChatTombstones.has(k) || memoryArchivedChats.has(k)) continue;
-    const value = archivedChatValue(entry);
+    if (memoryTrashedChatTombstones.has(k) || memoryTrashedChats.has(k)) continue;
+    const value = trashedChatValue(entry);
     if (!value) continue;
-    memoryArchivedChats.set(k, {
+    memoryTrashedChats.set(k, {
       droneId,
       chatName,
       chat: value.chat,
-      archivedAt: value.archivedAt,
+      trashedAt: value.trashedAt,
       deleteAt: value.deleteAt,
-      archiveRetention: value.archiveRetention,
+      trashRetention: value.trashRetention,
     });
   }
-  return listArchivedChatsFromStore({ droneId });
+  return listTrashedChatsFromStore({ droneId });
 }
 
 export function getTranscriptStoreUnavailableReason(): string | null { return unavailableReason; }
@@ -3138,42 +3171,42 @@ export async function deleteActiveChatFromStore(opts: {
   return result;
 }
 
-export async function importArchivedChatsFromRegistry(opts: {
+export async function importTrashedChatsFromRegistry(opts: {
   droneId: string;
-  archivedChats: unknown;
-}): Promise<ArchivedChatStoreListResult> {
+  trashedChats: unknown;
+}): Promise<TrashedChatStoreListResult> {
   const store = repository();
   return store
-    ? await store.backfillArchivedChats(opts)
-    : await memoryBackfillArchivedChats(opts.droneId, opts.archivedChats);
+    ? await store.backfillTrashedChats(opts)
+    : await memoryBackfillTrashedChats(opts.droneId, opts.trashedChats);
 }
 
-export async function archiveChatInStore(opts: {
+export async function trashChatInStore(opts: {
   droneId: string;
   chatName: string;
-  archivedAt: string;
+  trashedAt: string;
   deleteAt: string;
-  archiveRetention: string;
+  trashRetention: string;
   fallbackChat?: { chatName: string; chatEntry: unknown };
-}): Promise<ArchiveChatStoreResult> {
+}): Promise<TrashChatStoreResult> {
   const store = repository();
-  if (store) return await store.archiveChat(opts);
+  if (store) return await store.trashChat(opts);
   const read = memoryReadChat(opts.droneId, opts.chatName);
   if (!read.chat) {
-    return { available: true, archived: false, archivedChat: null, chats: listChatsFromStore({ droneId: opts.droneId }).chats };
+    return { available: true, trashed: false, trashedChat: null, chats: listChatsFromStore({ droneId: opts.droneId }).chats };
   }
-  if (opts.chatName === 'default' && listChatsFromStore({ droneId: opts.droneId }).chats.length <= 1) throw new Error('cannot archive the last default chat');
-  const record: ArchivedChatRecord = {
+  if (opts.chatName === 'default' && listChatsFromStore({ droneId: opts.droneId }).chats.length <= 1) throw new Error('cannot trash the last default chat');
+  const record: TrashedChatRecord = {
     droneId: opts.droneId,
     chatName: opts.chatName,
     chat: read.chat,
-    archivedAt: opts.archivedAt,
+    trashedAt: opts.trashedAt,
     deleteAt: opts.deleteAt,
-    archiveRetention: opts.archiveRetention,
+    trashRetention: opts.trashRetention,
   };
   const k = key(opts.droneId, opts.chatName);
-  memoryArchivedChats.set(k, record);
-  memoryArchivedChatTombstones.delete(k);
+  memoryTrashedChats.set(k, record);
+  memoryTrashedChatTombstones.delete(k);
   await deleteChatFromStore({ droneId: opts.droneId, chatName: opts.chatName });
   if (listChatsFromStore({ droneId: opts.droneId }).chats.length === 0 && opts.fallbackChat) {
     await upsertChatInStore({
@@ -3185,26 +3218,26 @@ export async function archiveChatInStore(opts: {
   await pauseResourceSubscriptionsForChat(record.chat);
   return {
     available: true,
-    archived: true,
-    archivedChat: record,
+    trashed: true,
+    trashedChat: record,
     chats: listChatsFromStore({ droneId: opts.droneId }).chats,
   };
 }
 
-export async function restoreArchivedChatInStore(opts: {
+export async function restoreTrashedChatInStore(opts: {
   droneId: string;
-  archivedChatName: string;
+  trashedChatName: string;
   maxChatNameLength?: number;
-}): Promise<RestoreArchivedChatStoreResult> {
+}): Promise<RestoreTrashedChatStoreResult> {
   const store = repository();
-  if (store) return await store.restoreArchivedChat(opts);
-  const k = key(opts.droneId, opts.archivedChatName);
-  const record = memoryArchivedChats.get(k) ?? null;
+  if (store) return await store.restoreTrashedChat(opts);
+  const k = key(opts.droneId, opts.trashedChatName);
+  const record = memoryTrashedChats.get(k) ?? null;
   if (!record) {
     return {
       available: true,
       restored: false,
-      chatName: opts.archivedChatName,
+      chatName: opts.trashedChatName,
       renamed: false,
       chat: null,
       chats: listChatsFromStore({ droneId: opts.droneId }).chats,
@@ -3212,7 +3245,7 @@ export async function restoreArchivedChatInStore(opts: {
   }
   const maxLength = opts.maxChatNameLength ?? 64;
   const activeNames = new Set(listChatsFromStore({ droneId: opts.droneId }).chats);
-  const preferred = opts.archivedChatName || 'chat';
+  const preferred = opts.trashedChatName || 'chat';
   let chatName = preferred;
   if (activeNames.has(chatName)) {
     const maxBaseLength = Math.max(8, maxLength - 8);
@@ -3227,74 +3260,74 @@ export async function restoreArchivedChatInStore(opts: {
   }
   await upsertChatInStore({ droneId: opts.droneId, chatName, chatEntry: record.chat });
   markMemoryCurrentRead(opts.droneId, chatName);
-  memoryArchivedChats.delete(k);
-  memoryArchivedChatTombstones.add(k);
+  memoryTrashedChats.delete(k);
+  memoryTrashedChatTombstones.add(k);
   return {
     available: true,
     restored: true,
     chatName,
-    renamed: chatName !== opts.archivedChatName,
+    renamed: chatName !== opts.trashedChatName,
     chat: record.chat,
     chats: listChatsFromStore({ droneId: opts.droneId }).chats,
   };
 }
 
-export async function deleteArchivedChatFromStore(opts: {
+export async function deleteTrashedChatFromStore(opts: {
   droneId: string;
-  archivedChatName: string;
-}): Promise<DeleteArchivedChatStoreResult> {
+  trashedChatName: string;
+}): Promise<DeleteTrashedChatStoreResult> {
   const store = repository();
-  let result: DeleteArchivedChatStoreResult;
+  let result: DeleteTrashedChatStoreResult;
   if (store) {
-    result = await store.deleteArchivedChat(opts);
+    result = await store.deleteTrashedChat(opts);
   } else {
-    const k = key(opts.droneId, opts.archivedChatName);
-    const archivedChat = memoryArchivedChats.get(k) ?? null;
-    if (!archivedChat) return { available: true, deleted: false, archivedChat: null };
-    memoryArchivedChats.delete(k);
-    memoryArchivedChatTombstones.add(k);
-    result = { available: true, deleted: true, archivedChat };
-    await cancelResourceSubscriptionsForChat(result.archivedChat?.chat);
+    const k = key(opts.droneId, opts.trashedChatName);
+    const trashedChat = memoryTrashedChats.get(k) ?? null;
+    if (!trashedChat) return { available: true, deleted: false, trashedChat: null };
+    memoryTrashedChats.delete(k);
+    memoryTrashedChatTombstones.add(k);
+    result = { available: true, deleted: true, trashedChat };
+    await cancelResourceSubscriptionsForChat(result.trashedChat?.chat);
   }
   if (result.deleted) notifyChatRemovals();
   return result;
 }
 
-export function listArchivedChatsFromStore(opts: { droneId?: string } = {}): ArchivedChatStoreListResult {
+export function listTrashedChatsFromStore(opts: { droneId?: string } = {}): TrashedChatStoreListResult {
   const store = repository();
-  if (store) return store.listArchivedChats(opts);
+  if (store) return store.listTrashedChats(opts);
   return {
     available: true,
-    archivedChats: [...memoryArchivedChats.values()]
+    trashedChats: [...memoryTrashedChats.values()]
       .filter((record) => !opts.droneId || record.droneId === opts.droneId)
-      .sort((left, right) => right.archivedAt.localeCompare(left.archivedAt) || left.chatName.localeCompare(right.chatName)),
+      .sort((left, right) => right.trashedAt.localeCompare(left.trashedAt) || left.chatName.localeCompare(right.chatName)),
   };
 }
 
-export function listArchivedChatMetadataFromStore(
+export function listTrashedChatMetadataFromStore(
   opts: { droneId?: string; includeStoredContentBytes?: boolean } = {},
-): ArchivedChatMetadataStoreListResult {
+): TrashedChatMetadataStoreListResult {
   const store = repository();
-  if (store) return store.listArchivedChatMetadata(opts);
+  if (store) return store.listTrashedChatMetadata(opts);
   return {
     available: true,
-    archivedChats: [...memoryArchivedChats.values()]
+    trashedChats: [...memoryTrashedChats.values()]
       .filter((record) => !opts.droneId || record.droneId === opts.droneId)
       .map(({ chat: _chat, ...record }) => ({ ...record, storedContentBytes: null }))
       .sort(
         (left, right) =>
-          right.archivedAt.localeCompare(left.archivedAt) || left.chatName.localeCompare(right.chatName),
+          right.trashedAt.localeCompare(left.trashedAt) || left.chatName.localeCompare(right.chatName),
       ),
   };
 }
 
-/** Every chat that still exists, active or archived, across all drones. */
+/** Every chat that still exists, active or trashed, across all drones. */
 export function listChatIdentitiesFromStore(): ChatIdentityStoreListResult {
   const store = repository();
   if (store) return store.listChatIdentities();
-  const identity = (droneId: string, chatName: string, chat: any, archived: boolean): ChatIdentity[] => {
+  const identity = (droneId: string, chatName: string, chat: any, trashed: boolean): ChatIdentity[] => {
     const chatId = String(chat?.id ?? '').trim();
-    return chatId ? [{ chatId, droneId, chatName, archived }] : [];
+    return chatId ? [{ chatId, droneId, chatName, trashed }] : [];
   };
   return {
     available: true,
@@ -3303,14 +3336,14 @@ export function listChatIdentitiesFromStore(): ChatIdentityStoreListResult {
         const [droneId, chatName] = k.split('\u0000');
         return identity(droneId!, chatName!, row.metadata, false);
       }),
-      ...[...memoryArchivedChats.values()].flatMap((record) => identity(record.droneId, record.chatName, record.chat, true)),
+      ...[...memoryTrashedChats.values()].flatMap((record) => identity(record.droneId, record.chatName, record.chat, true)),
     ],
   };
 }
 
 const chatRemovalListeners = new Set<() => void>();
 
-/** Called after chats may have stopped existing (deleted, purged from the archive, or deleted with their drone). */
+/** Called after chats may have stopped existing (deleted, purged from the trash, or deleted with their drone). */
 export function subscribeChatRemovals(listener: () => void): () => void {
   chatRemovalListeners.add(listener);
   return () => chatRemovalListeners.delete(listener);
@@ -3326,15 +3359,15 @@ function notifyChatRemovals(): void {
   }
 }
 
-export function listExpiredArchivedChatsFromStore(opts: {
+export function listExpiredTrashedChatsFromStore(opts: {
   deleteAtOrBefore: string;
-}): ExpiredArchivedChatStoreListResult {
+}): ExpiredTrashedChatStoreListResult {
   const store = repository();
-  if (store) return store.listExpiredArchivedChats(opts.deleteAtOrBefore);
+  if (store) return store.listExpiredTrashedChats(opts.deleteAtOrBefore);
   const cutoffMs = Date.parse(opts.deleteAtOrBefore);
   return {
     available: true,
-    archivedChats: [...memoryArchivedChats.values()]
+    trashedChats: [...memoryTrashedChats.values()]
       .filter((record) => {
         const deleteAtMs = Date.parse(record.deleteAt);
         return Number.isFinite(cutoffMs) && Number.isFinite(deleteAtMs) && deleteAtMs <= cutoffMs;
@@ -3347,9 +3380,9 @@ export function listExpiredArchivedChatsFromStore(opts: {
   };
 }
 
-export function readArchivedChatFromStore(opts: { droneId: string; chatName: string }): ArchivedChatRecord | null {
+export function readTrashedChatFromStore(opts: { droneId: string; chatName: string }): TrashedChatRecord | null {
   const store = repository();
-  return store ? store.readArchivedChat(opts) : memoryArchivedChats.get(key(opts.droneId, opts.chatName)) ?? null;
+  return store ? store.readTrashedChat(opts) : memoryTrashedChats.get(key(opts.droneId, opts.chatName)) ?? null;
 }
 
 export async function upsertChatInStore(opts: { droneId: string; chatName: string; chatEntry: unknown }): Promise<ChatStoreImportResult> {
@@ -3486,7 +3519,7 @@ export async function deleteChatAndSubscriptionsFromStore(opts: {
 
 export async function commitPermanentDroneDeletionInStore(opts: {
   droneId: string;
-  lifecycleState: 'real' | 'archived';
+  lifecycleState: 'real' | 'trashed';
 }): Promise<PermanentDroneChatCleanupResult> {
   const store = repository();
   if (store) {
@@ -3496,12 +3529,12 @@ export async function commitPermanentDroneDeletionInStore(opts: {
   }
   const prefix = `${opts.droneId}\u0000`;
   const activeChatKeys = [...memoryChats.keys()].filter((item) => item.startsWith(prefix));
-  const archivedChatKeys = [...memoryArchivedChats.keys()].filter((item) => item.startsWith(prefix));
+  const trashedChatKeys = [...memoryTrashedChats.keys()].filter((item) => item.startsWith(prefix));
   const chatTombstoneKeys = [...memoryChatTombstones].filter((item) => item.startsWith(prefix));
-  const archivedTombstoneKeys = [...memoryArchivedChatTombstones].filter((item) => item.startsWith(prefix));
+  const trashedTombstoneKeys = [...memoryTrashedChatTombstones].filter((item) => item.startsWith(prefix));
   const chatIds = [
     ...activeChatKeys.map((item) => memoryChats.get(item)),
-    ...archivedChatKeys.map((item) => memoryArchivedChats.get(item)?.chat),
+    ...trashedChatKeys.map((item) => memoryTrashedChats.get(item)?.chat),
   ]
     .map((chat) => String((chat as any)?.id ?? '').trim())
     .filter(Boolean);
@@ -3517,9 +3550,9 @@ export async function commitPermanentDroneDeletionInStore(opts: {
   for (const item of [...memoryTurns.keys()].filter((keyValue) => keyValue.startsWith(prefix))) memoryTurns.delete(item);
   for (const item of [...memoryPrompts.keys()].filter((keyValue) => keyValue.startsWith(prefix))) memoryPrompts.delete(item);
   for (const item of [...memoryReadStates.keys()].filter((keyValue) => keyValue.startsWith(prefix))) memoryReadStates.delete(item);
-  for (const item of archivedChatKeys) memoryArchivedChats.delete(item);
+  for (const item of trashedChatKeys) memoryTrashedChats.delete(item);
   for (const item of chatTombstoneKeys) memoryChatTombstones.delete(item);
-  for (const item of archivedTombstoneKeys) memoryArchivedChatTombstones.delete(item);
+  for (const item of trashedTombstoneKeys) memoryTrashedChatTombstones.delete(item);
   for (const item of [...memoryCancelledPrompts].filter((keyValue) => keyValue.startsWith(prefix))) memoryCancelledPrompts.delete(item);
   memoryDroneChatTombstones.add(opts.droneId);
   notifyChatRemovals();
@@ -3529,9 +3562,9 @@ export async function commitPermanentDroneDeletionInStore(opts: {
     alreadyDeleted,
     activeChatsDeleted: activeChatKeys.length,
     turnsDeleted,
-    archivedChatsDeleted: archivedChatKeys.length,
+    trashedChatsDeleted: trashedChatKeys.length,
     chatTombstonesDeleted: chatTombstoneKeys.length,
-    archivedChatTombstonesDeleted: archivedTombstoneKeys.length,
+    trashedChatTombstonesDeleted: trashedTombstoneKeys.length,
     promptsDeleted,
   };
 }
@@ -3816,12 +3849,12 @@ export function readDroneChatCleanupProjectionFromStore(
         turn?.dockerSnapshot ? [{ dockerSnapshot: turn.dockerSnapshot }] : []),
     };
   }
-  const archivedChats: Record<string, any> = {};
-  for (const [storedKey, record] of memoryArchivedChats) {
+  const trashedChats: Record<string, any> = {};
+  for (const [storedKey, record] of memoryTrashedChats) {
     if (!storedKey.startsWith(prefix)) continue;
-    archivedChats[storedKey.slice(prefix.length)] = project(record.chat);
+    trashedChats[storedKey.slice(prefix.length)] = project(record.chat);
   }
-  return { available: true, chats, archivedChats };
+  return { available: true, chats, trashedChats };
 }
 
 export function readChatVersionFromStore(opts: { droneId: string; chatName: string; includePending: boolean }): ChatReadVersion {
@@ -4025,6 +4058,6 @@ export async function resetTranscriptStoreForTests(): Promise<void> {
   const store = repository();
   if (store) await store.clearAllForTests();
   memoryChats.clear(); memoryTurns.clear(); memoryPrompts.clear(); memoryReadStates.clear(); memoryCancelledPrompts.clear();
-  memoryChatTombstones.clear(); memoryArchivedChats.clear(); memoryArchivedChatTombstones.clear();
+  memoryChatTombstones.clear(); memoryTrashedChats.clear(); memoryTrashedChatTombstones.clear();
   memoryDroneChatTombstones.clear();
 }

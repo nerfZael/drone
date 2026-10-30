@@ -345,8 +345,8 @@ function chatRelations(chatIdRaw: string): SubscriptionRelations | null {
     ? {
         subscriberChatId: chatId,
         resourceChatIds: [chatId],
-        subscriberReason: 'subscriber_chat_archived',
-        resourceReason: 'resource_chat_archived',
+        subscriberReason: 'subscriber_chat_trashed',
+        resourceReason: 'resource_chat_trashed',
       }
     : null;
 }
@@ -358,8 +358,8 @@ function droneRelations(droneIdRaw: string, chatIdsRaw: string[]): SubscriptionR
         subscriberDroneId: droneId,
         resourceChatIds: cleanStrings(chatIdsRaw),
         resourceDroneId: droneId,
-        subscriberReason: 'subscriber_drone_archived',
-        resourceReason: 'resource_drone_archived',
+        subscriberReason: 'subscriber_drone_trashed',
+        resourceReason: 'resource_drone_trashed',
       }
     : null;
 }

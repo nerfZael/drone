@@ -146,7 +146,7 @@ export function composerSideChatFamily(
 }
 
 /**
- * Side chats (of any kind) that go with these chats when they are archived or
+ * Side chats (of any kind) that go with these chats when they are trashed or
  * deleted: their side chats, theirs, and so on. Mirrors the Hub's cascade.
  */
 export function sideChatDescendantNames(

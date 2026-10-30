@@ -241,6 +241,17 @@ export const RESOURCE_SUBSCRIPTION_MIGRATIONS: readonly HubDatabaseMigration[] =
       `);
     },
   },
+  {
+    version: 6,
+    name: 'rename archived pause reasons to trashed',
+    migrate(connection) {
+      connection.exec(`
+        UPDATE resource_subscriptions
+        SET pause_reasons_json = replace(pause_reasons_json, '_archived"', '_trashed"')
+        WHERE pause_reasons_json LIKE '%archived%';
+      `);
+    },
+  },
 ];
 
 type SubscriptionRow = {

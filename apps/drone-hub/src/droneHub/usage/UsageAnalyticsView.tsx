@@ -22,7 +22,7 @@ export function UsageAnalyticsView() {
   const { data, error, refresh } = useUsageData(`/api/usage?${params}`);
   const totals = data?.totals;
   return <div className="space-y-5 text-[var(--fg)]">
-    <p className="text-sm text-[var(--fg-secondary)]">Token consumption across this Hub, including hidden and archived chats. Estimates use standard USD token rates and exclude subscription, regional, service-tier and tool charges. Unreported usage remains unavailable.</p>
+    <p className="text-sm text-[var(--fg-secondary)]">Token consumption across this Hub, including hidden and trashed chats. Estimates use standard USD token rates and exclude subscription, regional, service-tier and tool charges. Unreported usage remains unavailable.</p>
     <div className="flex flex-wrap items-end gap-3">
       <label className="grid gap-1 text-xs">Group by<select className={inputClass} value={groupBy} onChange={(e) => setGroupBy(e.target.value)}>
         {['agent', 'model', 'provider', 'chat', 'repo', 'purpose'].map((value) => <option key={value}>{value}</option>)}

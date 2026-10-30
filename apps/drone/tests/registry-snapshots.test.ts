@@ -61,7 +61,7 @@ describe('registry hourly snapshots', () => {
         updateRegistry((reg: any) => {
           reg.drones = {};
           reg.pending = {};
-          reg.archived = {};
+          reg.trashed = {};
         }),
       ).rejects.toThrow(/refusing to overwrite registry with zero drone entries/);
 

@@ -7,8 +7,8 @@ import { listChatIdentitiesFromStore, type ChatIdentityStoreListResult } from '.
 /**
  * Every agent chat has a home: a folder of its own on this device, made the first time the chat's workspaces are read
  * and granted to it beside its drone's workspace, so the user never has to create one. The folder belongs to the chat,
- * keyed by the chat's stable id (renames keep it): it stays while the chat is archived and is deleted, with everything
- * in it, once the chat is gone for good: deleted, purged from the archive, or deleted with its drone.
+ * keyed by the chat's stable id (renames keep it): it stays while the chat is trashed and is deleted, with everything
+ * in it, once the chat is gone for good: deleted, purged from the trash, or deleted with its drone.
  */
 export const CHAT_HOME_WORKSPACE_PREFIX = 'chat-home-';
 
@@ -62,7 +62,7 @@ export class ChatHomes {
     }
   }
 
-  /** Homes whose folder is there and whose chat still exists (archived ones included). */
+  /** Homes whose folder is there and whose chat still exists (trashed ones included). */
   async list(): Promise<ChatHome[]> {
     const folders = await this.folders();
     if (!folders.length) return [];

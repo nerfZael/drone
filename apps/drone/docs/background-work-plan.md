@@ -15,7 +15,7 @@ general-purpose job framework. Durable state remains owned by each domain's SQLi
   stop or wait for active work consistently.
 - Prompt delivery, chat reconciliation, and drone provisioning each implement their own
   bounded keyed FIFO.
-- Backups, archive cleanup, status refresh, subscriptions, and the outbox each implement a
+- Backups, trash cleanup, status refresh, subscriptions, and the outbox each implement a
   variation of a non-overlapping timer loop.
 - Resource subscriptions run cron checks, local chat polling, GitHub network polling, delivery,
   and cleanup sequentially. A slow external poll can delay time-sensitive local work.
@@ -44,10 +44,10 @@ Domain code continues to own:
 1. [x] Add characterization tests for current concurrency, deduplication, retry, and shutdown
        behavior. Include a slow-GitHub test proving the desired cron and delivery isolation.
 2. [x] Make existing workers expose complete, awaitable shutdown and register their stop functions
-       in `server.ts`. Fix the missing backup stop path, wait for active archive and subscription
+       in `server.ts`. Fix the missing backup stop path, wait for active trash and subscription
        work, abort active workflows, and stop prompt, reconciliation, and provisioning intake
        cleanly.
-3. [x] Extract `ManagedLoop` from the proven outbox pattern. Migrate backups, archive cleanup, and
+3. [x] Extract `ManagedLoop` from the proven outbox pattern. Migrate backups, trash cleanup, and
        drone status refresh first. Keep domain-specific wrappers where they make call sites clearer,
        and move the outbox only if doing so removes code without changing its lease behavior.
 4. [x] Split resource subscriptions into two lanes using `ManagedLoop`:
@@ -87,7 +87,7 @@ Domain code continues to own:
 | Resource subscriptions              | Aborts GitHub polling but continues draining local delivery work                                          | Keep external polling cancellation separate from claimed delivery batches.                                      | Done     |
 | Workflows                           | Aborts active execution and waits for it to settle                                                        | Keep the current cooperative abort policy and reject new run requests and approvals after shutdown starts.      | Done     |
 | Chat reconciliation                 | Drops queued work and waits for the active database operation                                             | Keep graceful draining; the work is short and later events can recreate dropped work.                           | Low      |
-| Backups and archive cleanup         | Waits for the active operation                                                                            | Keep graceful draining to avoid partial files or half-finished destructive cleanup.                             | Low      |
+| Backups and trash cleanup         | Waits for the active operation                                                                            | Keep graceful draining to avoid partial files or half-finished destructive cleanup.                             | Low      |
 | Status refresh and chat maintenance | Clears pending timers and waits for short active work                                                     | Keep the current behavior.                                                                                      | Low      |
 | Durable outbox                      | Stops polling and waits for the claimed batch                                                             | Keep lease-aware draining; only add cancellation if the dispatcher gains a safe claim-release operation.        | Low      |
 

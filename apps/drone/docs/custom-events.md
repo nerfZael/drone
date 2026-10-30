@@ -14,7 +14,7 @@ The audit agent subscribes before the deployment occurs:
 }
 ```
 
-Pass this to `subscribe_to_custom_events`. Optionally include `sourceDroneId` and/or `sourceChatId` to restrict publishers by immutable ID. Repeating a subscription for the same conversation and normalized name replaces its intent and source filters. The subscription stays active until cancelled or paused by the existing chat/drone archive lifecycle.
+Pass this to `subscribe_to_custom_events`. Optionally include `sourceDroneId` and/or `sourceChatId` to restrict publishers by immutable ID. Repeating a subscription for the same conversation and normalized name replaces its intent and source filters. The subscription stays active until cancelled or paused by the existing chat/drone trash lifecycle.
 
 After a successful deployment, the deploying agent calls `emit_custom_event`:
 

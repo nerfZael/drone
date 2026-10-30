@@ -182,21 +182,21 @@ describe('deleting a topic', () => {
   const droneItem = (droneId: string) => ({ kind: 'drone' as const, droneId, withChats: true });
   const auth: CanvasTopic = { id: 'auth', name: 'Auth', items: [droneItem('alpha'), droneItem('beta'), droneItem('gone')], repoPath: '', createdAt: '' };
   const render = (props: Partial<React.ComponentProps<typeof CanvasTopicDeleteDialog>>) => renderToStaticMarkup(
-    <CanvasTopicDeleteDialog topic={auth} topics={[auth]} droneNameById={{ alpha: 'Alpha', beta: 'Beta' }} deleteMode="archive"
+    <CanvasTopicDeleteDialog topic={auth} topics={[auth]} droneNameById={{ alpha: 'Alpha', beta: 'Beta' }} deleteMode="trash"
       onDeleteTopic={() => {}} onDeleteTopicAndDrones={() => {}} onCancel={() => {}} {...props} />,
   );
 
-  test('offers the topic alone, or its drones too, archived or deleted as the delete setting says', () => {
+  test('offers the topic alone, or its drones too, trashed or deleted as the delete setting says', () => {
     const html = render({});
     expect(html).toContain('Delete topic only');
     // A drone deleted since it was added is not counted.
-    expect(html).toContain('Archive 2 drones too');
+    expect(html).toContain('Trash 2 drones too');
     expect(html).toContain('Alpha, Beta');
-    expect(html).toContain('restored from Settings &gt; Archive');
+    expect(html).toContain('restored from Settings &gt; Trash');
     expect(html).not.toContain('also in other topics');
     const permanent = render({ deleteMode: 'permanent' });
     expect(permanent).toContain('Delete 2 drones too');
-    expect(permanent).not.toContain('Settings &gt; Archive');
+    expect(permanent).not.toContain('Settings &gt; Trash');
   });
 
   test('says which drones other topics would lose', () => {

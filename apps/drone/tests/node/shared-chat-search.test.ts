@@ -3,8 +3,8 @@ import test from 'node:test';
 import { HubSessionRepository } from '../../src/hub/assistant/hub-session-repository';
 import { resetHubDatabaseForTests, requireHubDatabase } from '../../src/host/hub-database';
 import {
-  archiveChatInStore,
-  restoreArchivedChatInStore,
+  trashChatInStore,
+  restoreTrashedChatInStore,
   renameChatInStore,
   searchActiveChatMessages,
   upsertChatInStore,
@@ -116,7 +116,7 @@ test('shared search backfills, appends, repairs edits and rebinds without duplic
   });
 });
 
-test('one FTS query uses token matching for both sources and retains current ownership after archive/agent changes', async () => {
+test('one FTS query uses token matching for both sources and retains current ownership after trash/agent changes', async () => {
   await withTempDroneDataDir('shared-search-ownership-', async () => {
     const db = requireHubDatabase();
     const repo = new HubSessionRepository();
@@ -177,12 +177,12 @@ test('one FTS query uses token matching for both sources and retains current own
         chatEntry: { id: 'thread', agent: { kind: 'native' } },
       });
       assert.equal((await search())[0].role, 'assistant');
-      await archiveChatInStore({
+      await trashChatInStore({
         droneId: 'drone',
         chatName: 'named',
-        archivedAt: '2026-09-15T11:00:00Z',
+        trashedAt: '2026-09-15T11:00:00Z',
         deleteAt: '2026-10-15T11:00:00Z',
-        archiveRetention: '30d',
+        trashRetention: '30d',
       });
       assert.deepEqual(await search(), []);
       assert.equal(
@@ -193,9 +193,9 @@ test('one FTS query uses token matching for both sources and retains current own
         ).n,
         0,
       );
-      const restored = await restoreArchivedChatInStore({
+      const restored = await restoreTrashedChatInStore({
         droneId: 'drone',
-        archivedChatName: 'named',
+        trashedChatName: 'named',
       });
       assert.equal(restored.restored, true);
       assert.equal((await search())[0].role, 'assistant');

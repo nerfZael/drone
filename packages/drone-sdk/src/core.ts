@@ -89,7 +89,7 @@ export type Drone = {
   refresh(): Promise<Drone>;
   rename(nextName: string): Promise<Drone>;
   setGroup(group: string | null): Promise<Drone>;
-  archive(input?: RequestOptions): Promise<void>;
+  trash(input?: RequestOptions): Promise<void>;
   remove(input?: RemoveDroneInput): Promise<void>;
   delete(input?: RemoveDroneInput): Promise<void>;
   chat(name?: string): DroneChat;
@@ -591,8 +591,8 @@ class DroneImpl implements Drone {
     return this;
   }
 
-  async archive(input?: RequestOptions): Promise<void> {
-    await this.ctx.transport.archiveDrone(this.id, mergeOptions(this.ctx.defaults, input));
+  async trash(input?: RequestOptions): Promise<void> {
+    await this.ctx.transport.trashDrone(this.id, mergeOptions(this.ctx.defaults, input));
   }
 
   async remove(input?: RemoveDroneInput): Promise<void> {

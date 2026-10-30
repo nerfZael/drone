@@ -14,9 +14,9 @@ import { listMcpServersFromRegistry } from '../hub/mcp-servers';
 import { listSkillsFromRegistry } from '../hub/skills';
 import { readStoredSyncSets } from '../hub/sync-sets';
 import {
-  importArchivedChatsFromRegistry,
+  importTrashedChatsFromRegistry,
   importDroneChatsFromRegistry,
-  listArchivedChatsFromStore,
+  listTrashedChatsFromStore,
   listChatsFromStore,
   readChatFromStore,
 } from '../hub/transcript-store';
@@ -100,17 +100,17 @@ function lifecycleProjection(record: CanonicalDroneLifecycleRecord): Record<stri
   projected.runtime = record.runtimeKind;
   if (record.phase == null) delete projected.phase;
   else projected.phase = record.phase;
-  if (record.state === 'archived') {
-    projected.archivedAt = record.archivedAt;
+  if (record.state === 'trashed') {
+    projected.trashedAt = record.trashedAt;
     projected.deleteAt = record.deleteAt;
-    projected.archiveRetention = record.archiveRetention;
-    if (record.archiveRuntimePolicy == null) delete projected.archiveRuntimePolicy;
-    else projected.archiveRuntimePolicy = record.archiveRuntimePolicy;
+    projected.trashRetention = record.trashRetention;
+    if (record.trashRuntimePolicy == null) delete projected.trashRuntimePolicy;
+    else projected.trashRuntimePolicy = record.trashRuntimePolicy;
   } else {
-    delete projected.archivedAt;
+    delete projected.trashedAt;
     delete projected.deleteAt;
-    delete projected.archiveRetention;
-    delete projected.archiveRuntimePolicy;
+    delete projected.trashRetention;
+    delete projected.trashRuntimePolicy;
   }
   return projected;
 }
@@ -158,8 +158,8 @@ export function compactRegistryChatActivity(registryRaw: DroneRegistry): DroneRe
           ? {
               ...entry,
               ...('chats' in entry ? { chats: compactChatMap(entry.chats) } : {}),
-              ...('archivedChats' in entry
-                ? { archivedChats: compactChatMap(entry.archivedChats) }
+              ...('trashedChats' in entry
+                ? { trashedChats: compactChatMap(entry.trashedChats) }
                 : {}),
             }
           : entry,
@@ -170,7 +170,7 @@ export function compactRegistryChatActivity(registryRaw: DroneRegistry): DroneRe
     ...registry,
     drones: compactBucket(registry.drones) ?? {},
     pending: compactBucket(registry.pending) ?? {},
-    archived: compactBucket(registry.archived) ?? {},
+    trashed: compactBucket(registry.trashed) ?? {},
   } as DroneRegistry;
 }
 
@@ -187,28 +187,28 @@ function chatsForDrone(droneId: string, opts?: { compactActivity?: boolean }): R
   return out;
 }
 
-function archivedChatsForDrone(droneId: string, opts?: { compactActivity?: boolean }): Record<string, any> {
-  const listed = listArchivedChatsFromStore({ droneId });
+function trashedChatsForDrone(droneId: string, opts?: { compactActivity?: boolean }): Record<string, any> {
+  const listed = listTrashedChatsFromStore({ droneId });
   if (!listed.available) return {};
-  return Object.fromEntries(listed.archivedChats.map((record) => [record.chatName, {
+  return Object.fromEntries(listed.trashedChats.map((record) => [record.chatName, {
     ...(record.chat && typeof record.chat === 'object'
       ? opts?.compactActivity ? compactChatActivity(record.chat) : record.chat
       : {}),
-    archivedAt: record.archivedAt,
+    trashedAt: record.trashedAt,
     deleteAt: record.deleteAt,
-    archiveRetention: record.archiveRetention,
+    trashRetention: record.trashRetention,
   }]));
 }
 
 async function backfillLegacyChatState(registry: any): Promise<void> {
   const promptQueue = getPromptQueueRepository();
-  for (const bucket of [registry?.drones, registry?.pending, registry?.archived]) {
+  for (const bucket of [registry?.drones, registry?.pending, registry?.trashed]) {
     for (const [droneId, entry] of Object.entries(bucket ?? {}) as Array<[string, any]>) {
       const chats = entry?.chats && typeof entry.chats === 'object' && !Array.isArray(entry.chats)
         ? entry.chats as Record<string, any>
         : {};
       await importDroneChatsFromRegistry({ droneId, chats });
-      await importArchivedChatsFromRegistry({ droneId, archivedChats: entry?.archivedChats });
+      await importTrashedChatsFromRegistry({ droneId, trashedChats: entry?.trashedChats });
       if (!promptQueue) continue;
       for (const [chatName, chat] of Object.entries(chats)) {
         const canonicalChat = readChatFromStore({ droneId, chatName });
@@ -248,24 +248,24 @@ export async function buildHubStateProjection(
     base.drones = mapBy(lifecycle.list('real').map((record) => ({
       ...lifecycleProjection(record),
       chats: chatsForDrone(record.id, { compactActivity: opts?.compactChatActivity }),
-      archivedChats: archivedChatsForDrone(record.id, { compactActivity: opts?.compactChatActivity }),
+      trashedChats: trashedChatsForDrone(record.id, { compactActivity: opts?.compactChatActivity }),
     })), (record: any) => record.id);
     base.pending = mapBy(lifecycle.list('pending').map((record) => {
       const chats = chatsForDrone(record.id, { compactActivity: opts?.compactChatActivity });
-      const archivedChats = archivedChatsForDrone(record.id, { compactActivity: opts?.compactChatActivity });
+      const trashedChats = trashedChatsForDrone(record.id, { compactActivity: opts?.compactChatActivity });
       return {
         ...lifecycleProjection(record),
         ...(Object.keys(chats).length > 0 ? { chats } : {}),
-        ...(Object.keys(archivedChats).length > 0 ? { archivedChats } : {}),
+        ...(Object.keys(trashedChats).length > 0 ? { trashedChats } : {}),
       };
     }), (record: any) => record.id);
-    base.archived = mapBy(lifecycle.list('archived').map((record) => {
+    base.trashed = mapBy(lifecycle.list('trashed').map((record) => {
       const chats = chatsForDrone(record.id, { compactActivity: opts?.compactChatActivity });
-      const archivedChats = archivedChatsForDrone(record.id, { compactActivity: opts?.compactChatActivity });
+      const trashedChats = trashedChatsForDrone(record.id, { compactActivity: opts?.compactChatActivity });
       return {
         ...lifecycleProjection(record),
         ...(Object.keys(chats).length > 0 ? { chats } : {}),
-        ...(Object.keys(archivedChats).length > 0 ? { archivedChats } : {}),
+        ...(Object.keys(trashedChats).length > 0 ? { trashedChats } : {}),
       };
     }), (record: any) => record.id);
   }

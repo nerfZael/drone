@@ -71,7 +71,7 @@ describe('extracted Hub route modules', () => {
     expect(snapshotBuilds).toBe(1);
   });
 
-  test('lists archived drones from canonical lifecycle state without loading the full registry', async () => {
+  test('lists trashed drones from canonical lifecycle state without loading the full registry', async () => {
     const responses: Array<{ status: number; body: any }> = [];
     const response = {
       writableEnded: false,
@@ -84,41 +84,41 @@ describe('extracted Hub route modules', () => {
     };
     let fullRegistryLoads = 0;
     const handler = createDroneLifecycleRouteHandler({
-      triggerArchiveCleanup: () => {},
+      triggerTrashCleanup: () => {},
       listCanonicalDroneLifecycleForRead: async () => [{
-        state: 'archived', id: 'archived-a', name: 'Archived A', containerName: null,
-        runtimeKind: 'host', phase: null, archivedAt: '2026-08-08T00:00:00.000Z',
-        deleteAt: '2026-08-10T00:00:00.000Z', archiveRetention: '1d',
-        archiveRuntimePolicy: 'keep-running', lifecycle: { repoPath: '/repo' },
+        state: 'trashed', id: 'trashed-a', name: 'Trashed A', containerName: null,
+        runtimeKind: 'host', phase: null, trashedAt: '2026-08-08T00:00:00.000Z',
+        deleteAt: '2026-08-10T00:00:00.000Z', trashRetention: '1d',
+        trashRuntimePolicy: 'keep-running', lifecycle: { repoPath: '/repo' },
       }],
       loadRegistry: async () => {
         fullRegistryLoads += 1;
-        return { archived: {} };
+        return { trashed: {} };
       },
       normalizeDroneIdentity: (value: unknown) => String(value ?? '').trim(),
       nowIso: () => '2026-08-09T00:00:00.000Z',
       parseIsoToMs: (value: unknown) => Date.parse(String(value)),
-      resolveArchiveDeleteAtIso: (entry: any) => entry.deleteAt,
-      normalizeArchiveRetention: (value: unknown) => value,
-      normalizeArchiveRuntimePolicy: (value: unknown) => value,
-      archiveRetentionMs: () => 86_400_000,
+      resolveTrashDeleteAtIso: (entry: any) => entry.deleteAt,
+      normalizeTrashRetention: (value: unknown) => value,
+      normalizeTrashRuntimePolicy: (value: unknown) => value,
+      trashRetentionMs: () => 86_400_000,
     } as any);
 
     expect(await handler({
       req: { headers: {} } as any,
       res: response as any,
-      url: new URL('http://hub.test/api/archive/drones'),
+      url: new URL('http://hub.test/api/trash/drones'),
       method: 'GET',
-      parts: ['api', 'archive', 'drones'],
+      parts: ['api', 'trash', 'drones'],
     })).toBe(true);
     expect(fullRegistryLoads).toBe(0);
     expect(responses[0]).toMatchObject({
       status: 200,
-      body: { ok: true, total: 1, archived: [{ id: 'archived-a', name: 'Archived A' }] },
+      body: { ok: true, total: 1, trashed: [{ id: 'trashed-a', name: 'Trashed A' }] },
     });
   });
 
-  test('archives one drone through targeted lifecycle state without loading every transcript', async () => {
+  test('trashes one drone through targeted lifecycle state without loading every transcript', async () => {
     const responses: Array<{ status: number; body: any }> = [];
     const response = {
       writableEnded: false,
@@ -141,14 +141,14 @@ describe('extracted Hub route modules', () => {
       },
       normalizeDroneIdentity: (value: unknown) => String(value ?? '').trim(),
       resolveEffectiveDeleteActionSettings: async () => ({
-        archiveRetention: '1d', archiveRuntimePolicy: 'keep-running',
+        trashRetention: '1d', trashRuntimePolicy: 'keep-running',
       }),
       stopAllDroneChatActivity: async ({ droneId }: any) => { stoppedDroneId = droneId; },
       droneRuntime: (entry: any) => entry.runtime,
-      archiveDroneById: async () => ({
-        hadEntry: true, archived: true, id: 'drone-a', name: 'Alpha',
-        archiveRetention: '1d', archiveRuntimePolicy: 'keep-running',
-        archivedAt: '2026-08-09T00:00:00.000Z', deleteAt: '2026-08-10T00:00:00.000Z',
+      trashDroneById: async () => ({
+        hadEntry: true, trashed: true, id: 'drone-a', name: 'Alpha',
+        trashRetention: '1d', trashRuntimePolicy: 'keep-running',
+        trashedAt: '2026-08-09T00:00:00.000Z', deleteAt: '2026-08-10T00:00:00.000Z',
       }),
       revokeMcpAccessTokensForDrone: async () => {},
     } as any);
@@ -156,13 +156,13 @@ describe('extracted Hub route modules', () => {
     expect(await handler({
       req: { headers: {} } as any,
       res: response as any,
-      url: new URL('http://hub.test/api/drones/drone-a/archive'),
+      url: new URL('http://hub.test/api/drones/drone-a/trash'),
       method: 'POST',
-      parts: ['api', 'drones', 'drone-a', 'archive'],
+      parts: ['api', 'drones', 'drone-a', 'trash'],
     })).toBe(true);
     expect(fullRegistryLoads).toBe(0);
     expect(stoppedDroneId).toBe('drone-a');
-    expect(responses[0]).toMatchObject({ status: 200, body: { ok: true, archived: true } });
+    expect(responses[0]).toMatchObject({ status: 200, body: { ok: true, trashed: true } });
   });
 
   test('delegates terminal routes and rejects invalid session names', async () => {

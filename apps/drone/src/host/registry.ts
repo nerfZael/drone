@@ -78,10 +78,10 @@ type DroneRegistryChatEntry = {
   }>;
 };
 
-type DroneRegistryArchivedChatEntry = DroneRegistryChatEntry & {
-  archivedAt: string;
+type DroneRegistryTrashedChatEntry = DroneRegistryChatEntry & {
+  trashedAt: string;
   deleteAt: string;
-  archiveRetention: '1h' | '8h' | '1d' | '1w';
+  trashRetention: '1h' | '8h' | '1d' | '1w';
 };
 
 type DroneRegistryV1 = {
@@ -91,9 +91,9 @@ type DroneRegistryV1 = {
    */
   settings?: {
     deleteAction?: {
-      mode?: 'permanent' | 'archive';
-      archiveRetention?: '1h' | '8h' | '1d' | '1w';
-      archiveRuntimePolicy?: 'keep-running' | 'stop';
+      mode?: 'permanent' | 'trash';
+      trashRetention?: '1h' | '8h' | '1d' | '1w';
+      trashRuntimePolicy?: 'keep-running' | 'stop';
       updatedAt?: string;
     };
     llm?: {
@@ -292,13 +292,13 @@ type DroneRegistryV1 = {
       };
     }
   >;
-  archived?: Record<
+  trashed?: Record<
     string,
     DroneRegistryV1['drones'][string] & {
-      archivedAt: string;
+      trashedAt: string;
       deleteAt: string;
-      archiveRetention: '1h' | '8h' | '1d' | '1w';
-      archiveRuntimePolicy?: 'keep-running' | 'stop';
+      trashRetention: '1h' | '8h' | '1d' | '1w';
+      trashRuntimePolicy?: 'keep-running' | 'stop';
     }
   >;
   drones: Record<
@@ -354,7 +354,7 @@ type DroneRegistryV1 = {
        * The host CLI stores these and uses Cursor Agent `--resume <chatId>`.
        */
       chats?: Record<string, DroneRegistryChatEntry>;
-      archivedChats?: Record<string, DroneRegistryArchivedChatEntry>;
+      trashedChats?: Record<string, DroneRegistryTrashedChatEntry>;
       environment?: {
         vars?: Record<string, string>;
         useRepoVars?: boolean;
@@ -376,7 +376,7 @@ export type DroneRegistry = {
   mcpTokens?: Record<string, unknown>;
   repos?: DroneRegistryV1['repos'];
   groups?: DroneRegistryV1['groups'];
-  archived?: Record<string, DroneRegistryArchivedEntry>;
+  trashed?: Record<string, DroneRegistryTrashedEntry>;
   /**
    * Hub-side, short-lived entries for drones that are being provisioned.
    *
@@ -452,11 +452,11 @@ type DroneRegistryDroneEntry = Omit<DroneRegistryV1['drones'][string], 'id' | 'n
   containerName: string;
 };
 
-type DroneRegistryArchivedEntry = DroneRegistryDroneEntry & {
-  archivedAt: string;
+type DroneRegistryTrashedEntry = DroneRegistryDroneEntry & {
+  trashedAt: string;
   deleteAt: string;
-  archiveRetention: '1h' | '8h' | '1d' | '1w';
-  archiveRuntimePolicy?: 'keep-running' | 'stop';
+  trashRetention: '1h' | '8h' | '1d' | '1w';
+  trashRuntimePolicy?: 'keep-running' | 'stop';
 };
 
 export function registryPath(): string {
@@ -574,7 +574,7 @@ function countRecordEntries(value: unknown): number {
 function hasMeaningfulRegistryData(reg: DroneRegistry): boolean {
   if (countRecordEntries(reg.drones) > 0) return true;
   if (countRecordEntries(reg.pending) > 0) return true;
-  if (countRecordEntries(reg.archived) > 0) return true;
+  if (countRecordEntries(reg.trashed) > 0) return true;
   if (countRecordEntries(reg.skills) > 0) return true;
   if (countRecordEntries(reg.mcpServers) > 0) return true;
   if (countRecordEntries(reg.mcpTokens) > 0) return true;
@@ -587,15 +587,15 @@ function hasMeaningfulRegistryData(reg: DroneRegistry): boolean {
 type RegistryFleetCounts = {
   drones: number;
   pending: number;
-  archived: number;
+  trashed: number;
   total: number;
 };
 
-function registryFleetCounts(reg: Pick<DroneRegistry, 'drones' | 'pending' | 'archived'> | null | undefined): RegistryFleetCounts {
+function registryFleetCounts(reg: Pick<DroneRegistry, 'drones' | 'pending' | 'trashed'> | null | undefined): RegistryFleetCounts {
   const drones = countRecordEntries(reg?.drones);
   const pending = countRecordEntries(reg?.pending);
-  const archived = countRecordEntries(reg?.archived);
-  return { drones, pending, archived, total: drones + pending + archived };
+  const trashed = countRecordEntries(reg?.trashed);
+  return { drones, pending, trashed, total: drones + pending + trashed };
 }
 
 function stripRetiredFeatureState(input: DroneRegistry): DroneRegistry {
@@ -609,13 +609,13 @@ function stripRetiredFeatureState(input: DroneRegistry): DroneRegistry {
     const uiPreferences = settings.uiPreferences as Record<string, unknown> | undefined;
     if (uiPreferences) delete uiPreferences.automations;
   }
-  for (const bucket of [input.drones, input.pending, input.archived]) {
+  for (const bucket of [input.drones, input.pending, input.trashed]) {
     for (const drone of Object.values(bucket ?? {}) as any[]) {
       delete drone.kind;
       delete drone.visibility;
       delete drone.playbook;
       delete drone.playbookQueueGate;
-      for (const chats of [drone?.chats, drone?.archivedChats]) {
+      for (const chats of [drone?.chats, drone?.trashedChats]) {
         for (const chat of Object.values(chats ?? {}) as any[]) {
           if (!chat || typeof chat !== 'object') continue;
           delete chat.agentMessageAutoContinueEnabled;
@@ -676,7 +676,7 @@ function normalizeV2Registry(input: DroneRegistry): DroneRegistry {
     if (containerName) entry.containerName = containerName;
     (input.pending as any)[key] = entry;
   }
-  for (const [key, entryAny] of Object.entries(input.archived ?? {})) {
+  for (const [key, entryAny] of Object.entries(input.trashed ?? {})) {
     const entry = entryAny as any;
     if (!entry || typeof entry !== 'object') continue;
     entry.runtime = normalizeDroneRuntime(entry.runtime);
@@ -691,7 +691,7 @@ function normalizeV2Registry(input: DroneRegistry): DroneRegistry {
           ? `drone-${entry.id}`
           : 'drone-unknown';
     entry.containerName = containerName;
-    (input.archived as any)[key] = entry;
+    (input.trashed as any)[key] = entry;
   }
   return stripRetiredFeatureState(input);
 }
@@ -705,7 +705,7 @@ function migrateV1ToV2(v1: DroneRegistryV1): DroneRegistry {
     mcpTokens: (v1 as any).mcpTokens,
     repos: v1.repos,
     groups: v1.groups,
-    archived: {},
+    trashed: {},
     drones: {},
     pending: {},
   };
@@ -743,22 +743,59 @@ function migrateV1ToV2(v1: DroneRegistryV1): DroneRegistry {
     (out.pending as any)[id] = { ...entry, id, name, containerName, runtime: normalizeDroneRuntime(entry.runtime) };
   }
 
-  for (const [legacyKey, entryAny] of Object.entries(v1.archived ?? {})) {
+  for (const [legacyKey, entryAny] of Object.entries(v1.trashed ?? {})) {
     const entry = entryAny as any;
     if (!entry || typeof entry !== 'object') continue;
     const id = ensureUniqueId(typeof entry.id === 'string' ? entry.id : '');
     const name = typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim() : String(legacyKey);
     const containerName =
       typeof entry.containerName === 'string' && entry.containerName.trim() ? entry.containerName.trim() : name;
-    (out.archived as any)[id] = { ...entry, id, name, containerName, runtime: normalizeDroneRuntime(entry.runtime) };
+    (out.trashed as any)[id] = { ...entry, id, name, containerName, runtime: normalizeDroneRuntime(entry.runtime) };
   }
 
   return stripRetiredFeatureState(out);
 }
 
+/** Registries written before the archive was renamed to trash keep it under the old field names. */
+function renameLegacyArchiveFields(parsed: any): any {
+  const renameFields = (entry: any) => {
+    if (!entry || typeof entry !== 'object') return;
+    for (const [from, to] of [
+      ['archivedChats', 'trashedChats'],
+      ['archivedAt', 'trashedAt'],
+      ['archiveRetention', 'trashRetention'],
+      ['archiveRuntimePolicy', 'trashRuntimePolicy'],
+    ] as const) {
+      if (from in entry) {
+        if (!(to in entry)) entry[to] = entry[from];
+        delete entry[from];
+      }
+    }
+  };
+  if (!parsed || typeof parsed !== 'object') return parsed;
+  if ('archived' in parsed) {
+    if (!('trashed' in parsed)) parsed.trashed = parsed.archived;
+    delete parsed.archived;
+  }
+  for (const bucket of [parsed.drones, parsed.pending, parsed.trashed]) {
+    for (const drone of Object.values(bucket && typeof bucket === 'object' ? bucket : {}) as any[]) {
+      renameFields(drone);
+      for (const chat of Object.values(drone?.trashedChats && typeof drone.trashedChats === 'object' ? drone.trashedChats : {})) {
+        renameFields(chat);
+      }
+    }
+  }
+  const deleteAction = parsed.settings?.deleteAction;
+  if (deleteAction && typeof deleteAction === 'object') {
+    renameFields(deleteAction);
+    if (deleteAction.mode === 'archive') deleteAction.mode = 'trash';
+  }
+  return parsed;
+}
+
 function parseRegistry(raw: string): DroneRegistry | null {
   try {
-    const parsedAny = JSON.parse(raw) as any;
+    const parsedAny = renameLegacyArchiveFields(JSON.parse(raw));
     if (parsedAny?.version === 2 && parsedAny?.drones && typeof parsedAny.drones === 'object' && !Array.isArray(parsedAny.drones)) {
       return normalizeV2Registry(parsedAny as DroneRegistry);
     }

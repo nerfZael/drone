@@ -3047,7 +3047,7 @@ export function DroneSidebar({
                                 actionState.startingContainer
                                   ? 'Starting'
                                   : actionState.deleting
-                                  ? ((deleteOperationModeById[droneId] ?? deleteMode) === 'archive' ? 'Archiving' : 'Deleting')
+                                  ? ((deleteOperationModeById[droneId] ?? deleteMode) === 'trash' ? 'Trashing' : 'Deleting')
                                   : undefined
                               }
                               unreadAgentMessage={hasOnlyDefaultChat && unreadAgentMessageByChatNodeId[defaultChatNodeId] === true}

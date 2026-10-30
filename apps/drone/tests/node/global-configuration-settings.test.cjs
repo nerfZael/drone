@@ -46,7 +46,7 @@ afterEach(async () => {
 
 test('default AGENTS and non-repository environment backfill once, then remain canonical', async () => {
   useRoot('precedence');
-  await saveRegistry({ version: 2, drones: {}, pending: {}, archived: {}, settings: {
+  await saveRegistry({ version: 2, drones: {}, pending: {}, trashed: {}, settings: {
     agents: {
       content: 'legacy instructions\r\n',
       updatedAt: '2026-01-01T00:00:00.000Z',
@@ -90,7 +90,7 @@ test('default AGENTS and non-repository environment backfill once, then remain c
 
 test('canonical writes and clears do not rewrite or resurrect the registry snapshot', async () => {
   useRoot('writes');
-  await saveRegistry({ version: 2, drones: {}, pending: {}, archived: {}, settings: {
+  await saveRegistry({ version: 2, drones: {}, pending: {}, trashed: {}, settings: {
     agents: { content: 'stale', updatedAt: '2026-01-01T00:00:00.000Z' },
     nonRepoEnvironment: {
       vars: { STALE: 'value' },
@@ -125,7 +125,7 @@ test('canonical writes and clears do not rewrite or resurrect the registry snaps
 
 test('named AGENTS files persist canonically and support atomic updates', async () => {
   useRoot('agents-library');
-  await saveRegistry({ version: 2, drones: {}, pending: {}, archived: {} });
+  await saveRegistry({ version: 2, drones: {}, pending: {}, trashed: {} });
 
   const created = await createCanonicalAgentsLibraryFile({
     name: 'Backend work',

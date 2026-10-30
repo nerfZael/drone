@@ -310,18 +310,18 @@ describe('mobile sidebar presentation', () => {
     expect(source).toContain('droneList: { paddingBottom: 24 }');
   });
 
-  test('uses distinct progress indicators for archive and delete in the compact row', () => {
+  test('uses distinct progress indicators for trash and delete in the compact row', () => {
     const source = readFileSync(
       new URL('../src/local-assistant/AppDrawer.tsx', import.meta.url),
       'utf8',
     );
 
     expect(source).toContain("const working = state === 'working' || state === 'starting';");
-    expect(source).toContain("state === 'archiving' ? (");
-    expect(source).toContain('<OperationStatusIndicator operation="archiving" />');
+    expect(source).toContain("state === 'trashing' ? (");
+    expect(source).toContain('<OperationStatusIndicator operation="trashing" />');
     expect(source).toContain("state === 'deleting' ? (");
     expect(source).toContain('<OperationStatusIndicator operation="deleting" />');
-    expect(source).toContain("operation === 'archiving' ? colors.info : colors.danger");
+    expect(source).toContain("operation === 'trashing' ? colors.info : colors.danger");
     expect(source).toContain(
       '<SidebarWorkingIcon color={colors.info} size={12} strokeWidth={2.4} />',
     );

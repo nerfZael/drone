@@ -42,8 +42,8 @@ describe('desktop sidebar drone presentation', () => {
   });
 
   test('lets explicit lifecycle operations override the runtime state', () => {
-    expect(sidebarDroneDisplayState(drone({ busyChats: ['default'] }), true, 'Archiving')).toBe(
-      'archiving',
+    expect(sidebarDroneDisplayState(drone({ busyChats: ['default'] }), true, 'Trashing')).toBe(
+      'trashing',
     );
     expect(sidebarDroneDisplayState(drone(), false, 'Deleting')).toBe('deleting');
   });
@@ -83,7 +83,7 @@ describe('desktop sidebar drone presentation', () => {
     expect(sidebarItemStateToneClass('blocked', true)).toContain('--red');
     expect(sidebarItemStateToneClass('approval', false)).toContain('--yellow');
     expect(sidebarItemStateToneClass('starting', false)).toContain('--yellow');
-    expect(sidebarItemStateToneClass('archiving', false)).toContain('--info');
+    expect(sidebarItemStateToneClass('trashing', false)).toContain('--info');
     expect(sidebarItemStateToneClass('deleting', false)).toContain('--red');
   });
 
@@ -314,25 +314,25 @@ describe('desktop sidebar drone presentation', () => {
     expect(html).toContain('text-[var(--yellow)]');
   });
 
-  test('uses operation-specific progress indicators for archive and delete', () => {
-    const archiveHtml = renderToStaticMarkup(
-      createElement(SidebarItemStateIndicator, { state: 'archiving' }),
+  test('uses operation-specific progress indicators for trash and delete', () => {
+    const trashHtml = renderToStaticMarkup(
+      createElement(SidebarItemStateIndicator, { state: 'trashing' }),
     );
     const deleteHtml = renderToStaticMarkup(
       createElement(SidebarItemStateIndicator, { state: 'deleting' }),
     );
 
-    expect(archiveHtml).toContain('data-sidebar-operation-indicator="archiving"');
-    expect(archiveHtml).toContain('text-[var(--info)]');
-    expect(archiveHtml).toContain('data-sidebar-operation-spinner="true"');
-    expect(archiveHtml).toContain('h-[6px] w-[6px]');
-    expect(archiveHtml).toContain('M6 1.25v5');
+    expect(trashHtml).toContain('data-sidebar-operation-indicator="trashing"');
+    expect(trashHtml).toContain('text-[var(--info)]');
+    expect(trashHtml).toContain('data-sidebar-operation-spinner="true"');
+    expect(trashHtml).toContain('h-[6px] w-[6px]');
+    expect(trashHtml).toContain('M6 1.25v5');
     expect(deleteHtml).toContain('data-sidebar-operation-indicator="deleting"');
     expect(deleteHtml).toContain('text-[var(--red)]');
     expect(deleteHtml).toContain('data-sidebar-operation-spinner="true"');
     expect(deleteHtml).toContain('h-[6px] w-[6px]');
     expect(deleteHtml).toContain('M2.25 3.25h7.5');
-    expect(archiveHtml).toContain('M21 12a9 9 0 1 1-6.219-8.56');
+    expect(trashHtml).toContain('M21 12a9 9 0 1 1-6.219-8.56');
     expect(deleteHtml).toContain('M21 12a9 9 0 1 1-6.219-8.56');
   });
 

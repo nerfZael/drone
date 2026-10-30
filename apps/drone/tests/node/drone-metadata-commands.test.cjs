@@ -55,7 +55,7 @@ describe('drone metadata application commands', () => {
         'drone-1': entry({ chats: { default: { createdAt: '2026-07-01T00:00:00.000Z' } } }),
       },
       pending: {},
-      archived: {},
+      trashed: {},
     });
     const repository = await getDroneLifecycleRepository();
     await repository.backfillLegacyInsertOnly(await loadRegistry());
@@ -129,7 +129,7 @@ describe('drone metadata application commands', () => {
       version: 2,
       drones: { 'drone-1': entry() },
       pending: {},
-      archived: {},
+      trashed: {},
     });
     const repository = await getDroneLifecycleRepository();
     await repository.backfillLegacyInsertOnly(await loadRegistry());

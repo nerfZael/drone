@@ -83,7 +83,7 @@ Living doc. ✅ marks a decision taken (2026-10-26). ~~Struck~~ text is an earli
 
 | Item | Shift+Delete |
 |---|---|
-| Chat, drone | Deletes it, or archives it, as the delete setting says |
+| Chat, drone | Deletes it, or moves it to the trash, as the delete setting says |
 | Drone group, chat group | Deletes the group. Whether its members go too is asked in the same prompt, as the topic delete dialog does today |
 | File | Moves it to the trash |
 | Worktree | `git worktree remove`, **and deletes its branch** |

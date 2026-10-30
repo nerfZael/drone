@@ -145,9 +145,9 @@ describe('drone-sdk core', () => {
     expect(chats.map((chat) => chat.name)).toEqual(['default']);
   });
 
-  test('archives drones on remove when archive mode is enabled', async () => {
+  test('trashes drones on remove when trash mode is enabled', async () => {
     const sdk = createDroneSDK({
-      transport: createMockTransport({ deleteMode: 'archive' }),
+      transport: createMockTransport({ deleteMode: 'trash' }),
     });
 
     const drone = await sdk.drones.create('drone-5');
@@ -212,6 +212,28 @@ describe('drone-sdk core', () => {
 
     expect(alpha.group).toBeUndefined();
     expect((await sdk.groups.get('builders').list()).map((drone) => drone.name)).toEqual(['beta']);
+  });
+
+  test('remove follows the hub delete setting, including hubs that still call the trash the archive', async () => {
+    const removeWithMode = async (mode: string) => {
+      const requests: string[] = [];
+      const transport = hubTransport({
+        baseUrl: 'http://127.0.0.1:8787',
+        token: 'test-token',
+        fetch: (async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+          const pathname = new URL(String(input)).pathname;
+          requests.push(`${init?.method ?? 'GET'} ${pathname}`);
+          const body = pathname === '/api/settings/delete-action' ? { ok: true, deleteAction: { mode } } : { ok: true };
+          return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+        }) as typeof fetch,
+      });
+      await transport.removeDrone('drone-1');
+      return requests.slice(1);
+    };
+
+    expect(await removeWithMode('trash')).toEqual(['POST /api/drones/drone-1/trash']);
+    expect(await removeWithMode('archive')).toEqual(['POST /api/drones/drone-1/archive']);
+    expect(await removeWithMode('permanent')).toEqual(['DELETE /api/drones/drone-1']);
   });
 
   test('sends group fields through hub transport create and group-set requests', async () => {

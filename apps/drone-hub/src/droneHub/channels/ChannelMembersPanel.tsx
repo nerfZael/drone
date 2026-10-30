@@ -168,7 +168,7 @@ function MemberRow({
   return (
     <div
       className={`group flex min-w-0 items-center gap-2 rounded-[var(--radius-medium)] px-2 py-1.5 hover:bg-[var(--hover)] ${member.available ? '' : 'opacity-55'}`}
-      title={`${member.droneName} / ${member.chatName} · @${member.handle}\n${addedBy}${member.available ? '' : '\nArchived or deleted'}`}
+      title={`${member.droneName} / ${member.chatName} · @${member.handle}\n${addedBy}${member.available ? '' : '\nTrashed or deleted'}`}
       data-channel-member={member.chatId}
     >
       <ChannelAvatar author={{ kind: 'chat', chatId: member.chatId, droneName: member.droneName, chatName: member.chatName }} size="small" />

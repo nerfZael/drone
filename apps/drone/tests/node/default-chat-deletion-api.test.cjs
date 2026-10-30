@@ -39,7 +39,7 @@ test('default deletion and omitted chat targets use SQLite, not lifecycle chat s
     return { status: response.status, body: await response.json() };
   };
   const repository = await getDroneLifecycleRepository();
-  for (const action of ['delete', 'archive']) {
+  for (const action of ['delete', 'trash']) {
     const id = `default-${action}`;
     await repository.upsert('real', id, { id, name: id, runtime: 'host', hostPort: 1, token: 'unused', createdAt: new Date().toISOString() });
     for (const name of ['default', 'review']) {
@@ -48,7 +48,7 @@ test('default deletion and omitted chat targets use SQLite, not lifecycle chat s
     assert.equal(repository.get(id).lifecycle.chats, undefined);
     assert.deepEqual(droneChatNames(id), ['default', 'review']);
     const target = `/api/drones/${id}/chats/default`;
-    const removed = await request(action === 'archive' ? `${target}/archive` : target, action === 'archive' ? 'POST' : 'DELETE');
+    const removed = await request(action === 'trash' ? `${target}/trash` : target, action === 'trash' ? 'POST' : 'DELETE');
     assert.equal(removed.status, 200, JSON.stringify(removed.body));
     assert.deepEqual(removed.body.chats, ['review']);
     assert.equal(readChatFromStore({ droneId: id, chatName: 'default' }).chat, null);
@@ -64,6 +64,6 @@ test('default deletion and omitted chat targets use SQLite, not lifecycle chat s
   await repository.upsert('real', 'sole', { id: 'sole', name: 'sole', runtime: 'host', createdAt: new Date().toISOString() });
   await upsertChatInStore({ droneId: 'sole', chatName: 'default', chatEntry: { id: 'sole-default' } });
   assert.equal((await request('/api/drones/sole/chats/default', 'DELETE')).status, 400);
-  assert.equal((await request('/api/drones/sole/chats/default/archive', 'POST')).status, 400);
+  assert.equal((await request('/api/drones/sole/chats/default/trash', 'POST')).status, 400);
   assert.deepEqual(droneChatNames('empty', { default: {} }), []);
 });

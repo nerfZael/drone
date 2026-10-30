@@ -9,10 +9,11 @@ import type { DroneRegistry } from './registry';
 export type LegacyResidualState = Record<string, any> & { version: 2 };
 
 const CANONICAL_TOP_LEVEL = new Set([
-  'drones', 'pending', 'archived', 'skills', 'mcpServers', 'mcpTokens',
+  'drones', 'pending', 'trashed', 'skills', 'mcpServers', 'mcpTokens',
   'repos', 'groups',
 ]);
-const RETIRED_TOP_LEVEL = new Set(['playbooks', 'playbookRunQueue', 'playbookFindings']);
+// 'archived' is what the trash bucket was called before it was renamed.
+const RETIRED_TOP_LEVEL = new Set(['playbooks', 'playbookRunQueue', 'playbookFindings', 'archived']);
 const CANONICAL_SETTINGS = new Set([
   'openai', 'gemini', 'openrouter', 'groq', 'exa', 'llm', 'deleteAction', 'filesystem',
   'uiPreferences', 'backups', 'agents',

@@ -844,7 +844,7 @@ describeSocketSuite('chat management api', () => {
       expect((await apiFetch(`${chatsPath}/${chat}`)).r.status).toBe(404);
     }
 
-    // Archiving a source archives its side chats too.
+    // Trashing a source trashes its side chats too.
     expect((await create({ name: 'plan' })).r.status).toBe(201);
     expect(
       (
@@ -857,10 +857,10 @@ describeSocketSuite('chat management api', () => {
         })
       ).r.status,
     ).toBe(201);
-    const archived = await apiFetch(`${chatsPath}/plan/archive`, { method: 'POST' });
-    expect(archived.r.status).toBe(200);
-    expect(archived.data?.archivedChat).toBe('plan');
-    expect(archived.data?.archivedSideChats).toEqual(['side-0000000d']);
+    const trashed = await apiFetch(`${chatsPath}/plan/trash`, { method: 'POST' });
+    expect(trashed.r.status).toBe(200);
+    expect(trashed.data?.trashedChat).toBe('plan');
+    expect(trashed.data?.trashedSideChats).toEqual(['side-0000000d']);
     expect(await sideChatsOf()).toEqual([]);
 
     // A side chat can still be removed on its own; its source stays.
@@ -952,16 +952,16 @@ describeSocketSuite('chat management api', () => {
     expect(lastDefault.r.status).toBe(400);
   });
 
-  test('MCP omitted targets use a surviving chat after default is archived', async () => {
-    const droneId = 'drone-default-archive-fallback';
+  test('MCP omitted targets use a surviving chat after default is trashed', async () => {
+    const droneId = 'drone-default-trash-fallback';
     await seedDrone(droneId);
     await apiFetch(`/api/drones/${droneId}/chats`, {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: 'review', draft: true }),
     });
-    const archived = await apiFetch(`/api/drones/${droneId}/chats/default/archive`, { method: 'POST' });
-    expect(archived.r.status).toBe(200);
-    expect(archived.data.chats).toEqual(['review']);
+    const trashed = await apiFetch(`/api/drones/${droneId}/chats/default/trash`, { method: 'POST' });
+    expect(trashed.r.status).toBe(200);
+    expect(trashed.data.chats).toEqual(['review']);
     const previousBaseUrl = process.env.DRONE_HUB_BASE_URL;
     const previousToken = process.env.DRONE_TOKEN;
     process.env.DRONE_HUB_BASE_URL = baseUrl;
@@ -2087,17 +2087,17 @@ describeSocketSuite('chat management api', () => {
     });
   });
 
-  test('archives chats when delete mode is archive and supports restore/delete-now', async () => {
-    const droneId = 'drone-chat-archive';
+  test('trashes chats when delete mode is trash and supports restore/delete-now', async () => {
+    const droneId = 'drone-chat-trash';
     await seedDrone(droneId);
 
     const settings = await apiFetch('/api/settings/delete-action', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
-        mode: 'archive',
-        archiveRetention: '1d',
-        archiveRuntimePolicy: 'keep-running',
+        mode: 'trash',
+        trashRetention: '1d',
+        trashRuntimePolicy: 'keep-running',
       }),
     });
     expect(settings.r.status).toBe(200);
@@ -2111,7 +2111,7 @@ describeSocketSuite('chat management api', () => {
     await updateRegistry((reg: any) => {
       reg.drones[droneId].chats.review.turns = [
         {
-          id: 'archived-turn',
+          id: 'trashed-turn',
           at: '2026-01-01T00:01:00.000Z',
           prompt: 'Review this',
           ok: true,
@@ -2120,26 +2120,26 @@ describeSocketSuite('chat management api', () => {
       ];
     });
 
-    const archived = await apiFetch(`/api/drones/${encodeURIComponent(droneId)}/chats/review`, {
+    const trashed = await apiFetch(`/api/drones/${encodeURIComponent(droneId)}/chats/review`, {
       method: 'DELETE',
     });
-    expect(archived.r.status).toBe(200);
-    expect(archived.data?.archivedChat).toBe('review');
+    expect(trashed.r.status).toBe(200);
+    expect(trashed.data?.trashedChat).toBe('review');
 
-    const listedAfterArchive = await apiFetch(`/api/drones/${encodeURIComponent(droneId)}/chats`);
-    expect(listedAfterArchive.r.status).toBe(200);
-    expect((listedAfterArchive.data?.chats ?? []).includes('review')).toBe(false);
+    const listedAfterTrash = await apiFetch(`/api/drones/${encodeURIComponent(droneId)}/chats`);
+    expect(listedAfterTrash.r.status).toBe(200);
+    expect((listedAfterTrash.data?.chats ?? []).includes('review')).toBe(false);
 
-    const archivedChats = await apiFetch('/api/archive/chats');
-    expect(archivedChats.r.status).toBe(200);
+    const trashedChats = await apiFetch('/api/trash/chats');
+    expect(trashedChats.r.status).toBe(200);
     expect(
-      (archivedChats.data?.archived ?? []).some(
+      (trashedChats.data?.trashed ?? []).some(
         (row: any) => row?.droneId === droneId && row?.chatName === 'review',
       ),
     ).toBe(true);
 
     const restored = await apiFetch(
-      `/api/archive/drones/${encodeURIComponent(droneId)}/chats/review/restore`,
+      `/api/trash/drones/${encodeURIComponent(droneId)}/chats/review/restore`,
       {
         method: 'POST',
       },
@@ -2152,43 +2152,43 @@ describeSocketSuite('chat management api', () => {
     expect((listedAfterRestore.data?.chats ?? []).includes('review')).toBe(true);
     const registryAfterRestore: any = await loadRegistry();
     expect(registryAfterRestore?.drones?.[droneId]?.chats?.review?.turns?.[0]?.id).toBe(
-      'archived-turn',
+      'trashed-turn',
     );
 
-    const archivedAgain = await apiFetch(
+    const trashedAgain = await apiFetch(
       `/api/drones/${encodeURIComponent(droneId)}/chats/review`,
       {
         method: 'DELETE',
       },
     );
-    expect(archivedAgain.r.status).toBe(200);
+    expect(trashedAgain.r.status).toBe(200);
 
-    const deletedArchived = await apiFetch(
-      `/api/archive/drones/${encodeURIComponent(droneId)}/chats/review`,
+    const deletedTrashed = await apiFetch(
+      `/api/trash/drones/${encodeURIComponent(droneId)}/chats/review`,
       {
         method: 'DELETE',
       },
     );
-    expect(deletedArchived.r.status).toBe(200);
-    expect(deletedArchived.data?.deletedChat).toBe('review');
+    expect(deletedTrashed.r.status).toBe(200);
+    expect(deletedTrashed.data?.deletedChat).toBe('review');
 
-    const archivedChatsAfterDelete = await apiFetch('/api/archive/chats');
-    expect(archivedChatsAfterDelete.r.status).toBe(200);
+    const trashedChatsAfterDelete = await apiFetch('/api/trash/chats');
+    expect(trashedChatsAfterDelete.r.status).toBe(200);
     expect(
-      (archivedChatsAfterDelete.data?.archived ?? []).some(
+      (trashedChatsAfterDelete.data?.trashed ?? []).some(
         (row: any) => row?.droneId === droneId && row?.chatName === 'review',
       ),
     ).toBe(false);
     const registryAfterDelete: any = await loadRegistry();
-    expect(registryAfterDelete?.drones?.[droneId]?.archivedChats?.review).toBeUndefined();
+    expect(registryAfterDelete?.drones?.[droneId]?.trashedChats?.review).toBeUndefined();
 
     await apiFetch('/api/settings/delete-action', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         mode: 'permanent',
-        archiveRetention: '1d',
-        archiveRuntimePolicy: 'keep-running',
+        trashRetention: '1d',
+        trashRuntimePolicy: 'keep-running',
       }),
     });
   });

@@ -51,10 +51,10 @@ describe('mobile sidebar expansion state', () => {
         'chat-folder:drone-b:Review',
       ]),
       'repo-scope:repo:/work/a:Review',
-      'repo-scope:repo:/work/a:Archive/Review',
+      'repo-scope:repo:/work/a:Trash/Review',
     )).toEqual(new Set([
-      'repo-scope:repo:/work/a:Archive/Review',
-      'repo-scope:repo:/work/a:Archive/Review/Ready',
+      'repo-scope:repo:/work/a:Trash/Review',
+      'repo-scope:repo:/work/a:Trash/Review/Ready',
       'chat-folder:drone-a:Review',
       'chat-folder:drone-b:Review',
     ]));
@@ -62,10 +62,10 @@ describe('mobile sidebar expansion state', () => {
     expect(rewriteMobileSidebarExpandedFolderPrefix(
       new Set(['chat-folder:drone-a:Review', 'chat-folder:drone-a:Review/Ready']),
       'chat-folder:drone-a:Review',
-      'chat-folder:drone-a:Archive/Review',
+      'chat-folder:drone-a:Trash/Review',
     )).toEqual(new Set([
-      'chat-folder:drone-a:Archive/Review',
-      'chat-folder:drone-a:Archive/Review/Ready',
+      'chat-folder:drone-a:Trash/Review',
+      'chat-folder:drone-a:Trash/Review/Ready',
     ]));
   });
 

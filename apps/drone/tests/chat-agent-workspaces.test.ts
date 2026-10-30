@@ -26,7 +26,7 @@ function fixture(options: { homes?: boolean; native?: string[] } = {}) {
       available: true,
       chats: Object.entries(ids).map(([key, chatId]) => {
         const [droneId, chatName] = key.split('/');
-        return { chatId, droneId: droneId!, chatName: renamed[chatId] ?? chatName!, archived: false };
+        return { chatId, droneId: droneId!, chatName: renamed[chatId] ?? chatName!, trashed: false };
       }),
     }),
   );
@@ -355,20 +355,20 @@ describe('chat home sweeps', () => {
       () => directory,
       () => ({
         available: chats !== null,
-        chats: (chats ?? []).map((chatId, index) => ({ chatId, droneId: 'd', chatName: `c${index}`, archived: index > 0 })),
+        chats: (chats ?? []).map((chatId, index) => ({ chatId, droneId: 'd', chatName: `c${index}`, trashed: index > 0 })),
       }),
     );
     return { sweeper, directory };
   }
 
-  test('deletes the homes of chats that are gone, files and all, and keeps archived chats', async () => {
-    const { sweeper, directory } = homes(['live', 'archived']);
-    for (const id of ['live', 'archived', 'gone']) await sweeper.ensure(id);
+  test('deletes the homes of chats that are gone, files and all, and keeps trashed chats', async () => {
+    const { sweeper, directory } = homes(['live', 'trashed']);
+    for (const id of ['live', 'trashed', 'gone']) await sweeper.ensure(id);
     fs.writeFileSync(path.join(directory, 'gone', 'work.md'), 'x');
     fs.mkdirSync(path.join(directory, 'not a chat id'));
     expect(await sweeper.sweep()).toEqual(['gone']);
-    expect(fs.readdirSync(directory).sort()).toEqual(['archived', 'live', 'not a chat id']);
-    expect((await sweeper.list()).map((home) => home.chatId).sort()).toEqual(['archived', 'live']);
+    expect(fs.readdirSync(directory).sort()).toEqual(['live', 'not a chat id', 'trashed']);
+    expect((await sweeper.list()).map((home) => home.chatId).sort()).toEqual(['live', 'trashed']);
   });
 
   test('deletes nothing without the chat list, or when it is empty', async () => {

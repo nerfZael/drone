@@ -12,7 +12,7 @@ import {
 } from './hub-database';
 import { droneRootPath } from './paths';
 
-const SETTINGS_MIGRATIONS: readonly HubDatabaseMigration[] = [
+export const SETTINGS_MIGRATIONS: readonly HubDatabaseMigration[] = [
   {
     version: 1,
     name: 'canonical hub settings',
@@ -54,6 +54,29 @@ const SETTINGS_MIGRATIONS: readonly HubDatabaseMigration[] = [
         UPDATE hub_canonical_settings
         SET value_json = ?, updated_at = ?, version = version + 1
         WHERE setting_key = 'ui-preferences'
+      `).run(JSON.stringify(value), new Date().toISOString());
+    },
+  },
+  {
+    version: 4,
+    name: 'rename the archive delete mode to trash',
+    migrate(connection) {
+      const row = connection.prepare(`
+        SELECT value_json FROM hub_canonical_settings WHERE setting_key = 'delete-action'
+      `).get() as { value_json: string } | undefined;
+      if (!row) return;
+      const value = JSON.parse(row.value_json);
+      if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+      if (value.mode === 'archive') value.mode = 'trash';
+      for (const [from, to] of [['archiveRetention', 'trashRetention'], ['archiveRuntimePolicy', 'trashRuntimePolicy']]) {
+        if (!(from in value)) continue;
+        if (!(to in value)) value[to] = value[from];
+        delete value[from];
+      }
+      connection.prepare(`
+        UPDATE hub_canonical_settings
+        SET value_json = ?, updated_at = ?, version = version + 1
+        WHERE setting_key = 'delete-action'
       `).run(JSON.stringify(value), new Date().toISOString());
     },
   },

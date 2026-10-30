@@ -128,9 +128,9 @@ export function createDroneLifecycleRuntime(dependencies: DroneLifecycleRuntimeD
         updateLiveRegistry: opts.updateLiveRegistry,
       });
     } catch (error) {
-      // Archived drones were already stopped when they entered the archive and
+      // Trashed drones were already stopped when they entered the trash and
       // can legitimately have no reachable daemon at TTL cleanup time. Do not
-      // let that best-effort shutdown strand an otherwise deletable archive.
+      // let that best-effort shutdown strand an otherwise deletable trashed drone.
       if (opts.updateLiveRegistry !== false) throw error;
     }
 

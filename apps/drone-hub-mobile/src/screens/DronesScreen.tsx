@@ -587,9 +587,9 @@ export function DronesScreen({
   const [renameName, setRenameName] = React.useState('');
   const [renameError, setRenameError] = React.useState<string | null>(null);
   const [renaming, setRenaming] = React.useState(false);
-  const [deleteMode, setDeleteMode] = React.useState<'archive' | 'permanent'>('permanent');
+  const [deleteMode, setDeleteMode] = React.useState<'trash' | 'permanent'>('permanent');
   const [droneOperationById, setDroneOperationById] = React.useState<
-    Record<string, 'archiving' | 'deleting'>
+    Record<string, 'trashing' | 'deleting'>
   >({});
   const [pinningDroneIds, setPinningDroneIds] = React.useState<ReadonlySet<string>>(
     () => new Set(),
@@ -4236,13 +4236,13 @@ export function DronesScreen({
       />
       <ConfirmDialog
         visible={Boolean(deleteCandidate)}
-        title={deleteMode === 'archive' ? 'Archive drone?' : 'Delete drone?'}
+        title={deleteMode === 'trash' ? 'Trash drone?' : 'Delete drone?'}
         message={
-          deleteMode === 'archive'
-            ? `Archive “${deleteCandidate?.name ?? 'this drone'}” on ${activeTarget?.name ?? 'the selected device'}? It will leave the active list and follow the Hub’s archive retention settings.`
+          deleteMode === 'trash'
+            ? `Trash “${deleteCandidate?.name ?? 'this drone'}” on ${activeTarget?.name ?? 'the selected device'}? It will leave the active list and follow the Hub’s trash retention settings.`
             : `Permanently delete “${deleteCandidate?.name ?? 'this drone'}” from ${activeTarget?.name ?? 'the selected device'}?`
         }
-        confirmLabel={deleteMode === 'archive' ? 'Archive drone' : 'Delete drone'}
+        confirmLabel={deleteMode === 'trash' ? 'Trash drone' : 'Delete drone'}
         destructive
         busy={deleting}
         onCancel={() => setDeleteCandidate(null)}
@@ -4250,7 +4250,7 @@ export function DronesScreen({
           if (!deleteCandidate) return;
           const destinationId = targetId;
           const droneId = deleteCandidate.id;
-          const operation = deleteMode === 'archive' ? 'archiving' : 'deleting';
+          const operation = deleteMode === 'trash' ? 'trashing' : 'deleting';
           setDeleting(true);
           setError(null);
           setDroneOperationById((current) => ({ ...current, [droneId]: operation }));

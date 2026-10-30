@@ -1910,7 +1910,7 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
     {
       title: 'Search chat messages',
       description:
-        'Keyword-search visible user, assistant, and error text across active Drone Hub chats. Archived chats are excluded.',
+        'Keyword-search visible user, assistant, and error text across active Drone Hub chats. Trashed chats are excluded.',
       inputSchema: {
         query: z.string().max(500),
         repoPath: z.string().max(4096).optional(),
@@ -2967,7 +2967,7 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
             method: 'POST',
             // Stage every MCP-created chat as a draft until its requested
             // configuration has been applied. That makes rollback a hard delete
-            // even when the user's normal delete mode is archive.
+            // even when the user's normal delete mode is trash.
             body: JSON.stringify({
               name: chat,
               draft: true,
@@ -3165,7 +3165,7 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
     {
       title: 'Delete drone chat',
       description:
-        'Delete or archive a chat when another chat remains according to Drone Hub delete settings and remove its sidebar metadata.',
+        'Delete a chat, or move it to the trash, when another chat remains according to Drone Hub delete settings and remove its sidebar metadata.',
       inputSchema: { drone: z.string(), chat: z.string() },
     },
     async (args) => {
@@ -3210,13 +3210,13 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
           });
         }, context.hubServices);
       } catch (error: any) {
-        layoutWarning = `The chat was ${response?.archivedChat ? 'archived' : 'deleted'}, but its sidebar metadata could not be removed: ${error?.message ?? String(error)}`;
+        layoutWarning = `The chat was ${response?.trashedChat ? 'trashed' : 'deleted'}, but its sidebar metadata could not be removed: ${error?.message ?? String(error)}`;
       }
       return toolResult({
         ok: true,
         drone: snapshot.drone,
         chat,
-        disposition: response?.archivedChat ? 'archived' : 'deleted',
+        disposition: response?.trashedChat ? 'trashed' : 'deleted',
         raw: response,
         ...(layoutWarning ? { warning: layoutWarning } : {}),
       });

@@ -26,7 +26,7 @@ test('a chat ID in a chat route becomes the chat current name, and a name is lef
   resolveChatIdInPath(unknown, chatNameForId);
   expect(unknown.pathname).toBe(`/api/drones/drone-2/chats/${CHAT_ID}`);
 
-  const other = new URL('http://hub/api/drones/drone-1/archived-chats');
+  const other = new URL('http://hub/api/drones/drone-1/trashed-chats');
   resolveChatIdInPath(other, chatNameForId);
-  expect(other.pathname).toBe('/api/drones/drone-1/archived-chats');
+  expect(other.pathname).toBe('/api/drones/drone-1/trashed-chats');
 });

@@ -1,10 +1,10 @@
 import React from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type {
-  ArchiveRuntimePolicy,
-  ArchiveRetentionId,
-  ArchivedChatsResponse,
-  ArchivedDronesResponse,
+  TrashRuntimePolicy,
+  TrashRetentionId,
+  TrashedChatsResponse,
+  TrashedDronesResponse,
   DeleteActionSettingsResponse,
   DroneDeleteMode,
 } from './settings-types';
@@ -17,37 +17,37 @@ export type UseDeleteActionSettingsResult = ReturnType<typeof useDeleteActionSet
 
 export function useDeleteActionSettings(
   requestJson: RequestJsonFn,
-  options: { archiveEnabled?: boolean } = {},
+  options: { trashEnabled?: boolean } = {},
 ) {
   const queryClient = useQueryClient();
   const deleteSettingsKey = settingsQueryKey('delete-action');
-  const archivedDronesKey = settingsQueryKey('archive', 'drones');
-  const archivedChatsKey = settingsQueryKey('archive', 'chats');
+  const trashedDronesKey = settingsQueryKey('trash', 'drones');
+  const trashedChatsKey = settingsQueryKey('trash', 'chats');
   const deleteSettingsQuery = useSettingsQuery<DeleteActionSettingsResponse>(
     requestJson,
     deleteSettingsKey,
     '/api/settings/delete-action',
   );
-  const archivedDronesQuery = useSettingsQuery<ArchivedDronesResponse>(requestJson, archivedDronesKey, '/api/archive/drones', options.archiveEnabled ?? true);
-  const archivedChatsQuery = useSettingsQuery<ArchivedChatsResponse>(requestJson, archivedChatsKey, '/api/archive/chats', options.archiveEnabled ?? true);
+  const trashedDronesQuery = useSettingsQuery<TrashedDronesResponse>(requestJson, trashedDronesKey, '/api/trash/drones', options.trashEnabled ?? true);
+  const trashedChatsQuery = useSettingsQuery<TrashedChatsResponse>(requestJson, trashedChatsKey, '/api/trash/chats', options.trashEnabled ?? true);
   const [deleteSettingsError, setDeleteSettingsError] = React.useState<string | null>(null);
   const [deleteSettingsNotice, setDeleteSettingsNotice] = React.useState<string | null>(null);
   const [deleteModeDraft, setDeleteModeDraft] = React.useState<DroneDeleteMode>('permanent');
-  const [archiveRetentionDraft, setArchiveRetentionDraft] = React.useState<ArchiveRetentionId>('1d');
-  const [archiveRuntimePolicyDraft, setArchiveRuntimePolicyDraft] = React.useState<ArchiveRuntimePolicy>('keep-running');
+  const [trashRetentionDraft, setTrashRetentionDraft] = React.useState<TrashRetentionId>('1d');
+  const [trashRuntimePolicyDraft, setTrashRuntimePolicyDraft] = React.useState<TrashRuntimePolicy>('keep-running');
 
-  const [archivedDronesError, setArchivedDronesError] = React.useState<string | null>(null);
-  const [archivedChatsError, setArchivedChatsError] = React.useState<string | null>(null);
-  const [archiveNotice, setArchiveNotice] = React.useState<string | null>(null);
-  const [restoringArchivedById, setRestoringArchivedById] = React.useState<Record<string, boolean>>({});
-  const [deletingArchivedById, setDeletingArchivedById] = React.useState<Record<string, boolean>>({});
-  const [restoringArchivedChatByKey, setRestoringArchivedChatByKey] = React.useState<Record<string, boolean>>({});
-  const [deletingArchivedChatByKey, setDeletingArchivedChatByKey] = React.useState<Record<string, boolean>>({});
+  const [trashedDronesError, setTrashedDronesError] = React.useState<string | null>(null);
+  const [trashedChatsError, setTrashedChatsError] = React.useState<string | null>(null);
+  const [trashNotice, setTrashNotice] = React.useState<string | null>(null);
+  const [restoringTrashedById, setRestoringTrashedById] = React.useState<Record<string, boolean>>({});
+  const [deletingTrashedById, setDeletingTrashedById] = React.useState<Record<string, boolean>>({});
+  const [restoringTrashedChatByKey, setRestoringTrashedChatByKey] = React.useState<Record<string, boolean>>({});
+  const [deletingTrashedChatByKey, setDeletingTrashedChatByKey] = React.useState<Record<string, boolean>>({});
 
   const applyDeleteSettings = React.useCallback((data: DeleteActionSettingsResponse) => {
     setDeleteModeDraft(data.deleteAction.mode);
-    setArchiveRetentionDraft(data.deleteAction.archiveRetention);
-    setArchiveRuntimePolicyDraft(data.deleteAction.archiveRuntimePolicy ?? 'keep-running');
+    setTrashRetentionDraft(data.deleteAction.trashRetention);
+    setTrashRuntimePolicyDraft(data.deleteAction.trashRuntimePolicy ?? 'keep-running');
   }, []);
 
   React.useEffect(() => {
@@ -60,19 +60,19 @@ export function useDeleteActionSettings(
     if (data) applyDeleteSettings(data);
   }, [applyDeleteSettings, deleteSettingsQuery.refetch]);
 
-  const loadArchivedDrones = React.useCallback(async () => {
-    setArchivedDronesError(null);
-    await archivedDronesQuery.refetch();
-  }, [archivedDronesQuery.refetch]);
+  const loadTrashedDrones = React.useCallback(async () => {
+    setTrashedDronesError(null);
+    await trashedDronesQuery.refetch();
+  }, [trashedDronesQuery.refetch]);
 
-  const loadArchivedChats = React.useCallback(async () => {
-    setArchivedChatsError(null);
-    await archivedChatsQuery.refetch();
-  }, [archivedChatsQuery.refetch]);
+  const loadTrashedChats = React.useCallback(async () => {
+    setTrashedChatsError(null);
+    await trashedChatsQuery.refetch();
+  }, [trashedChatsQuery.refetch]);
 
   const saveMutation = useSettingsPostMutation<
     DeleteActionSettingsResponse,
-    { mode: DroneDeleteMode; archiveRetention: ArchiveRetentionId; archiveRuntimePolicy: ArchiveRuntimePolicy }
+    { mode: DroneDeleteMode; trashRetention: TrashRetentionId; trashRuntimePolicy: TrashRuntimePolicy }
   >(requestJson, '/api/settings/delete-action');
 
   const saveDeleteSettings = React.useCallback(async () => {
@@ -81,40 +81,40 @@ export function useDeleteActionSettings(
     try {
       const data = await saveMutation.mutateAsync({
         mode: deleteModeDraft,
-        archiveRetention: archiveRetentionDraft,
-        archiveRuntimePolicy: archiveRuntimePolicyDraft,
+        trashRetention: trashRetentionDraft,
+        trashRuntimePolicy: trashRuntimePolicyDraft,
       });
       queryClient.setQueryData(deleteSettingsKey, data);
       applyDeleteSettings(data);
       setDeleteSettingsNotice(
-        data.deleteAction.mode === 'archive'
-          ? `Trash now archives drones and chats (${data.deleteAction.archiveRuntimePolicy === 'stop' ? 'stop drones on archive' : 'keep archived drones running'}). Auto-delete after ${data.deleteAction.archiveRetention}.`
-          : 'Trash now permanently deletes drones and chats.',
+        data.deleteAction.mode === 'trash'
+          ? `Delete now moves drones and chats to the trash (${data.deleteAction.trashRuntimePolicy === 'stop' ? 'trashed drones stop' : 'trashed drones keep running'}). Permanently deleted after ${data.deleteAction.trashRetention}.`
+          : 'Delete now permanently deletes drones and chats.',
       );
     } catch (error) {
       setDeleteSettingsError(settingsErrorMessage(error));
     }
-  }, [applyDeleteSettings, archiveRetentionDraft, archiveRuntimePolicyDraft, deleteModeDraft, deleteSettingsKey, queryClient, saveMutation]);
+  }, [applyDeleteSettings, trashRetentionDraft, trashRuntimePolicyDraft, deleteModeDraft, deleteSettingsKey, queryClient, saveMutation]);
 
-  const restoreArchivedDrone = React.useCallback(
+  const restoreTrashedDrone = React.useCallback(
     async (droneIdRaw: string) => {
       const droneId = String(droneIdRaw ?? '').trim();
       if (!droneId) return;
-      if (restoringArchivedById[droneId] || deletingArchivedById[droneId]) return;
-      setRestoringArchivedById((prev) => ({ ...prev, [droneId]: true }));
-      setArchiveNotice(null);
-      setArchivedDronesError(null);
+      if (restoringTrashedById[droneId] || deletingTrashedById[droneId]) return;
+      setRestoringTrashedById((prev) => ({ ...prev, [droneId]: true }));
+      setTrashNotice(null);
+      setTrashedDronesError(null);
       try {
-        await requestJson(`/api/archive/drones/${encodeURIComponent(droneId)}/restore`, {
+        await requestJson(`/api/trash/drones/${encodeURIComponent(droneId)}/restore`, {
           method: 'POST',
         });
-        setArchiveNotice('Drone restored from archive.');
-        await loadArchivedDrones();
-        await loadArchivedChats();
+        setTrashNotice('Drone restored from trash.');
+        await loadTrashedDrones();
+        await loadTrashedChats();
       } catch (e: any) {
-        setArchivedDronesError(e?.message ?? String(e));
+        setTrashedDronesError(e?.message ?? String(e));
       } finally {
-        setRestoringArchivedById((prev) => {
+        setRestoringTrashedById((prev) => {
           if (!prev[droneId]) return prev;
           const next = { ...prev };
           delete next[droneId];
@@ -122,30 +122,30 @@ export function useDeleteActionSettings(
         });
       }
     },
-    [deletingArchivedById, loadArchivedChats, loadArchivedDrones, requestJson, restoringArchivedById],
+    [deletingTrashedById, loadTrashedChats, loadTrashedDrones, requestJson, restoringTrashedById],
   );
 
-  const permanentlyDeleteArchivedDrone = React.useCallback(
+  const permanentlyDeleteTrashedDrone = React.useCallback(
     async (droneIdRaw: string) => {
       const droneId = String(droneIdRaw ?? '').trim();
       if (!droneId) return;
-      if (deletingArchivedById[droneId] || restoringArchivedById[droneId]) return;
-      const ok = await confirmDeleteDialog('Permanently delete this archived drone now?', 'This removes the container and cannot be undone.', 'Delete permanently');
+      if (deletingTrashedById[droneId] || restoringTrashedById[droneId]) return;
+      const ok = await confirmDeleteDialog('Permanently delete this trashed drone now?', 'This removes the container and cannot be undone.', 'Delete permanently');
       if (!ok) return;
-      setDeletingArchivedById((prev) => ({ ...prev, [droneId]: true }));
-      setArchiveNotice(null);
-      setArchivedDronesError(null);
+      setDeletingTrashedById((prev) => ({ ...prev, [droneId]: true }));
+      setTrashNotice(null);
+      setTrashedDronesError(null);
       try {
-        await requestJson(`/api/archive/drones/${encodeURIComponent(droneId)}`, {
+        await requestJson(`/api/trash/drones/${encodeURIComponent(droneId)}`, {
           method: 'DELETE',
         });
-        setArchiveNotice('Archived drone permanently deleted.');
-        await loadArchivedDrones();
-        await loadArchivedChats();
+        setTrashNotice('Trashed drone permanently deleted.');
+        await loadTrashedDrones();
+        await loadTrashedChats();
       } catch (e: any) {
-        setArchivedDronesError(e?.message ?? String(e));
+        setTrashedDronesError(e?.message ?? String(e));
       } finally {
-        setDeletingArchivedById((prev) => {
+        setDeletingTrashedById((prev) => {
           if (!prev[droneId]) return prev;
           const next = { ...prev };
           delete next[droneId];
@@ -153,41 +153,41 @@ export function useDeleteActionSettings(
         });
       }
     },
-    [deletingArchivedById, loadArchivedChats, loadArchivedDrones, requestJson, restoringArchivedById],
+    [deletingTrashedById, loadTrashedChats, loadTrashedDrones, requestJson, restoringTrashedById],
   );
 
-  const archivedChatKey = React.useCallback((droneIdRaw: string, chatNameRaw: string): string => {
+  const trashedChatKey = React.useCallback((droneIdRaw: string, chatNameRaw: string): string => {
     const droneId = String(droneIdRaw ?? '').trim();
     const chatName = String(chatNameRaw ?? '').trim();
     return droneId && chatName ? `${droneId}\u0000${chatName}` : '';
   }, []);
 
-  const restoreArchivedChat = React.useCallback(
+  const restoreTrashedChat = React.useCallback(
     async (droneIdRaw: string, chatNameRaw: string) => {
       const droneId = String(droneIdRaw ?? '').trim();
       const chatName = String(chatNameRaw ?? '').trim();
-      const key = archivedChatKey(droneId, chatName);
+      const key = trashedChatKey(droneId, chatName);
       if (!key) return;
-      if (restoringArchivedChatByKey[key] || deletingArchivedChatByKey[key]) return;
-      setRestoringArchivedChatByKey((prev) => ({ ...prev, [key]: true }));
-      setArchiveNotice(null);
-      setArchivedChatsError(null);
+      if (restoringTrashedChatByKey[key] || deletingTrashedChatByKey[key]) return;
+      setRestoringTrashedChatByKey((prev) => ({ ...prev, [key]: true }));
+      setTrashNotice(null);
+      setTrashedChatsError(null);
       try {
         const data = await requestJson<{ chat?: string; renamed?: boolean }>(
-          `/api/archive/drones/${encodeURIComponent(droneId)}/chats/${encodeURIComponent(chatName)}/restore`,
+          `/api/trash/drones/${encodeURIComponent(droneId)}/chats/${encodeURIComponent(chatName)}/restore`,
           { method: 'POST' },
         );
         const restoredChat = String(data?.chat ?? chatName).trim() || chatName;
-        setArchiveNotice(
+        setTrashNotice(
           data?.renamed
             ? `Chat restored as "${restoredChat}" on ${droneId}.`
             : `Chat "${restoredChat}" restored on ${droneId}.`,
         );
-        await loadArchivedChats();
+        await loadTrashedChats();
       } catch (e: any) {
-        setArchivedChatsError(e?.message ?? String(e));
+        setTrashedChatsError(e?.message ?? String(e));
       } finally {
-        setRestoringArchivedChatByKey((prev) => {
+        setRestoringTrashedChatByKey((prev) => {
           if (!prev[key]) return prev;
           const next = { ...prev };
           delete next[key];
@@ -195,31 +195,31 @@ export function useDeleteActionSettings(
         });
       }
     },
-    [archivedChatKey, deletingArchivedChatByKey, loadArchivedChats, requestJson, restoringArchivedChatByKey],
+    [trashedChatKey, deletingTrashedChatByKey, loadTrashedChats, requestJson, restoringTrashedChatByKey],
   );
 
-  const permanentlyDeleteArchivedChat = React.useCallback(
+  const permanentlyDeleteTrashedChat = React.useCallback(
     async (droneIdRaw: string, chatNameRaw: string) => {
       const droneId = String(droneIdRaw ?? '').trim();
       const chatName = String(chatNameRaw ?? '').trim();
-      const key = archivedChatKey(droneId, chatName);
+      const key = trashedChatKey(droneId, chatName);
       if (!key) return;
-      if (deletingArchivedChatByKey[key] || restoringArchivedChatByKey[key]) return;
-      const ok = await confirmDeleteDialog(`Permanently delete archived chat "${chatName}" from "${droneId}" now?`, 'This cannot be undone.', 'Delete permanently');
+      if (deletingTrashedChatByKey[key] || restoringTrashedChatByKey[key]) return;
+      const ok = await confirmDeleteDialog(`Permanently delete trashed chat "${chatName}" from "${droneId}" now?`, 'This cannot be undone.', 'Delete permanently');
       if (!ok) return;
-      setDeletingArchivedChatByKey((prev) => ({ ...prev, [key]: true }));
-      setArchiveNotice(null);
-      setArchivedChatsError(null);
+      setDeletingTrashedChatByKey((prev) => ({ ...prev, [key]: true }));
+      setTrashNotice(null);
+      setTrashedChatsError(null);
       try {
-        await requestJson(`/api/archive/drones/${encodeURIComponent(droneId)}/chats/${encodeURIComponent(chatName)}`, {
+        await requestJson(`/api/trash/drones/${encodeURIComponent(droneId)}/chats/${encodeURIComponent(chatName)}`, {
           method: 'DELETE',
         });
-        setArchiveNotice(`Archived chat "${chatName}" permanently deleted.`);
-        await loadArchivedChats();
+        setTrashNotice(`Trashed chat "${chatName}" permanently deleted.`);
+        await loadTrashedChats();
       } catch (e: any) {
-        setArchivedChatsError(e?.message ?? String(e));
+        setTrashedChatsError(e?.message ?? String(e));
       } finally {
-        setDeletingArchivedChatByKey((prev) => {
+        setDeletingTrashedChatByKey((prev) => {
           if (!prev[key]) return prev;
           const next = { ...prev };
           delete next[key];
@@ -227,7 +227,7 @@ export function useDeleteActionSettings(
         });
       }
     },
-    [archivedChatKey, deletingArchivedChatByKey, loadArchivedChats, requestJson, restoringArchivedChatByKey],
+    [trashedChatKey, deletingTrashedChatByKey, loadTrashedChats, requestJson, restoringTrashedChatByKey],
   );
 
   return {
@@ -236,30 +236,30 @@ export function useDeleteActionSettings(
     deleteSettingsError: settingsQueryError(deleteSettingsError, false, deleteSettingsQuery),
     deleteSettingsNotice,
     deleteModeDraft,
-    archiveRetentionDraft,
-    archiveRuntimePolicyDraft,
+    trashRetentionDraft,
+    trashRuntimePolicyDraft,
     savingDeleteSettings: saveMutation.isPending,
-    archivedDrones: archivedDronesQuery.data ?? null,
-    archivedDronesLoading: archivedDronesQuery.isFetching,
-    archivedDronesError: settingsQueryError(archivedDronesError, false, archivedDronesQuery),
-    archivedChats: archivedChatsQuery.data ?? null,
-    archivedChatsLoading: archivedChatsQuery.isFetching,
-    archivedChatsError: settingsQueryError(archivedChatsError, false, archivedChatsQuery),
-    archiveNotice,
-    restoringArchivedById,
-    deletingArchivedById,
-    restoringArchivedChatByKey,
-    deletingArchivedChatByKey,
+    trashedDrones: trashedDronesQuery.data ?? null,
+    trashedDronesLoading: trashedDronesQuery.isFetching,
+    trashedDronesError: settingsQueryError(trashedDronesError, false, trashedDronesQuery),
+    trashedChats: trashedChatsQuery.data ?? null,
+    trashedChatsLoading: trashedChatsQuery.isFetching,
+    trashedChatsError: settingsQueryError(trashedChatsError, false, trashedChatsQuery),
+    trashNotice,
+    restoringTrashedById,
+    deletingTrashedById,
+    restoringTrashedChatByKey,
+    deletingTrashedChatByKey,
     setDeleteModeDraft,
-    setArchiveRetentionDraft,
-    setArchiveRuntimePolicyDraft,
+    setTrashRetentionDraft,
+    setTrashRuntimePolicyDraft,
     loadDeleteSettings,
-    loadArchivedDrones,
-    loadArchivedChats,
+    loadTrashedDrones,
+    loadTrashedChats,
     saveDeleteSettings,
-    restoreArchivedDrone,
-    permanentlyDeleteArchivedDrone,
-    restoreArchivedChat,
-    permanentlyDeleteArchivedChat,
+    restoreTrashedDrone,
+    permanentlyDeleteTrashedDrone,
+    restoreTrashedChat,
+    permanentlyDeleteTrashedChat,
   };
 }

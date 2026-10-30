@@ -12,7 +12,7 @@ import { deleteDroneWorkflowRecords } from './workflows/workflow-store';
 
 export async function permanentlyDeleteCanonicalDrone(opts: {
   droneId: string;
-  lifecycleState: 'real' | 'archived';
+  lifecycleState: 'real' | 'trashed';
 }): Promise<PermanentDroneChatCleanupResult> {
   const transcriptStore = getTranscriptStore();
   await getCanonicalDroneLifecycle(opts.droneId);
@@ -32,9 +32,9 @@ export async function permanentlyDeleteCanonicalDrone(opts: {
           alreadyDeleted: false,
           activeChatsDeleted: 0,
           turnsDeleted: 0,
-          archivedChatsDeleted: 0,
+          trashedChatsDeleted: 0,
           chatTombstonesDeleted: 0,
-          archivedChatTombstonesDeleted: 0,
+          trashedChatTombstonesDeleted: 0,
           promptsDeleted: 0,
         };
   }

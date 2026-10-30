@@ -12,19 +12,19 @@ const { getPromptQueueRepository } = require('../../dist/host/prompt-queue-repos
 const { resetDroneRootDirForTests } = require('../../dist/host/paths.js');
 const {
   applyChatReconciliationInStore,
-  archiveChatInStore,
+  trashChatInStore,
   createChatInStore,
-  deleteArchivedChatFromStore,
+  deleteTrashedChatFromStore,
   deleteActiveChatFromStore,
   deleteChatFromStore,
-  importArchivedChatsFromRegistry,
+  importTrashedChatsFromRegistry,
   importDroneChatsFromRegistry,
-  listArchivedChatMetadataFromStore,
-  listArchivedChatsFromStore,
+  listTrashedChatMetadataFromStore,
+  listTrashedChatsFromStore,
   listChatReadStatesForDronesFromStore,
   listChatReadStatesFromStore,
   listChatsFromStore,
-  listExpiredArchivedChatsFromStore,
+  listExpiredTrashedChatsFromStore,
   markChatReadInStore,
   markChatUnreadInStore,
   patchChatMetadataInStore,
@@ -35,7 +35,7 @@ const {
   readTranscriptTurnsByIdsFromStore,
   readTranscriptTurnsFromStore,
   renameChatInStore,
-  restoreArchivedChatInStore,
+  restoreTrashedChatInStore,
   rollbackTranscriptToTurnInStore,
   upsertChatInStore,
   upsertTranscriptTurnInStore,
@@ -135,7 +135,7 @@ describe('canonical chat and transcript repository', () => {
       requireHubDatabase().read((connection) =>
         connection.prepare("SELECT COUNT(*) AS count FROM hub_schema_migrations WHERE scope = 'chats'").get().count,
       ),
-      15,
+      16,
     );
     assert.ok(
       requireHubDatabase().read((connection) =>
@@ -309,14 +309,14 @@ describe('canonical chat and transcript repository', () => {
     assert.equal(chat.turns[0].agentSuggestion, undefined);
     assert.equal(chat.turns[0].automation, undefined);
 
-    await importArchivedChatsFromRegistry({
+    await importTrashedChatsFromRegistry({
       droneId: 'drone-1',
-      archivedChats: {
-        archived: {
-          ...legacyChat('archived legacy state'),
-          archivedAt: '2026-01-01T00:00:00.000Z',
+      trashedChats: {
+        trashed: {
+          ...legacyChat('trashed legacy state'),
+          trashedAt: '2026-01-01T00:00:00.000Z',
           deleteAt: '2026-01-02T00:00:00.000Z',
-          archiveRetention: '1d',
+          trashRetention: '1d',
           pendingPrompts: [{
             id: 'queued',
             at: '2026-01-01T00:03:00.000Z',
@@ -328,9 +328,9 @@ describe('canonical chat and transcript repository', () => {
         },
       },
     });
-    const archived = listArchivedChatsFromStore({ droneId: 'drone-1' }).archivedChats[0].chat;
-    assert.equal(archived.pendingPrompts[0].automation, undefined);
-    assert.equal(archived.pendingPrompts[0].blockedByAutomation, undefined);
+    const trashed = listTrashedChatsFromStore({ droneId: 'drone-1' }).trashedChats[0].chat;
+    assert.equal(trashed.pendingPrompts[0].automation, undefined);
+    assert.equal(trashed.pendingPrompts[0].blockedByAutomation, undefined);
   });
 
   test('cleanup projection keeps chat identities and snapshots without deserializing activity detail', async () => {
@@ -355,22 +355,22 @@ describe('canonical chat and transcript repository', () => {
         }]),
       },
     });
-    await importArchivedChatsFromRegistry({
+    await importTrashedChatsFromRegistry({
       droneId: 'drone-1',
-      archivedChats: {
+      trashedChats: {
         old: {
-          ...legacyChat('archived', [{
-            id: 'archived-turn',
+          ...legacyChat('trashed', [{
+            id: 'trashed-turn',
             at: '2026-01-01T00:01:00.000Z',
-            prompt: 'archived',
+            prompt: 'trashed',
             ok: true,
             output: 'done',
             activity,
-            dockerSnapshot: { imageRef: 'snapshot:archived' },
+            dockerSnapshot: { imageRef: 'snapshot:trashed' },
           }]),
-          archivedAt: '2026-01-01T00:00:00.000Z',
+          trashedAt: '2026-01-01T00:00:00.000Z',
           deleteAt: '2026-01-02T00:00:00.000Z',
-          archiveRetention: '1d',
+          trashRetention: '1d',
         },
       },
     });
@@ -378,9 +378,9 @@ describe('canonical chat and transcript repository', () => {
     const projected = readDroneChatCleanupProjectionFromStore({ droneId: 'drone-1' });
 
     assert.equal(projected.chats.default.title, 'active');
-    assert.equal(projected.archivedChats.old.title, 'archived');
+    assert.equal(projected.trashedChats.old.title, 'trashed');
     assert.equal(projected.chats.default.turns[0].dockerSnapshot.imageRef, 'snapshot:active');
-    assert.equal(projected.archivedChats.old.turns[0].dockerSnapshot.imageRef, 'snapshot:archived');
+    assert.equal(projected.trashedChats.old.turns[0].dockerSnapshot.imageRef, 'snapshot:trashed');
     assert.equal(JSON.stringify(projected).includes('large-activity-sentinel'), false);
   });
 
@@ -493,106 +493,106 @@ describe('canonical chat and transcript repository', () => {
     assert.equal(alreadyUnread.readThroughRevision, manuallyUnread.readThroughRevision);
   });
 
-  test('backfills archived chats once and tombstones prevent stale archive resurrection', async () => {
-    tempDataDir('archived-backfill');
-    const archived = {
+  test('backfills trashed chats once and tombstones prevent stale trash resurrection', async () => {
+    tempDataDir('trashed-backfill');
+    const trashed = {
       review: {
-        ...legacyChat('first archive'),
-        archivedAt: '2026-02-01T00:00:00.000Z',
+        ...legacyChat('first trash'),
+        trashedAt: '2026-02-01T00:00:00.000Z',
         deleteAt: '2026-02-02T00:00:00.000Z',
-        archiveRetention: '1d',
+        trashRetention: '1d',
       },
     };
-    await importArchivedChatsFromRegistry({ droneId: 'drone-1', archivedChats: archived });
-    await importArchivedChatsFromRegistry({
+    await importTrashedChatsFromRegistry({ droneId: 'drone-1', trashedChats: trashed });
+    await importTrashedChatsFromRegistry({
       droneId: 'drone-1',
-      archivedChats: { review: { ...archived.review, title: 'stale replacement' } },
+      trashedChats: { review: { ...trashed.review, title: 'stale replacement' } },
     });
-    assert.equal(listArchivedChatsFromStore({ droneId: 'drone-1' }).archivedChats.length, 1);
-    assert.equal(listArchivedChatsFromStore({ droneId: 'drone-1' }).archivedChats[0].chat.title, 'first archive');
+    assert.equal(listTrashedChatsFromStore({ droneId: 'drone-1' }).trashedChats.length, 1);
+    assert.equal(listTrashedChatsFromStore({ droneId: 'drone-1' }).trashedChats[0].chat.title, 'first trash');
 
-    const deleted = await deleteArchivedChatFromStore({ droneId: 'drone-1', archivedChatName: 'review' });
+    const deleted = await deleteTrashedChatFromStore({ droneId: 'drone-1', trashedChatName: 'review' });
     assert.equal(deleted.deleted, true);
-    await importArchivedChatsFromRegistry({ droneId: 'drone-1', archivedChats: archived });
-    assert.deepEqual(listArchivedChatsFromStore({ droneId: 'drone-1' }).archivedChats, []);
+    await importTrashedChatsFromRegistry({ droneId: 'drone-1', trashedChats: trashed });
+    assert.deepEqual(listTrashedChatsFromStore({ droneId: 'drone-1' }).trashedChats, []);
   });
 
-  test('lists archive metadata and expiry keys without returning stored chat content', async () => {
-    tempDataDir('archived-metadata');
-    const largeContent = 'archive-content-sentinel'.repeat(250_000);
-    await importArchivedChatsFromRegistry({
+  test('lists trash metadata and expiry keys without returning stored chat content', async () => {
+    tempDataDir('trashed-metadata');
+    const largeContent = 'trash-content-sentinel'.repeat(250_000);
+    await importTrashedChatsFromRegistry({
       droneId: 'drone-1',
-      archivedChats: {
+      trashedChats: {
         expired: {
-          ...legacyChat('expired archive'),
+          ...legacyChat('expired trash'),
           largeContent,
-          archivedAt: '2026-02-01T00:00:00.000Z',
+          trashedAt: '2026-02-01T00:00:00.000Z',
           deleteAt: '2026-02-02T00:00:00.000Z',
-          archiveRetention: '1d',
+          trashRetention: '1d',
         },
         retained: {
-          ...legacyChat('retained archive'),
+          ...legacyChat('retained trash'),
           largeContent,
-          archivedAt: '2026-02-03T00:00:00.000Z',
+          trashedAt: '2026-02-03T00:00:00.000Z',
           deleteAt: '2026-02-10T00:00:00.000Z',
-          archiveRetention: '1w',
+          trashRetention: '1w',
         },
       },
     });
-    await importArchivedChatsFromRegistry({
+    await importTrashedChatsFromRegistry({
       droneId: 'drone-2',
-      archivedChats: {
+      trashedChats: {
         other: {
-          ...legacyChat('other archive'),
-          archivedAt: '2026-02-01T00:00:00.000Z',
+          ...legacyChat('other trash'),
+          trashedAt: '2026-02-01T00:00:00.000Z',
           deleteAt: '2026-02-02T00:00:00.000Z',
-          archiveRetention: '1d',
+          trashRetention: '1d',
         },
       },
     });
 
-    const metadata = listArchivedChatMetadataFromStore({
+    const metadata = listTrashedChatMetadataFromStore({
       droneId: 'drone-1',
       includeStoredContentBytes: true,
     });
     assert.equal(metadata.available, true);
-    assert.deepEqual(metadata.archivedChats.map((chat) => chat.chatName), ['retained', 'expired']);
-    assert.equal('chat' in metadata.archivedChats[0], false);
-    assert.ok(metadata.archivedChats[0].storedContentBytes > Buffer.byteLength(largeContent));
+    assert.deepEqual(metadata.trashedChats.map((chat) => chat.chatName), ['retained', 'expired']);
+    assert.equal('chat' in metadata.trashedChats[0], false);
+    assert.ok(metadata.trashedChats[0].storedContentBytes > Buffer.byteLength(largeContent));
 
-    const expired = listExpiredArchivedChatsFromStore({
+    const expired = listExpiredTrashedChatsFromStore({
       deleteAtOrBefore: '2026-02-05T00:00:00.000Z',
     });
-    assert.deepEqual(expired.archivedChats, [
+    assert.deepEqual(expired.trashedChats, [
       { droneId: 'drone-1', chatName: 'expired' },
       { droneId: 'drone-2', chatName: 'other' },
     ]);
     const expiryPlan = requireHubDatabase().read((connection) =>
       connection.prepare(`EXPLAIN QUERY PLAN SELECT drone_id, chat_name
-        FROM canonical_archived_chats WHERE delete_at <= ?
+        FROM canonical_trashed_chats WHERE delete_at <= ?
         ORDER BY delete_at, drone_id, chat_name`).all('2026-02-05T00:00:00.000Z'),
     );
     assert.match(
       expiryPlan.map((step) => String(step.detail ?? '')).join('\n'),
-      /idx_canonical_archived_chats_expiry/,
+      /idx_canonical_trashed_chats_expiry/,
     );
   });
 
-  test('lists metadata for a 128 MiB archived chat under a 64 MiB JavaScript heap limit', async () => {
-    const dataDir = tempDataDir('archived-metadata-bounded-heap');
-    await importArchivedChatsFromRegistry({
+  test('lists metadata for a 128 MiB trashed chat under a 64 MiB JavaScript heap limit', async () => {
+    const dataDir = tempDataDir('trashed-metadata-bounded-heap');
+    await importTrashedChatsFromRegistry({
       droneId: 'drone-1',
-      archivedChats: {
+      trashedChats: {
         large: {
-          ...legacyChat('large archive'),
-          archivedAt: '2026-02-01T00:00:00.000Z',
+          ...legacyChat('large trash'),
+          trashedAt: '2026-02-01T00:00:00.000Z',
           deleteAt: '2026-02-02T00:00:00.000Z',
-          archiveRetention: '1d',
+          trashRetention: '1d',
         },
       },
     });
-    await requireHubDatabase().writeTransaction('expand archived chat fixture', (connection) => {
-      connection.prepare(`UPDATE canonical_archived_chats
+    await requireHubDatabase().writeTransaction('expand trashed chat fixture', (connection) => {
+      connection.prepare(`UPDATE canonical_trashed_chats
         SET chat_json = CAST(zeroblob(?) AS TEXT)
       WHERE drone_id = ? AND chat_name = ?`).run(128 * 1024 * 1024, 'drone-1', 'large');
     });
@@ -625,7 +625,7 @@ describe('canonical chat and transcript repository', () => {
     const script = `const fs=require('node:fs');const store=require(${JSON.stringify(transcriptStorePath)});` +
       `const summaries=require(${JSON.stringify(summaryRegistryPath)});` +
       `const groups=require(${JSON.stringify(listGroupsPath)});` +
-      `(async()=>{const metadata=store.listArchivedChatMetadataFromStore({droneId:'drone-1'});` +
+      `(async()=>{const metadata=store.listTrashedChatMetadataFromStore({droneId:'drone-1'});` +
       `const summary=await summaries.loadDroneSummaryRegistry();` +
       `const groupList=await groups.listGroups();` +
       `fs.writeFileSync(${JSON.stringify(resultPath)},JSON.stringify({metadata,summary,groupList}));})()` +
@@ -641,73 +641,73 @@ describe('canonical chat and transcript repository', () => {
 
     assert.equal(child.status, 0, child.stderr);
     const result = JSON.parse(fs.readFileSync(resultPath, 'utf8'));
-    assert.equal(result.metadata.archivedChats.length, 1);
-    assert.equal(result.metadata.archivedChats[0].chatName, 'large');
-    assert.equal(result.metadata.archivedChats[0].storedContentBytes, null);
-    assert.equal('chat' in result.metadata.archivedChats[0], false);
+    assert.equal(result.metadata.trashedChats.length, 1);
+    assert.equal(result.metadata.trashedChats[0].chatName, 'large');
+    assert.equal(result.metadata.trashedChats[0].storedContentBytes, null);
+    assert.equal('chat' in result.metadata.trashedChats[0], false);
     assert.equal(result.summary.drones['drone-1'].name, 'Drone 1');
-    assert.equal('archivedChats' in result.summary.drones['drone-1'], false);
+    assert.equal('trashedChats' in result.summary.drones['drone-1'], false);
     assert.equal(result.groupList.groups[0].id, 'group-1');
     assert.equal(result.groupList.groups[0].droneCount, 1);
   });
 
-  test('atomically archives, restores with collision allocation, and deletes canonical chats', async () => {
-    tempDataDir('archive-commands');
+  test('atomically trashes, restores with collision allocation, and deletes canonical chats', async () => {
+    tempDataDir('trash-commands');
     const review = legacyChat('review', [
       { id: 'turn-1', at: '2026-01-01T00:01:00.000Z', prompt: 'inspect', ok: true, output: 'done' },
     ]);
     await upsertChatInStore({ droneId: 'drone-1', chatName: 'default', chatEntry: legacyChat('default') });
     await upsertChatInStore({ droneId: 'drone-1', chatName: 'review', chatEntry: review });
 
-    const archived = await archiveChatInStore({
+    const trashed = await trashChatInStore({
       droneId: 'drone-1',
       chatName: 'review',
-      archivedAt: '2026-02-01T00:00:00.000Z',
+      trashedAt: '2026-02-01T00:00:00.000Z',
       deleteAt: '2026-02-02T00:00:00.000Z',
-      archiveRetention: '1d',
+      trashRetention: '1d',
     });
-    assert.equal(archived.archived, true);
+    assert.equal(trashed.trashed, true);
     assert.equal(readChatFromStore({ droneId: 'drone-1', chatName: 'review' }).chat, null);
-    assert.deepEqual(archived.archivedChat.chat.turns.map((turn) => turn.id), ['turn-1']);
+    assert.deepEqual(trashed.trashedChat.chat.turns.map((turn) => turn.id), ['turn-1']);
 
     await importDroneChatsFromRegistry({ droneId: 'drone-1', chats: { review: legacyChat('stale active') } });
     assert.equal(readChatFromStore({ droneId: 'drone-1', chatName: 'review' }).chat, null);
     await upsertChatInStore({ droneId: 'drone-1', chatName: 'review', chatEntry: legacyChat('new active') });
 
-    const restored = await restoreArchivedChatInStore({
+    const restored = await restoreTrashedChatInStore({
       droneId: 'drone-1',
-      archivedChatName: 'review',
+      trashedChatName: 'review',
       maxChatNameLength: 64,
     });
     assert.equal(restored.restored, true);
     assert.equal(restored.chatName, 'review (2)');
     assert.deepEqual(readChatFromStore({ droneId: 'drone-1', chatName: 'review (2)' }).chat.turns.map((turn) => turn.id), ['turn-1']);
-    assert.deepEqual(listArchivedChatsFromStore({ droneId: 'drone-1' }).archivedChats, []);
+    assert.deepEqual(listTrashedChatsFromStore({ droneId: 'drone-1' }).trashedChats, []);
 
-    await importArchivedChatsFromRegistry({
+    await importTrashedChatsFromRegistry({
       droneId: 'drone-1',
-      archivedChats: {
+      trashedChats: {
         review: {
           ...review,
-          archivedAt: '2026-02-01T00:00:00.000Z',
+          trashedAt: '2026-02-01T00:00:00.000Z',
           deleteAt: '2026-02-02T00:00:00.000Z',
-          archiveRetention: '1d',
+          trashRetention: '1d',
         },
       },
     });
-    assert.deepEqual(listArchivedChatsFromStore({ droneId: 'drone-1' }).archivedChats, []);
+    assert.deepEqual(listTrashedChatsFromStore({ droneId: 'drone-1' }).trashedChats, []);
 
-    await archiveChatInStore({
+    await trashChatInStore({
       droneId: 'drone-1',
       chatName: 'review (2)',
-      archivedAt: '2026-02-03T00:00:00.000Z',
+      trashedAt: '2026-02-03T00:00:00.000Z',
       deleteAt: '2026-02-04T00:00:00.000Z',
-      archiveRetention: '1d',
+      trashRetention: '1d',
     });
-    const deleted = await deleteArchivedChatFromStore({ droneId: 'drone-1', archivedChatName: 'review (2)' });
+    const deleted = await deleteTrashedChatFromStore({ droneId: 'drone-1', trashedChatName: 'review (2)' });
     assert.equal(deleted.deleted, true);
-    assert.deepEqual(deleted.archivedChat.chat.turns.map((turn) => turn.id), ['turn-1']);
-    assert.deepEqual(listArchivedChatsFromStore({ droneId: 'drone-1' }).archivedChats, []);
+    assert.deepEqual(deleted.trashedChat.chat.turns.map((turn) => turn.id), ['turn-1']);
+    assert.deepEqual(listTrashedChatsFromStore({ droneId: 'drone-1' }).trashedChats, []);
   });
 
   test('rejects a prompt ID already used by another chat in the same drone', async () => {
@@ -727,8 +727,8 @@ describe('canonical chat and transcript repository', () => {
     assert.equal((await prompts.enqueue({ droneId: 'drone-2', chatName: 'Units', prompt })).inserted, true);
   });
 
-  test('recreating an archived chat name does not inherit its prompt queue history', async () => {
-    tempDataDir('archive-name-reuse');
+  test('recreating an trashed chat name does not inherit its prompt queue history', async () => {
+    tempDataDir('trash-name-reuse');
     await upsertChatInStore({ droneId: 'drone-1', chatName: 'default', chatEntry: legacyChat('default') });
     await upsertChatInStore({ droneId: 'drone-1', chatName: 'review', chatEntry: legacyChat('review') });
     const prompts = getPromptQueueRepository();
@@ -743,14 +743,14 @@ describe('canonical chat and transcript repository', () => {
       },
     });
 
-    const archived = await archiveChatInStore({
+    const trashed = await trashChatInStore({
       droneId: 'drone-1',
       chatName: 'review',
-      archivedAt: '2026-02-01T00:00:00.000Z',
+      trashedAt: '2026-02-01T00:00:00.000Z',
       deleteAt: '2026-02-02T00:00:00.000Z',
-      archiveRetention: '1d',
+      trashRetention: '1d',
     });
-    assert.deepEqual(archived.archivedChat.chat.pendingPrompts.map((prompt) => prompt.id), ['old-prompt']);
+    assert.deepEqual(trashed.trashedChat.chat.pendingPrompts.map((prompt) => prompt.id), ['old-prompt']);
 
     const created = await createChatInStore({
       droneId: 'drone-1',
@@ -767,7 +767,7 @@ describe('canonical chat and transcript repository', () => {
     assert.deepEqual(created.chat.pendingPrompts, []);
     assert.equal(prompts.get({ droneId: 'drone-1', chatName: 'review', promptId: 'old-prompt' }), null);
     assert.deepEqual(
-      listArchivedChatsFromStore({ droneId: 'drone-1' }).archivedChats[0].chat.pendingPrompts.map((prompt) => prompt.id),
+      listTrashedChatsFromStore({ droneId: 'drone-1' }).trashedChats[0].chat.pendingPrompts.map((prompt) => prompt.id),
       ['old-prompt'],
     );
   });
@@ -853,17 +853,17 @@ describe('canonical chat and transcript repository', () => {
     assert.deepEqual(listChatsFromStore({ droneId: 'drone-2' }).chats, []);
   });
 
-  test('keeps a sole default chat and archives it when another chat survives', async () => {
+  test('keeps a sole default chat and trashes it when another chat survives', async () => {
     tempDataDir('default-deletion');
     await upsertChatInStore({ droneId: 'd', chatName: 'default', chatEntry: legacyChat('original') });
     await assert.rejects(deleteActiveChatFromStore({ droneId: 'd', chatName: 'default' }), /last default chat/);
-    const archive = { droneId: 'd', chatName: 'default', archivedAt: '2026-01-01T00:00:00.000Z', deleteAt: '2027-01-01T00:00:00.000Z', archiveRetention: '1y' };
-    await assert.rejects(archiveChatInStore(archive), /last default chat/);
+    const trash = { droneId: 'd', chatName: 'default', trashedAt: '2026-01-01T00:00:00.000Z', deleteAt: '2027-01-01T00:00:00.000Z', trashRetention: '1y' };
+    await assert.rejects(trashChatInStore(trash), /last default chat/);
     await upsertChatInStore({ droneId: 'd', chatName: 'review', chatEntry: legacyChat('survivor') });
-    const result = await archiveChatInStore(archive);
-    assert.equal(result.archived, true);
+    const result = await trashChatInStore(trash);
+    assert.equal(result.trashed, true);
     assert.deepEqual(result.chats, ['review']);
-    assert.equal(result.archivedChat.chat.title, 'original');
+    assert.equal(result.trashedChat.chat.title, 'original');
     assert.equal(readChatFromStore({ droneId: 'd', chatName: 'default' }).chat, null);
   });
 

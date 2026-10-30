@@ -41,8 +41,8 @@ export interface SettingsRouteDependencies {
   hubSettings: HubServices['settings'];
   readManagedHubStateAtRootOrFallback: ServiceFunction;
   parseDroneDeleteMode: ServiceFunction;
-  parseArchiveRetentionId: ServiceFunction;
-  parseArchiveRuntimePolicy: ServiceFunction;
+  parseTrashRetentionId: ServiceFunction;
+  parseTrashRuntimePolicy: ServiceFunction;
   upsertStoredDeleteActionSettings: ServiceFunction;
   resolveFilesystemSettingsResponse: ServiceFunction;
   parseFilesystemUploadMaxBytes: ServiceFunction;
@@ -112,8 +112,8 @@ export function registerSettingsRoutes(
     hubSettings,
     readManagedHubStateAtRootOrFallback,
     parseDroneDeleteMode,
-    parseArchiveRetentionId,
-    parseArchiveRuntimePolicy,
+    parseTrashRetentionId,
+    parseTrashRuntimePolicy,
     upsertStoredDeleteActionSettings,
     resolveFilesystemSettingsResponse,
     parseFilesystemUploadMaxBytes,
@@ -313,19 +313,19 @@ export function registerSettingsRoutes(
   apiRouter.post('/api/settings/delete-action', async ({ readJson, fail, json: respond }) => {
     const body = await readJson<any>();
     const mode = parseDroneDeleteMode(body?.mode);
-    const archiveRetention = parseArchiveRetentionId(body?.archiveRetention);
-    const archiveRuntimePolicy = parseArchiveRuntimePolicy(body?.archiveRuntimePolicy);
-    if (!mode) return fail(400, 'mode must be permanent or archive');
-    if (body?.archiveRetention != null && !archiveRetention) {
-      return fail(400, 'archiveRetention must be one of: 1h, 8h, 1d, 1w');
+    const trashRetention = parseTrashRetentionId(body?.trashRetention);
+    const trashRuntimePolicy = parseTrashRuntimePolicy(body?.trashRuntimePolicy);
+    if (!mode) return fail(400, 'mode must be permanent or trash');
+    if (body?.trashRetention != null && !trashRetention) {
+      return fail(400, 'trashRetention must be one of: 1h, 8h, 1d, 1w');
     }
-    if (body?.archiveRuntimePolicy != null && !archiveRuntimePolicy) {
-      return fail(400, 'archiveRuntimePolicy must be one of: keep-running, stop');
+    if (body?.trashRuntimePolicy != null && !trashRuntimePolicy) {
+      return fail(400, 'trashRuntimePolicy must be one of: keep-running, stop');
     }
     await upsertStoredDeleteActionSettings({
       mode,
-      archiveRetention: archiveRetention ?? undefined,
-      archiveRuntimePolicy: archiveRuntimePolicy ?? undefined,
+      trashRetention: trashRetention ?? undefined,
+      trashRuntimePolicy: trashRuntimePolicy ?? undefined,
     });
     respond(200, await hubSettings.readDeleteAction());
   });

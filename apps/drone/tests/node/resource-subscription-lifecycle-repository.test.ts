@@ -302,7 +302,7 @@ test('validates, labels, pauses, and resumes native change request subscriptions
   }
 });
 
-test('archived chats pause owned and watched subscriptions without replaying queued events', async () => {
+test('trashed chats pause owned and watched subscriptions without replaying queued events', async () => {
   const { database, close } = memoryHubDatabase();
   try {
     const repository = new ResourceSubscriptionRepository(database);
@@ -317,8 +317,8 @@ test('archived chats pause owned and watched subscriptions without replaying que
       maxActive: 50,
     });
     await repository.appendEvent({
-      id: 'queued-before-archive',
-      providerEventId: 'drone-hub:watched-chat:idle:before-archive',
+      id: 'queued-before-trash',
+      providerEventId: 'drone-hub:watched-chat:idle:before-trash',
       provider: 'drone-hub',
       resourceType: 'chat',
       resourceId: 'watched-chat',
@@ -333,8 +333,8 @@ test('archived chats pause owned and watched subscriptions without replaying que
     await repository.pauseForChat('watched-chat');
     assert.equal(repository.get(created.subscription.id)?.status, 'paused');
     assert.deepEqual(repository.get(created.subscription.id)?.pauseReasons, [
-      'subscriber_chat_archived',
-      'resource_chat_archived',
+      'subscriber_chat_trashed',
+      'resource_chat_trashed',
     ]);
     assert.equal(repository.list('subscriber-chat').length, 1);
     await repository.cancelActive(created.subscription.id, 'subscriber-chat');
@@ -343,7 +343,7 @@ test('archived chats pause owned and watched subscriptions without replaying que
     await repository.resumeForChat('subscriber-chat');
     assert.equal(repository.get(created.subscription.id)?.status, 'paused');
     assert.deepEqual(repository.get(created.subscription.id)?.pauseReasons, [
-      'resource_chat_archived',
+      'resource_chat_trashed',
     ]);
     await repository.resumeForChat('watched-chat');
     assert.equal(repository.get(created.subscription.id)?.status, 'active');
@@ -378,17 +378,17 @@ test('drone and chat pause reasons must all clear before a subscription resumes'
     await repository.pauseForChat('chat-b');
     await repository.pauseForDrone('drone-a', ['chat-a', 'chat-b']);
     assert.deepEqual(repository.get(created.subscription.id)?.pauseReasons, [
-      'subscriber_chat_archived',
-      'resource_chat_archived',
-      'subscriber_drone_archived',
-      'resource_drone_archived',
+      'subscriber_chat_trashed',
+      'resource_chat_trashed',
+      'subscriber_drone_trashed',
+      'resource_drone_trashed',
     ]);
 
     await repository.resumeForDrone('drone-a', ['chat-a', 'chat-b']);
     await repository.resumeForChat('chat-a');
     assert.equal(repository.get(created.subscription.id)?.status, 'paused');
     assert.deepEqual(repository.get(created.subscription.id)?.pauseReasons, [
-      'resource_chat_archived',
+      'resource_chat_trashed',
     ]);
     await repository.resumeForChat('chat-b');
     assert.equal(repository.get(created.subscription.id)?.status, 'active');
@@ -429,7 +429,7 @@ test('permanent chat and drone deletion cancel related subscriptions immediately
   }
 });
 
-test('restoring a paused GitHub subscription skips archived-time events', async () => {
+test('restoring a paused GitHub subscription skips trashed-time events', async () => {
   const { database, close } = memoryHubDatabase();
   try {
     const repository = new ResourceSubscriptionRepository(database);
@@ -465,15 +465,15 @@ test('restoring a paused GitHub subscription skips archived-time events', async 
     await service.resumeForChat('subscriber-chat');
     assert.equal(repository.list('subscriber-chat')[0]?.status, 'active');
     await repository.appendEvent({
-      id: 'event-during-archive',
-      providerEventId: 'github:example/resume#1:opened:during-archive',
+      id: 'event-during-trash',
+      providerEventId: 'github:example/resume#1:opened:during-trash',
       provider: 'github',
       resourceType: 'pull_request',
       resourceId: 'example/resume#1',
       parentResourceId: 'example/resume',
       eventType: 'pull_request.opened',
       occurredAt: '2026-08-02T00:00:00.000Z',
-      summary: 'Pull request opened while archived.',
+      summary: 'Pull request opened while trashed.',
       providerContent: {},
     });
     assert.equal(
@@ -515,8 +515,8 @@ test('restoring a paused cron subscription schedules only the next future occurr
   const { database, close } = memoryHubDatabase();
   try {
     const repository = new ResourceSubscriptionRepository(database);
-    const archivedAt = new Date(Date.now() - 60 * 60 * 1_000);
-    const schedule = normalizeCronSubscription('* * * * *', 'UTC', archivedAt);
+    const trashedAt = new Date(Date.now() - 60 * 60 * 1_000);
+    const schedule = normalizeCronSubscription('* * * * *', 'UTC', trashedAt);
     const created = await repository.upsert({
       subscriber: { chatId: 'subscriber-chat', droneId: 'drone-a', chatName: 'default' },
       provider: 'drone-hub',
@@ -630,7 +630,7 @@ test('a transient status read failure does not leave a restored subscription pau
       resourceId: 'watched-chat',
       events: ['chat.idle', 'chat.failed'],
       intent: '',
-      cursor: { idleArmed: true, idleCauseId: 'archived-work' },
+      cursor: { idleArmed: true, idleCauseId: 'trashed-work' },
       maxActive: 50,
     });
     await repository.pauseForChat('subscriber-chat');
@@ -653,12 +653,12 @@ test('a transient status read failure does not leave a restored subscription pau
       {
         idle: true,
         reason: 'latest_user_failed',
-        latest: { id: 'archived-failure', role: 'user', status: 'failed' },
+        latest: { id: 'trashed-failure', role: 'user', status: 'failed' },
       },
     );
     assert.deepEqual(baseline.events, []);
     assert.equal(baseline.cursor.needsBaseline, undefined);
-    assert.equal(baseline.cursor.lastFailureId, 'archived-failure');
+    assert.equal(baseline.cursor.lastFailureId, 'trashed-failure');
   } finally {
     close();
   }

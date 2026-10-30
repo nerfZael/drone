@@ -56,7 +56,7 @@ test('terminal startup resolves current lifecycle and environment without projec
           phase: 'starting',
         },
       },
-      archived: {},
+      trashed: {},
       repos: {
         '/tmp/repo': {
           path: '/tmp/repo',

@@ -18,7 +18,7 @@ import { isSideChatEntry, sideChatDescendantNames } from '../side-chat-checkpoin
 import type { LegacyRouteDependencyContract, LegacyRouteHandler } from './legacy-route';
 
 type ChatManagementRouteDependencyName =
-  | 'archiveChatById'
+  | 'trashChatById'
   | 'buildNewChatEntry'
   | 'cloneNativeChatSession'
   | 'collectDockerSnapshotImageRefsFromChatEntry'
@@ -107,7 +107,7 @@ export function createChatManagementRouteHandler(
   deps: ChatManagementRouteDependencies,
 ): LegacyRouteHandler {
   const {
-    archiveChatById,
+    trashChatById,
     buildNewChatEntry,
     cloneNativeChatSession,
     collectDockerSnapshotImageRefsFromChatEntry,
@@ -265,11 +265,11 @@ export function createChatManagementRouteHandler(
   };
 
   /**
-   * Archive or delete stopped side chats after their source went the same way.
+   * Trash or delete stopped side chats after their source went the same way.
    * Each one stands alone: a failure is reported and the rest still go.
    */
   const removeSideChats = async (
-    input: { droneId: string; droneEntry: any; mode: 'archive' | 'delete'; archiveRetention?: unknown },
+    input: { droneId: string; droneEntry: any; mode: 'trash' | 'delete'; trashRetention?: unknown },
     chatNames: string[],
   ): Promise<{ removed: string[]; failed: Array<{ chat: string; error: string }>; chats?: string[] }> => {
     const removed: string[] = [];
@@ -277,15 +277,15 @@ export function createChatManagementRouteHandler(
     let chats: string[] | undefined;
     for (const chatName of chatNames) {
       try {
-        if (input.mode === 'archive') {
-          const result = await archiveChatById({
+        if (input.mode === 'trash') {
+          const result = await trashChatById({
             droneId: input.droneId,
             chatName,
-            archiveRetention: input.archiveRetention,
+            trashRetention: input.trashRetention,
           });
           // Already gone (for example removed by a concurrent request) is the goal reached.
           if (!result.hadChat) continue;
-          if (!result.archived) throw new Error(`could not archive chat: ${chatName}`);
+          if (!result.trashed) throw new Error(`could not trash chat: ${chatName}`);
           chats = result.chats;
         } else {
           chats = (await deleteChatPermanently({ droneId: input.droneId, chatName, droneEntry: input.droneEntry }))
@@ -302,10 +302,10 @@ export function createChatManagementRouteHandler(
 
   const sideChatResponseFields = (
     result: { removed: string[]; failed: Array<{ chat: string; error: string }> },
-    mode: 'archive' | 'delete',
+    mode: 'trash' | 'delete',
   ) => ({
     ...(result.removed.length
-      ? { [mode === 'archive' ? 'archivedSideChats' : 'deletedSideChats']: result.removed }
+      ? { [mode === 'trash' ? 'trashedSideChats' : 'deletedSideChats']: result.removed }
       : {}),
     ...(result.failed.length ? { sideChatErrors: result.failed } : {}),
   });
@@ -613,14 +613,14 @@ export function createChatManagementRouteHandler(
         }
       }
 
-      // POST /api/drones/:id/chats/:chat/archive
+      // POST /api/drones/:id/chats/:chat/trash
       if (
         method === 'POST' &&
         parts.length === 6 &&
         parts[0] === 'api' &&
         parts[1] === 'drones' &&
         parts[3] === 'chats' &&
-        parts[5] === 'archive'
+        parts[5] === 'trash'
       ) {
         const droneRef = decodeURIComponent(parts[2]);
         const chatName = normalizeChatName(decodeURIComponent(parts[4]));
@@ -630,10 +630,10 @@ export function createChatManagementRouteHandler(
         const droneId = resolved.id;
         const droneName = String(resolved.drone?.name ?? droneRef).trim() || droneRef;
         const deleteSettings = await resolveEffectiveDeleteActionSettings();
-        const archiveRetention = deleteSettings.archiveRetention;
+        const trashRetention = deleteSettings.trashRetention;
         const chats = droneChatNames(droneId, resolved.drone?.chats);
         if (chatName === 'default' && chats.includes(chatName) && chats.length <= 1) {
-          json(res, 400, { ok: false, error: 'cannot archive the last default chat' });
+          json(res, 400, { ok: false, error: 'cannot trash the last default chat' });
           return;
         }
 
@@ -646,13 +646,13 @@ export function createChatManagementRouteHandler(
             chatName,
             droneEntry: resolved.drone,
           });
-          const result = await archiveChatById({ droneId, chatName, archiveRetention });
-          if (!result.hadDrone || !result.hadChat || !result.archived) {
+          const result = await trashChatById({ droneId, chatName, trashRetention });
+          if (!result.hadDrone || !result.hadChat || !result.trashed) {
             json(res, 404, { ok: false, error: `unknown chat: ${chatName}` });
             return;
           }
           const sideChatResults = await removeSideChats(
-            { droneId, droneEntry: resolved.drone, mode: 'archive', archiveRetention },
+            { droneId, droneEntry: resolved.drone, mode: 'trash', trashRetention },
             sideChats,
           );
 
@@ -660,19 +660,19 @@ export function createChatManagementRouteHandler(
             ok: true,
             id: droneId,
             name: droneName,
-            archivedChat: chatName,
-            archiveRetention: result.archiveRetention,
-            archivedAt: result.archivedAt,
+            trashedChat: chatName,
+            trashRetention: result.trashRetention,
+            trashedAt: result.trashedAt,
             deleteAt: result.deleteAt,
             chats: sideChatResults.chats ?? result.chats,
-            ...sideChatResponseFields(sideChatResults, 'archive'),
+            ...sideChatResponseFields(sideChatResults, 'trash'),
           });
           return;
         } catch (e: any) {
           const msg = e?.message ?? String(e);
           const code = /unknown drone|unknown chat/i.test(msg)
             ? 404
-            : /cannot archive|missing /i.test(msg)
+            : /cannot trash|missing /i.test(msg)
               ? 400
               : 500;
           json(res, code, { ok: false, error: msg });
@@ -713,13 +713,13 @@ export function createChatManagementRouteHandler(
             droneEntry: resolved.drone,
           });
 
-          if (deleteSettings.mode === 'archive' && !chatWasDraft) {
-            const result = await archiveChatById({
+          if (deleteSettings.mode === 'trash' && !chatWasDraft) {
+            const result = await trashChatById({
               droneId,
               chatName,
-              archiveRetention: deleteSettings.archiveRetention,
+              trashRetention: deleteSettings.trashRetention,
             });
-            if (!result.hadDrone || !result.hadChat || !result.archived) {
+            if (!result.hadDrone || !result.hadChat || !result.trashed) {
               json(res, 404, { ok: false, error: `unknown chat: ${chatName}` });
               return;
             }
@@ -727,8 +727,8 @@ export function createChatManagementRouteHandler(
               {
                 droneId,
                 droneEntry: resolved.drone,
-                mode: 'archive',
-                archiveRetention: deleteSettings.archiveRetention,
+                mode: 'trash',
+                trashRetention: deleteSettings.trashRetention,
               },
               sideChats,
             );
@@ -737,12 +737,12 @@ export function createChatManagementRouteHandler(
               ok: true,
               id: droneId,
               name: droneName,
-              archivedChat: chatName,
-              archiveRetention: result.archiveRetention,
-              archivedAt: result.archivedAt,
+              trashedChat: chatName,
+              trashRetention: result.trashRetention,
+              trashedAt: result.trashedAt,
               deleteAt: result.deleteAt,
               chats: sideChatResults.chats ?? result.chats,
-              ...sideChatResponseFields(sideChatResults, 'archive'),
+              ...sideChatResponseFields(sideChatResults, 'trash'),
             });
             return;
           }
@@ -771,7 +771,7 @@ export function createChatManagementRouteHandler(
           const msg = e?.message ?? String(e);
           const code = /unknown drone|unknown chat/i.test(msg)
             ? 404
-            : /cannot delete|cannot archive|missing /i.test(msg)
+            : /cannot delete|cannot trash|missing /i.test(msg)
               ? 400
               : 500;
           json(res, code, { ok: false, error: msg });

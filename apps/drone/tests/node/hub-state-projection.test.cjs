@@ -57,7 +57,7 @@ function seedRegistry() {
     },
     mcpServers: {}, mcpTokens: {}, playbooks: {}, repos: {},
     groups: { stale: { name: 'stale', createdAt: '2026-01-01T00:00:00.000Z' } },
-    pending: {}, archived: {},
+    pending: {}, trashed: {},
     drones: {
       alpha: {
         id: 'alpha', name: 'Legacy Alpha', containerName: 'legacy-alpha', runtime: 'container',
@@ -90,13 +90,13 @@ function seedRegistry() {
             pendingPrompts: [{ id: 'review-prompt', at: '2026-01-01T00:01:00.000Z', prompt: 'review this', state: 'queued' }],
           },
         },
-        archivedChats: {
+        trashedChats: {
           review: {
             createdAt: '2026-01-01T00:00:00.000Z',
-            turns: [{ id: 'archived-turn', at: '2026-01-01T00:01:00.000Z', prompt: 'review', ok: true, output: 'done' }],
-            archivedAt: '2026-01-02T00:00:00.000Z',
+            turns: [{ id: 'trashed-turn', at: '2026-01-01T00:01:00.000Z', prompt: 'review', ok: true, output: 'done' }],
+            trashedAt: '2026-01-02T00:00:00.000Z',
             deleteAt: '2026-01-03T00:00:00.000Z',
-            archiveRetention: '1d',
+            trashRetention: '1d',
           },
         },
       },
@@ -141,7 +141,7 @@ test('projection backfills once, then canonical columns and tombstones win', asy
   assert.equal(Object.values(first.groups).find((group) => group.name === 'stale')?.name, 'stale');
   assert.ok(first.drones.alpha.chats.default);
   assert.equal(first.drones.alpha.chats.review.pendingPrompts[0].id, 'review-prompt');
-  assert.equal(first.drones.alpha.archivedChats.review.turns[0].id, 'archived-turn');
+  assert.equal(first.drones.alpha.trashedChats.review.turns[0].id, 'trashed-turn');
   assert.equal(first.settings.agentMessageAutoContinue, undefined);
   assert.equal(first.settings.agentSuggestion, undefined);
   assert.equal(first.drones.alpha.chats.default.agentMessageAutoContinueEnabled, undefined);
@@ -212,7 +212,7 @@ test('canonical writes and residual concurrency do not rewrite registry_json', a
     const residual = JSON.parse(residualJson);
     assert.equal(residual.drones, undefined);
     assert.equal(residual.pending, undefined);
-    assert.equal(residual.archived, undefined);
+    assert.equal(residual.trashed, undefined);
     assert.equal(residual.skills, undefined);
     assert.equal(residual.playbookRunQueue, undefined);
     assert.equal(residual.settings.residualCounter, 40);
@@ -285,14 +285,14 @@ test('registry activity compaction covers every lifecycle and chat bucket withou
     drones: {
       real: {
         chats: { default: { turns: [{ id: 'real-turn', activity }] } },
-        archivedChats: { old: { pendingPrompts: [{ id: 'real-prompt', activity }] } },
+        trashedChats: { old: { pendingPrompts: [{ id: 'real-prompt', activity }] } },
       },
     },
     pending: {
       pending: { chats: { default: { pendingPrompts: [{ id: 'pending-prompt', activity }] } } },
     },
-    archived: {
-      archived: { chats: { default: { turns: [{ id: 'archived-turn', activity }] } } },
+    trashed: {
+      trashed: { chats: { default: { turns: [{ id: 'trashed-turn', activity }] } } },
     },
   };
 
@@ -301,13 +301,13 @@ test('registry activity compaction covers every lifecycle and chat bucket withou
   assert.deepEqual(compacted.drones.real.chats.default.turns[0].activity, {
     updatedAt: activity.updatedAt,
   });
-  assert.deepEqual(compacted.drones.real.archivedChats.old.pendingPrompts[0].activity, {
+  assert.deepEqual(compacted.drones.real.trashedChats.old.pendingPrompts[0].activity, {
     updatedAt: activity.updatedAt,
   });
   assert.deepEqual(compacted.pending.pending.chats.default.pendingPrompts[0].activity, {
     updatedAt: activity.updatedAt,
   });
-  assert.deepEqual(compacted.archived.archived.chats.default.turns[0].activity, {
+  assert.deepEqual(compacted.trashed.trashed.chats.default.turns[0].activity, {
     updatedAt: activity.updatedAt,
   });
   assert.equal(registry.drones.real.chats.default.turns[0].activity.messages.length, 1);
@@ -338,7 +338,7 @@ test('Node updateRegistry rejects canonical-owned mutations without changing can
 
 test('independent Node processes preserve distinct canonical lifecycle creates', async () => {
   useRoot('cross-process');
-  await saveRegistry({ version: 2, drones: {}, pending: {}, archived: {} });
+  await saveRegistry({ version: 2, drones: {}, pending: {}, trashed: {} });
   const lifecycleModule = path.join(__dirname, '../../dist/host/drone-lifecycle-repository.js');
   const script = `
     const { getDroneLifecycleRepository } = require(process.argv[1]);
@@ -360,7 +360,7 @@ test('independent Node processes preserve distinct canonical lifecycle creates',
 
 test('independent Node processes enforce canonical active display-name uniqueness', async () => {
   useRoot('cross-process-name');
-  await saveRegistry({ version: 2, drones: {}, pending: {}, archived: {} });
+  await saveRegistry({ version: 2, drones: {}, pending: {}, trashed: {} });
   const lifecycleModule = path.join(__dirname, '../../dist/host/drone-lifecycle-repository.js');
   const script = `
     const { getDroneLifecycleRepository } = require(process.argv[1]);

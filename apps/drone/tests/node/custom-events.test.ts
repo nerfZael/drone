@@ -229,7 +229,7 @@ test('source filters select events and existing subscription controls work', asy
   }
 });
 
-test('archive and restore retains custom subscriptions without polling event names as chats', async () => {
+test('trash and restore retains custom subscriptions without polling event names as chats', async () => {
   const { service, repository, close } = fixture();
   try {
     const sub = await service.subscribeToCustomEvents({ subscriber, name: 'release' });

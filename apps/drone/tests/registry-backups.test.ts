@@ -18,7 +18,7 @@ async function seedFleet(count: number): Promise<void> {
   await updateRegistry((reg: any) => {
     reg.drones = {};
     reg.pending = {};
-    reg.archived = {};
+    reg.trashed = {};
     for (let i = 0; i < count; i += 1) {
       const id = `drone-${i}`;
       reg.drones[id] = {
@@ -69,7 +69,7 @@ describe('registry backups', () => {
         await updateRegistry((reg: any) => {
           reg.drones = {};
           reg.pending = {};
-          reg.archived = {};
+          reg.trashed = {};
         });
       } finally {
         if (prevOverride == null) delete process.env.DRONE_ALLOW_EMPTY_REGISTRY_WRITE;
@@ -95,7 +95,7 @@ describe('registry backups', () => {
         await updateRegistry((reg: any) => {
           reg.drones = {};
           reg.pending = {};
-          reg.archived = {};
+          reg.trashed = {};
         });
       } finally {
         if (prevOverride == null) delete process.env.DRONE_ALLOW_EMPTY_REGISTRY_WRITE;

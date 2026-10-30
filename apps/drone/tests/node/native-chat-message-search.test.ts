@@ -4,14 +4,14 @@ import { HubSessionRepository } from '../../src/hub/assistant/hub-session-reposi
 import { readNativeChatMessages } from '../../src/hub/native-chat-messages';
 import { resetHubDatabaseForTests, requireHubDatabase } from '../../src/host/hub-database';
 import {
-  archiveChatInStore,
+  trashChatInStore,
   searchActiveChatMessages,
   upsertChatInStore,
   upsertTranscriptTurnInStore,
 } from '../../src/hub/transcript-store';
 import { withTempDroneDataDir } from '../test-helpers';
 
-test('search combines native and CLI replies with scope, archive filtering and stable paging', async () => {
+test('search combines native and CLI replies with scope, trash filtering and stable paging', async () => {
   await withTempDroneDataDir('native-search-node-', async () => {
     requireHubDatabase(); // Fail rather than silently testing the memory fallback.
     const repo = new HubSessionRepository();
@@ -108,12 +108,12 @@ test('search combines native and CLI replies with scope, archive filtering and s
         readNativeChatMessages('native-default', 1, 4000).messages[0].text,
         'The cobalt proposal reply was saved.',
       );
-      await archiveChatInStore({
+      await trashChatInStore({
         droneId: 'native',
         chatName: 'default',
-        archivedAt: '2026-09-14T08:00:00Z',
+        trashedAt: '2026-09-14T08:00:00Z',
         deleteAt: '2026-10-14T08:00:00Z',
-        archiveRetention: '30d',
+        trashRetention: '30d',
       });
       assert.deepEqual(
         (await searchActiveChatMessages({ ...opts, droneId: 'native' })).results,

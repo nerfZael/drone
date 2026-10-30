@@ -346,7 +346,7 @@ export class ChannelRepository {
     });
   }
 
-  /** Keeps the remembered names of member chats current, so a later archive or delete still shows them. */
+  /** Keeps the remembered names of member chats current, so a later trash or delete still shows them. */
   async refreshMemberLocations(locations: readonly ChannelChatLocation[]): Promise<void> {
     if (!locations.length) return;
     await this.database.writeTransaction('refresh channel member names', (connection) => {
@@ -486,7 +486,7 @@ export class ChannelRepository {
   }
 
   /**
-   * A chat by drone (ID or name) and chat name, among chats the Hub knows. Archived chats are
+   * A chat by drone (ID or name) and chat name, among chats the Hub knows. Trashed chats are
    * not found: they cannot join a channel until they are restored.
    */
   findChat(droneRef: string, chatName: string): ChannelChatLocation | null {

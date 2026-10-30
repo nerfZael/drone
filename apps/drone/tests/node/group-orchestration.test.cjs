@@ -49,7 +49,7 @@ test('group rename uses canonical precedence across catalog and lifecycle member
   await saveRegistry({
     version: 2,
     drones: { 'drone-1': { id: 'drone-1', name: 'stale', runtime: 'container', group: 'stale-group' } },
-    pending: {}, archived: {}, groups: {}, settings: {},
+    pending: {}, trashed: {}, groups: {}, settings: {},
   });
 
   assert.deepEqual(await renameCanonicalGroupOrchestration('', 'team', 'platform', at), {

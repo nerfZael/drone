@@ -24,19 +24,19 @@ Chat schema migration 14 rebuilds the existing FTS5 index with a source discrimi
 
 A per-chat session/sequence/count cursor supports incremental appends. Rebinding, deletion, or rollback causes replacement of that chat's native index rows. The entry count is checked alongside the sequence so deletion in the middle of history cannot leave an old answer searchable. The refresh and cursor update share one Hub transaction; concurrent searches cannot duplicate rows. No runtime dual writes or background indexing worker are required.
 
-Archiving/deleting a chat removes its native index rows and cursor. Metadata identity or agent-kind changes invalidate the native projection. Searches also check current ownership/source; retained transcripts from a previous agent do not appear as current chat results. Restoring or renaming a chat indexes its retained history under its current identity.
+Trashing/deleting a chat removes its native index rows and cursor. Metadata identity or agent-kind changes invalidate the native projection. Searches also check current ownership/source; retained transcripts from a previous agent do not appear as current chat results. Restoring or renaming a chat indexes its retained history under its current identity.
 
 Native search now uses the same whole-token matching, snippets, and relevance ranking as CLI search, replacing its previous substring matching and constant rank. First search after upgrade backfills native history in the requested scope; subsequent searches append new rows. A large initial history or an edited history can make that refresh slower. The index is disposable; original transcripts and model context are unchanged.
 
 ## Validation
 
-Automated regressions cover bounded reads, optional rich activity, empty/draft/error states, native compaction/recovery, CLI/native completion, failed subscriptions, schema upgrade, repeat indexing, mixed pagination, access scope, append, middle deletion plus append, rollback, restart, rebinding, concurrent search, agent changes, archive/restore, and rename.
+Automated regressions cover bounded reads, optional rich activity, empty/draft/error states, native compaction/recovery, CLI/native completion, failed subscriptions, schema upgrade, repeat indexing, mixed pagination, access scope, append, middle deletion plus append, rollback, restart, rebinding, concurrent search, agent changes, trash/restore, and rename.
 
 Manual checks after deployment:
 
 1. Read and search a completed native chat and a CLI chat through Companion; compare the replies with each chat UI.
 2. Subscribe while each is working; finish or fail it and verify exactly one appropriate event. Repeat while waiting for approval/input.
-3. Edit/delete a native message, restart the Hub, and search again. Archive/restore and rename the chat; confirm only current visible history appears.
+3. Edit/delete a native message, restart the Hub, and search again. Trash/restore and rename the chat; confirm only current visible history appears.
 4. Request detailed CLI activity explicitly and confirm reasoning/tool details remain available only when requested.
 
 This change centralizes model-facing reads, idle status, and search. Provider runtime execution and rich desktop/mobile history APIs keep their existing implementations.

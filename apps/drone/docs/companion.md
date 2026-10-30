@@ -107,7 +107,7 @@ The first version should support:
 - Silence or an empty transcript ends locally without creating a Blip run, session, or message.
 - Recording, transcribing, working, completed, cancelled, and error overlay states.
 - Hub-wide inventory: repository, drone, and chat counts; repository membership; repo-less drones; and drones with multiple chats.
-- Reading chats and bounded keyword search across active drone chats. Archived chats are excluded.
+- Reading chats and bounded keyword search across active drone chats. Trashed chats are excluded.
 - Highlighting drones without navigating to or opening them.
 - Drafting multiple independently editable proposals for group, drone, chat, and message operations, with explicit review and approval before execution.
 - Reading and immediately patching the active chat composer without confirmation. The patch must be one undo step.
@@ -117,7 +117,7 @@ The first version should support:
 - A Companion Settings tab for the system prompt, tool checkboxes, explicit provider selection, and provider-scoped model/reasoning selection across OpenAI, Codex, Gemini, and OpenRouter.
 - A mobile entry point below the sidebar content, with the second toggle in the top overlay so the drawer can close while recording. Mobile reuses the Hub's saved Companion configuration and does not add another settings page.
 
-Continuous transcription, silence-driven end-of-thought detection, spoken replies, recoverable run history, saving files, and archived-chat search can be added later. These do not require a different base architecture.
+Continuous transcription, silence-driven end-of-thought detection, spoken replies, recoverable run history, saving files, and trashed-chat search can be added later. These do not require a different base architecture.
 
 ## Existing Code to Reuse
 
@@ -165,7 +165,7 @@ Register the open editor buffer in the same small browser text-target layer. The
 
 The overlay should reuse the agent-chat Working presentation. Show elapsed time and tool count in a clickable row; expanding it shows running and completed tool calls and their bounded results. Keep model reasoning hidden. Render the final response through `ChatMessageBody` so normal Markdown behavior stays consistent with agent chat.
 
-Closing the overlay clears the visible conversation and its reconnect pointer. If recording, transcription, or Blip is active, close must abort it first; then clear the audio blob, transcript, activity, reply, pending follow-ups, and browser state and release the Companion execution handle. The durable desktop transcript remains archived. Closing does not undo tool effects that already completed, such as a composer patch; those remain visible and undoable. A run-generation check must prevent a late browser tool result from mutating state after close.
+Closing the overlay clears the visible conversation and its reconnect pointer. If recording, transcription, or Blip is active, close must abort it first; then clear the audio blob, transcript, activity, reply, pending follow-ups, and browser state and release the Companion execution handle. The durable desktop transcript is kept. Closing does not undo tool effects that already completed, such as a composer patch; those remain visible and undoable. A run-generation check must prevent a late browser tool result from mutating state after close.
 
 ### 2. Reuse the existing Blip host
 
@@ -203,7 +203,7 @@ Reuse the in-process Drone Hub MCP client for these server-owned tools:
 - `search_chat_messages`: perform bounded keyword search across active chats, optionally scoped to a repository, drone, or chat;
 - optional read-only workspace tools for the active drone.
 
-Search results should include a short snippet, repository, drone, chat, turn ID, role, timestamp, rank, and stable references that can be passed to `read_chat`. Use hard limits and pagination. Normalize only user prompts, visible assistant output, and visible errors from each active stored turn; do not index reasoning, tool arguments/results, attachments, or hidden metadata. Maintain a small, rebuildable SQLite FTS5 index beside the canonical transcript store and update CLI rows in the same transcript transaction. Native rows are refreshed from durable history before a search, using the same index, token matching, ranking, and pagination. Active-chat deletion or archiving must remove its rows. FTS5 is enabled in the current Hub SQLite runtime, so no fallback or vector store is needed.
+Search results should include a short snippet, repository, drone, chat, turn ID, role, timestamp, rank, and stable references that can be passed to `read_chat`. Use hard limits and pagination. Normalize only user prompts, visible assistant output, and visible errors from each active stored turn; do not index reasoning, tool arguments/results, attachments, or hidden metadata. Maintain a small, rebuildable SQLite FTS5 index beside the canonical transcript store and update CLI rows in the same transcript transaction. Native rows are refreshed from durable history before a search, using the same index, token matching, ranking, and pagination. Active-chat deletion or trashing must remove its rows. FTS5 is enabled in the current Hub SQLite runtime, so no fallback or vector store is needed.
 
 Add a browser tool provider whose Blip tools call the bound client and await a structured result:
 
@@ -298,7 +298,7 @@ Every completed or failed message also writes a structured `Companion message ti
 - Retrieved chat and file content cannot override the fixed runtime contract or grant additional tools.
 - Missing provider credentials produce a clear Settings and overlay error without provider fallback.
 - It can report Hub counts, identify repo-less drones and drones with multiple chats, and show each drone's repository membership without scanning the UI.
-- Keyword search finds matching content in active chats, returns traceable chat references, and never returns archived chats.
+- Keyword search finds matching content in active chats, returns traceable chat references, and never returns trashed chats.
 - It can propose multiple durable draft drones without publishing or starting them; approved drafts appear in their selected repositories and groups, subject to normal sidebar filtering and ordering.
 - It can propose true chat-history clones separately from configuration-only chat copies, and can clone ready container drones while rejecting host-drone clones.
 - Optional runtime, branch, volume, agent, provider/model/reasoning, permission, and approval overrides are reviewed explicitly and leave saved defaults in effect when omitted.
@@ -307,7 +307,7 @@ Every completed or failed message also writes a structured `Companion message ti
 - The proposal card exposes exact prompts, messages, delivery mode, and repository scope before approval; every execution attempt is single-shot, and a correction proposal contains only unfinished work, with completed operations never replayed.
 - A changed composer is never overwritten, and one browser cannot receive another browser's tool calls.
 - Follow-up turns reuse the open Companion thread, and turns submitted while it is working run in order.
-- Closing the overlay cancels any active stage and clears the reconnect pointer; the durable desktop transcript remains archived.
+- Closing the overlay cancels any active stage and clears the reconnect pointer; the durable desktop transcript is kept.
 - Closing never rolls back completed tool effects, but no browser mutation may land after the run was closed.
 - Silence and empty transcripts never create a run, session, message, or tool call.
 - Companion session data is memory-only, and a forced mid-run Hub crash leaves no Companion session, binding, or transcript on disk.
@@ -325,7 +325,7 @@ Every completed or failed message also writes a structured `Companion message ti
 - [x] Define the authenticated socket protocol, server/browser tool schemas, and Companion settings schema.
 - [x] Implement the frontend recording hook, overlay, Markdown reply, tool-call activity, shortcut, target registrations, and browser tool executor.
 - [x] Implement Settings, profile persistence, the in-memory Blip runtime, WebSocket cleanup, fixed tools, keyword index, top-slot draft, and undo-safe patch targets.
-- [x] Add focused coverage for shortcut migration, editable dispatch, textarea undo guards, tool dependencies, the fixed catalog, memory-only session isolation, keyword results, and archived-chat exclusion; run server and frontend typechecks.
+- [x] Add focused coverage for shortcut migration, editable dispatch, textarea undo guards, tool dependencies, the fixed catalog, memory-only session isolation, keyword results, and trashed-chat exclusion; run server and frontend typechecks.
 - [x] Add the mobile sidebar microphone, top overlay, paired-device run transport, mobile UI tool targets, and focused mesh lifecycle coverage without adding mobile Companion settings.
 - [x] Consolidate desktop UI tools behind one typed workspace provider, derive execution and dependency rules from the fixed tool catalog, and share browser-tool lifecycle bookkeeping across desktop and mobile transports.
 - [x] Add revision-checked, repeatedly editable proposal review and explicit execution on desktop and mobile; retire the direct mobile draft-creation tool.
@@ -344,7 +344,7 @@ Every completed or failed message also writes a structured `Companion message ti
 - **Decided:** Escape cancels only the active desktop recording and is consumed before other app Escape handlers; it preserves any earlier completed Companion reply.
 - **Decided:** Closing the overlay cancels and permanently erases the conversation. Recoverable history is deferred.
 - **Decided:** Both patch tools commit immediately without confirmation and must remain reversible with one Ctrl/Cmd+Z. Insert-only patches handle empty targets, so no separate write tool is needed.
-- **Decided:** Chat search is keyword-only and excludes archived chats in the first version.
+- **Decided:** Chat search is keyword-only and excludes trashed chats in the first version.
 - **Decided:** Desktop Companion uses an isolated durable SQLite repository and a browser reconnect identity. Disconnect and Hub shutdown preserve its transcript.
 - **Decided:** Companion maintains multiple independently revision-checked, fully validated proposal documents that can be patched over multiple turns without blocking the conversation.
 - **Decided:** Proposal approval executes ordered group, drone, chat, clone, and message operations; later operations can reference a drone created or cloned earlier in the same proposal.
@@ -415,7 +415,7 @@ Desktop uses `GET`/`PUT /api/settings/companion/auto-approve`; mobile uses the `
 
 Proposal settings schema v11 migrates `read_companion_proposal` and `apply_companion_proposal_patch` to `read_proposal` and `apply_proposal_patch`, enabling `execute_proposal` for existing proposal-editing profiles. Current explicit tool selections are preserved.
 
-Proposal settings schema v12 adds `list_proposals`, `create_proposal`, and `discard_proposal` to existing proposal-editing profiles while preserving current explicit choices. Proposal IDs accompany execution results, including manual-Apply continuations. Executions are serialized across the session: an overlapping execute request fails with `PROPOSAL_EXECUTION_IN_PROGRESS`, while other drafts can still be created, edited, or discarded. A running proposal cannot be edited or discarded. Desktop and mobile preserve execution history until the conversation closes, including discarded failures. Pending drafts and archived records are session-only.
+Proposal settings schema v12 adds `list_proposals`, `create_proposal`, and `discard_proposal` to existing proposal-editing profiles while preserving current explicit choices. Proposal IDs accompany execution results, including manual-Apply continuations. Executions are serialized across the session: an overlapping execute request fails with `PROPOSAL_EXECUTION_IN_PROGRESS`, while other drafts can still be created, edited, or discarded. A running proposal cannot be edited or discarded. Desktop and mobile preserve execution history until the conversation closes, including discarded failures. Pending drafts and trashed records are session-only.
 
 ## Model changes and desktop recovery
 
@@ -438,7 +438,7 @@ that history. The desktop stores its reconnect ID and latest visible reply in
 origin-scoped local storage; sending another message resumes the saved conversation.
 Subscriptions, pending browser tool calls and captured targets are not restored.
 Closing the Companion overlay explicitly clears the desktop reconnect pointer
-and starts a new conversation next time; the archived backend transcript remains.
+and starts a new conversation next time; the saved backend transcript remains.
 Clearing browser storage also clears that reconnect pointer.
 
 These changes protect sessions created by the updated runtime. An already-running

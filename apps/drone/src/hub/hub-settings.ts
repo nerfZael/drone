@@ -109,18 +109,18 @@ export type EffectiveLlmProvider = {
   provider: LlmProviderId;
   source: LlmProviderSource;
 };
-export type DroneDeleteMode = 'permanent' | 'archive';
-export type ArchiveRetentionId = '1h' | '8h' | '1d' | '1w';
-export type ArchiveRuntimePolicy = 'keep-running' | 'stop';
+export type DroneDeleteMode = 'permanent' | 'trash';
+export type TrashRetentionId = '1h' | '8h' | '1d' | '1w';
+export type TrashRuntimePolicy = 'keep-running' | 'stop';
 export type SidebarGroupingMode = 'groups' | 'repos';
 export type DeleteActionSettingsSource = 'settings' | 'default';
 export type EffectiveDeleteActionSettings = {
   mode: DroneDeleteMode;
   modeSource: DeleteActionSettingsSource;
-  archiveRetention: ArchiveRetentionId;
-  archiveRetentionSource: DeleteActionSettingsSource;
-  archiveRuntimePolicy: ArchiveRuntimePolicy;
-  archiveRuntimePolicySource: DeleteActionSettingsSource;
+  trashRetention: TrashRetentionId;
+  trashRetentionSource: DeleteActionSettingsSource;
+  trashRuntimePolicy: TrashRuntimePolicy;
+  trashRuntimePolicySource: DeleteActionSettingsSource;
 };
 export type FilesystemSettingsSource = 'settings' | 'default';
 export type EffectiveFilesystemSettings = {
@@ -185,15 +185,15 @@ export type UserContextSettings = {
   timeZone: string | null;
 };
 
-const ARCHIVE_RETENTION_MS_MAP: Record<ArchiveRetentionId, number> = {
+const TRASH_RETENTION_MS_MAP: Record<TrashRetentionId, number> = {
   '1h': 60 * 60 * 1000,
   '8h': 8 * 60 * 60 * 1000,
   '1d': 24 * 60 * 60 * 1000,
   '1w': 7 * 24 * 60 * 60 * 1000,
 };
 const DEFAULT_DRONE_DELETE_MODE: DroneDeleteMode = 'permanent';
-const DEFAULT_ARCHIVE_RETENTION: ArchiveRetentionId = '1d';
-const DEFAULT_ARCHIVE_RUNTIME_POLICY: ArchiveRuntimePolicy = 'keep-running';
+const DEFAULT_TRASH_RETENTION: TrashRetentionId = '1d';
+const DEFAULT_TRASH_RUNTIME_POLICY: TrashRuntimePolicy = 'keep-running';
 const DEFAULT_SIDEBAR_GROUPING_MODE: SidebarGroupingMode = 'groups';
 const DEFAULT_SIDEBAR_DENSITY_MODE: UiPreferencesSettings['sidebarDensityMode'] = 'default';
 const DEFAULT_SPAWN_AGENT_KEY = 'builtin:cursor';
@@ -257,11 +257,11 @@ export function parseDroneDeleteMode(raw: unknown): DroneDeleteMode | null {
   const s = String(raw ?? '')
     .trim()
     .toLowerCase();
-  if (s === 'permanent' || s === 'archive') return s;
+  if (s === 'permanent' || s === 'trash') return s;
   return null;
 }
 
-export function parseArchiveRetentionId(raw: unknown): ArchiveRetentionId | null {
+export function parseTrashRetentionId(raw: unknown): TrashRetentionId | null {
   const s = String(raw ?? '')
     .trim()
     .toLowerCase();
@@ -269,7 +269,7 @@ export function parseArchiveRetentionId(raw: unknown): ArchiveRetentionId | null
   return null;
 }
 
-export function parseArchiveRuntimePolicy(raw: unknown): ArchiveRuntimePolicy | null {
+export function parseTrashRuntimePolicy(raw: unknown): TrashRuntimePolicy | null {
   const s = String(raw ?? '')
     .trim()
     .toLowerCase();
@@ -299,8 +299,8 @@ function parseRepoBranchSource(raw: unknown): UiPreferencesSettings['repoBranchS
   return s === 'host' || s === 'remote' ? s : null;
 }
 
-export function archiveRetentionMs(retention: ArchiveRetentionId): number {
-  return ARCHIVE_RETENTION_MS_MAP[retention];
+export function trashRetentionMs(retention: TrashRetentionId): number {
+  return TRASH_RETENTION_MS_MAP[retention];
 }
 
 export function parseFilesystemUploadMaxBytes(raw: unknown): number | null {
@@ -898,57 +898,57 @@ export async function resolveLlmSettingsResponse(): Promise<{
 
 async function getStoredDeleteActionSettings(): Promise<{
   mode: DroneDeleteMode | null;
-  archiveRetention: ArchiveRetentionId | null;
-  archiveRuntimePolicy: ArchiveRuntimePolicy | null;
+  trashRetention: TrashRetentionId | null;
+  trashRuntimePolicy: TrashRuntimePolicy | null;
 }> {
   const record = await getCanonicalSetting<{
     mode: DroneDeleteMode | null;
-    archiveRetention: ArchiveRetentionId | null;
-    archiveRuntimePolicy: ArchiveRuntimePolicy | null;
+    trashRetention: TrashRetentionId | null;
+    trashRuntimePolicy: TrashRuntimePolicy | null;
   }>(SETTING_KEYS.deleteAction, (reg) => {
     const raw = reg.settings?.deleteAction;
     if (raw === undefined) return null;
     return {
       value: {
         mode: parseDroneDeleteMode(raw.mode),
-        archiveRetention: parseArchiveRetentionId(raw.archiveRetention),
-        archiveRuntimePolicy: parseArchiveRuntimePolicy(raw.archiveRuntimePolicy),
+        trashRetention: parseTrashRetentionId(raw.trashRetention),
+        trashRuntimePolicy: parseTrashRuntimePolicy(raw.trashRuntimePolicy),
       },
       updatedAt: legacyUpdatedAt(raw),
     };
   });
   return {
     mode: parseDroneDeleteMode(record?.value?.mode),
-    archiveRetention: parseArchiveRetentionId(record?.value?.archiveRetention),
-    archiveRuntimePolicy: parseArchiveRuntimePolicy(record?.value?.archiveRuntimePolicy),
+    trashRetention: parseTrashRetentionId(record?.value?.trashRetention),
+    trashRuntimePolicy: parseTrashRuntimePolicy(record?.value?.trashRuntimePolicy),
   };
 }
 
 export async function upsertStoredDeleteActionSettings(opts: {
   mode?: DroneDeleteMode;
-  archiveRetention?: ArchiveRetentionId;
-  archiveRuntimePolicy?: ArchiveRuntimePolicy;
+  trashRetention?: TrashRetentionId;
+  trashRuntimePolicy?: TrashRuntimePolicy;
 }): Promise<void> {
   const mode = opts.mode ? parseDroneDeleteMode(opts.mode) : null;
-  const archiveRetention = opts.archiveRetention ? parseArchiveRetentionId(opts.archiveRetention) : null;
-  const archiveRuntimePolicy = opts.archiveRuntimePolicy ? parseArchiveRuntimePolicy(opts.archiveRuntimePolicy) : null;
+  const trashRetention = opts.trashRetention ? parseTrashRetentionId(opts.trashRetention) : null;
+  const trashRuntimePolicy = opts.trashRuntimePolicy ? parseTrashRuntimePolicy(opts.trashRuntimePolicy) : null;
   if (opts.mode != null && !mode) throw new Error('invalid delete mode');
-  if (opts.archiveRetention != null && !archiveRetention) throw new Error('invalid archive retention');
-  if (opts.archiveRuntimePolicy != null && !archiveRuntimePolicy) throw new Error('invalid archive runtime policy');
+  if (opts.trashRetention != null && !trashRetention) throw new Error('invalid trash retention');
+  if (opts.trashRuntimePolicy != null && !trashRuntimePolicy) throw new Error('invalid trash runtime policy');
 
   await getStoredDeleteActionSettings();
   await (await getHubSettingsRepository()).update<{
     mode: DroneDeleteMode;
-    archiveRetention: ArchiveRetentionId;
-    archiveRuntimePolicy: ArchiveRuntimePolicy;
+    trashRetention: TrashRetentionId;
+    trashRuntimePolicy: TrashRuntimePolicy;
   }>(SETTING_KEYS.deleteAction, (current) => ({
     mode: mode ?? parseDroneDeleteMode(current?.value?.mode) ?? DEFAULT_DRONE_DELETE_MODE,
-    archiveRetention:
-      archiveRetention ?? parseArchiveRetentionId(current?.value?.archiveRetention) ?? DEFAULT_ARCHIVE_RETENTION,
-    archiveRuntimePolicy:
-      archiveRuntimePolicy ??
-      parseArchiveRuntimePolicy(current?.value?.archiveRuntimePolicy) ??
-      DEFAULT_ARCHIVE_RUNTIME_POLICY,
+    trashRetention:
+      trashRetention ?? parseTrashRetentionId(current?.value?.trashRetention) ?? DEFAULT_TRASH_RETENTION,
+    trashRuntimePolicy:
+      trashRuntimePolicy ??
+      parseTrashRuntimePolicy(current?.value?.trashRuntimePolicy) ??
+      DEFAULT_TRASH_RUNTIME_POLICY,
   }));
 }
 
@@ -957,10 +957,10 @@ export async function resolveEffectiveDeleteActionSettings(): Promise<EffectiveD
   return {
     mode: stored.mode ?? DEFAULT_DRONE_DELETE_MODE,
     modeSource: stored.mode ? 'settings' : 'default',
-    archiveRetention: stored.archiveRetention ?? DEFAULT_ARCHIVE_RETENTION,
-    archiveRetentionSource: stored.archiveRetention ? 'settings' : 'default',
-    archiveRuntimePolicy: stored.archiveRuntimePolicy ?? DEFAULT_ARCHIVE_RUNTIME_POLICY,
-    archiveRuntimePolicySource: stored.archiveRuntimePolicy ? 'settings' : 'default',
+    trashRetention: stored.trashRetention ?? DEFAULT_TRASH_RETENTION,
+    trashRetentionSource: stored.trashRetention ? 'settings' : 'default',
+    trashRuntimePolicy: stored.trashRuntimePolicy ?? DEFAULT_TRASH_RUNTIME_POLICY,
+    trashRuntimePolicySource: stored.trashRuntimePolicy ? 'settings' : 'default',
   };
 }
 
@@ -969,11 +969,11 @@ export async function resolveDeleteActionSettingsResponse(): Promise<{
   deleteAction: {
     mode: DroneDeleteMode;
     modeSource: DeleteActionSettingsSource;
-    archiveRetention: ArchiveRetentionId;
-    archiveRetentionSource: DeleteActionSettingsSource;
-    archiveRetentionMs: number;
-    archiveRuntimePolicy: ArchiveRuntimePolicy;
-    archiveRuntimePolicySource: DeleteActionSettingsSource;
+    trashRetention: TrashRetentionId;
+    trashRetentionSource: DeleteActionSettingsSource;
+    trashRetentionMs: number;
+    trashRuntimePolicy: TrashRuntimePolicy;
+    trashRuntimePolicySource: DeleteActionSettingsSource;
   };
 }> {
   const settings = await resolveEffectiveDeleteActionSettings();
@@ -982,11 +982,11 @@ export async function resolveDeleteActionSettingsResponse(): Promise<{
     deleteAction: {
       mode: settings.mode,
       modeSource: settings.modeSource,
-      archiveRetention: settings.archiveRetention,
-      archiveRetentionSource: settings.archiveRetentionSource,
-      archiveRetentionMs: archiveRetentionMs(settings.archiveRetention),
-      archiveRuntimePolicy: settings.archiveRuntimePolicy,
-      archiveRuntimePolicySource: settings.archiveRuntimePolicySource,
+      trashRetention: settings.trashRetention,
+      trashRetentionSource: settings.trashRetentionSource,
+      trashRetentionMs: trashRetentionMs(settings.trashRetention),
+      trashRuntimePolicy: settings.trashRuntimePolicy,
+      trashRuntimePolicySource: settings.trashRuntimePolicySource,
     },
   };
 }

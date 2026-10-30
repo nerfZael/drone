@@ -58,7 +58,7 @@ test('chat authentication reads current canonical metadata without loading the r
     assert.equal((await auth()).chatId, 'repaired-id');
     assert.equal(await authenticateMcpBearerToken(token({ chatName: 'unrelated' }), 'secret'), null);
 
-    // Orphaned chat rows must not authorize an archived/deleted/pending drone.
+    // Orphaned chat rows must not authorize an trashed/deleted/pending drone.
     await mutate(c => c.prepare("DELETE FROM hub_canonical_drones WHERE drone_id = 'owner'").run());
     assert.equal(await auth(), null);
     await lifecycle.upsert('real', 'owner', { id: 'owner', name: 'restored', runtime: 'host' });

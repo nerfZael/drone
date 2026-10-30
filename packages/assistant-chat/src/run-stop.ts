@@ -1,5 +1,5 @@
 const STOPPED_RUN_ERROR_PATTERN =
-  /^(?:assistant run (?:was )?stopped|stopped by user|stopped before submission|stopped because the drone was (?:archived|deleted|stopped|restarted))\.?$/i;
+  /^(?:assistant run (?:was )?stopped|stopped by user|stopped before submission|stopped because the drone was (?:moved to the trash|archived|deleted|stopped|restarted))\.?$/i;
 
 export function isStoppedRunError(value: unknown): boolean {
   return STOPPED_RUN_ERROR_PATTERN.test(String(value ?? '').trim());

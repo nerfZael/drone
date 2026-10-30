@@ -161,7 +161,7 @@ describe('remaining canonical Hub settings', () => {
   test('imports a legacy secret once, gives canonical state precedence, and tombstones clears', async () => {
     useTempDroneDataDir('secret-migration');
     delete process.env.OPENAI_API_KEY;
-    await saveRegistry({ version: 2, drones: {}, pending: {}, archived: {}, settings: {
+    await saveRegistry({ version: 2, drones: {}, pending: {}, trashed: {}, settings: {
       openai: {
         apiKey: 'legacy-openai-key',
         updatedAt: '2026-01-02T03:04:05.000Z',
@@ -199,24 +199,24 @@ describe('remaining canonical Hub settings', () => {
 
   test('preserves partial-update API behavior while importing legacy composite values', async () => {
     useTempDroneDataDir('delete-action-api');
-    await saveRegistry({ version: 2, drones: {}, pending: {}, archived: {}, settings: {
+    await saveRegistry({ version: 2, drones: {}, pending: {}, trashed: {}, settings: {
       deleteAction: {
-        mode: 'archive',
-        archiveRetention: '1w',
-        archiveRuntimePolicy: 'keep-running',
+        mode: 'trash',
+        trashRetention: '1w',
+        trashRuntimePolicy: 'keep-running',
         updatedAt: '2026-02-03T04:05:06.000Z',
       },
     } });
 
-    await upsertStoredDeleteActionSettings({ archiveRuntimePolicy: 'stop' });
+    await upsertStoredDeleteActionSettings({ trashRuntimePolicy: 'stop' });
     const response = await resolveDeleteActionSettingsResponse();
     assert.deepEqual(
       {
         mode: response.deleteAction.mode,
-        archiveRetention: response.deleteAction.archiveRetention,
-        archiveRuntimePolicy: response.deleteAction.archiveRuntimePolicy,
+        trashRetention: response.deleteAction.trashRetention,
+        trashRuntimePolicy: response.deleteAction.trashRuntimePolicy,
       },
-      { mode: 'archive', archiveRetention: '1w', archiveRuntimePolicy: 'stop' },
+      { mode: 'trash', trashRetention: '1w', trashRuntimePolicy: 'stop' },
     );
     assert.equal((await getHubSettingsRepository()).get('delete-action').version, 2);
   });
@@ -276,7 +276,7 @@ describe('canonical UI preferences settings', () => {
 
   test('backfills legacy UI preferences once and gives canonical data precedence afterward', async () => {
     useTempDroneDataDir('legacy-backfill');
-    await saveRegistry({ version: 2, drones: {}, pending: {}, archived: {}, settings: {
+    await saveRegistry({ version: 2, drones: {}, pending: {}, trashed: {}, settings: {
       uiPreferences: {
         autoDelete: true,
         spawnAgentKey: 'builtin:codex',
@@ -310,7 +310,7 @@ describe('canonical UI preferences settings', () => {
 
   test('round-trips sanitized preferences without rewriting the legacy registry snapshot', async () => {
     useTempDroneDataDir('round-trip');
-    await saveRegistry({ version: 2, drones: {}, pending: {}, archived: {}, settings: {
+    await saveRegistry({ version: 2, drones: {}, pending: {}, trashed: {}, settings: {
       nonRepoEnvironment: {
         vars: { PRESERVE: 'registry snapshot' },
         updatedAt: '2026-01-01T00:00:00.000Z',
@@ -329,7 +329,7 @@ describe('canonical UI preferences settings', () => {
         'chat-root:drone-a': ['chat-folder:drone-a:Work', 'chat:drone-a:default'],
       },
       pinnedDroneIds: ['drone-b', 'drone-a', 'drone-b', ''],
-      hiddenSidebarGroups: ['archive', 'archive', ''],
+      hiddenSidebarGroups: ['trash', 'trash', ''],
       autoDelete: true,
       spawnAgentKey: 'builtin:codex',
       spawnModel: 'gpt-5.5',
@@ -371,7 +371,7 @@ describe('canonical UI preferences settings', () => {
       'chat-root:drone-a': ['chat-folder:drone-a:Work', 'chat:drone-a:default'],
     });
     assert.deepEqual(resolved.uiPreferences.pinnedDroneIds, ['drone-b', 'drone-a']);
-    assert.deepEqual(resolved.uiPreferences.hiddenSidebarGroups, ['archive']);
+    assert.deepEqual(resolved.uiPreferences.hiddenSidebarGroups, ['trash']);
     assert.equal(resolved.uiPreferences.autoDelete, undefined);
     assert.equal(resolved.uiPreferences.spawnAgentKey, 'builtin:codex');
     assert.equal(resolved.uiPreferences.spawnModel, 'gpt-5.5');

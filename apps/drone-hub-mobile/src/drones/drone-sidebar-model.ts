@@ -162,7 +162,7 @@ export type NormalizedMobileDroneListPayload = {
   sidebarSnapshotStatus: MobileDroneSidebarSnapshotStatus;
   sidebarPreferenceVersion: number | null;
   createRepos: MobileDroneCreateRepo[];
-  deleteMode: 'archive' | 'permanent';
+  deleteMode: 'trash' | 'permanent';
 };
 
 export type MobileDroneListSnapshot = {
@@ -553,7 +553,8 @@ export function normalizeMobileDroneListPayload(raw: unknown): NormalizedMobileD
         ? Number(sidebar.preferenceVersion)
         : null,
     createRepos,
-    deleteMode: value.deleteMode === 'archive' ? 'archive' : 'permanent',
+    // Hubs from before the archive was renamed to trash still report 'archive'.
+    deleteMode: value.deleteMode === 'trash' || value.deleteMode === 'archive' ? 'trash' : 'permanent',
   };
 }
 

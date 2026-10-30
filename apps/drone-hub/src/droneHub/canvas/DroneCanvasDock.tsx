@@ -472,7 +472,7 @@ export function DroneCanvasDock({
   onCreateGroupChange: (next: string) => void;
   /** Deletes drones, behind the app's own confirmation. Shift+Delete on a topic's drone card. */
   onDeleteDrones?: (droneIds: string[]) => void;
-  /** Whether deleting drones archives or deletes them, from the app's delete setting. */
+  /** Whether deleting drones trashes or deletes them, from the app's delete setting. */
   droneDeleteMode?: DroneDeleteMode;
   /** Deletes drones without asking again, for a question already asked here (deleting a topic with its drones). */
   onDeleteDronesConfirmed?: (droneIds: string[]) => void;

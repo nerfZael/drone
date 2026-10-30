@@ -275,7 +275,7 @@ test('group tombstones prevent resurrection while repository backfill remains in
 test('skill and MCP server modules backfill once then stop rewriting registry state', async () => {
   useDataDir('domains');
   const legacySkill = skill('legacy', 'legacy');
-  await saveRegistry({ version: 2, drones: {}, pending: {}, archived: {}, skills: { legacy: legacySkill }, mcpServers: {
+  await saveRegistry({ version: 2, drones: {}, pending: {}, trashed: {}, skills: { legacy: legacySkill }, mcpServers: {
     old: {
       id: 'old', name: 'old-server', enabled: true, transport: 'stdio', command: 'old', agents: ['codex'],
       createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
@@ -301,7 +301,7 @@ test('skill and MCP server modules backfill once then stop rewriting registry st
 
 test('MCP token create/authenticate/revoke lifecycle is canonical and leaves legacy registry untouched', async () => {
   useDataDir('tokens');
-  await saveRegistry({ version: 2, drones: {}, pending: {}, archived: {}, mcpTokens: {} });
+  await saveRegistry({ version: 2, drones: {}, pending: {}, trashed: {}, mcpTokens: {} });
   const signingSecret = 'test-signing-secret';
   const created = await createMcpAccessToken({ name: 'host', signingSecret });
   assert.equal((await loadRegistryRawSnapshot()).mcpTokens?.[created.token.id], undefined);

@@ -572,7 +572,7 @@ export function createDockerSnapshotRuntime(deps: DockerSnapshotRuntimeDependenc
       }
     };
     for (const chat of Object.values(droneEntry?.chats ?? {})) visitChat(chat);
-    for (const chat of Object.values(droneEntry?.archivedChats ?? {})) visitChat(chat);
+    for (const chat of Object.values(droneEntry?.trashedChats ?? {})) visitChat(chat);
     const usageByRef = imageRefs.length
       ? await dockerImageDiskUsageByRef()
       : new Map<string, DockerImageDiskUsage>();
@@ -613,7 +613,7 @@ export function createDockerSnapshotRuntime(deps: DockerSnapshotRuntimeDependenc
     };
     for (const chat of Object.values(droneEntry?.chats ?? {}))
       add(collectDockerSnapshotImageRefsFromChatEntry(chat));
-    for (const chat of Object.values(droneEntry?.archivedChats ?? {}))
+    for (const chat of Object.values(droneEntry?.trashedChats ?? {}))
       add(collectDockerSnapshotImageRefsFromChatEntry(chat));
     return out;
   }
