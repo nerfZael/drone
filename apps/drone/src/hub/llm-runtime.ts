@@ -177,27 +177,40 @@ export async function resolveHubLlmRuntime(opts?: { provider?: LlmProviderId; ap
     ...(provider === 'cerebras' ? { baseURL: 'https://api.cerebras.ai/v1' } : {}),
   });
   if (provider === 'openai') {
-    // A fast model is its base model on the priority tier; its usage keeps the fast id, which is priced at 2x. The tier
-    // goes into the body directly: the AI SDK drops serviceTier 'priority' for models missing from its own list.
-    const { responsesRequestModelId } = await dynamicImport('@mariozechner/pi-ai');
-    const priorityOpenai = createOpenAI({
-      apiKey,
-      fetch: (url: Parameters<typeof fetch>[0], init?: RequestInit) => globalThis.fetch(url, typeof init?.body === 'string'
-        ? { ...init, body: JSON.stringify({ ...JSON.parse(init.body), service_tier: 'priority' }) }
-        : init),
-    });
+    // A fast model is its base model on the priority or ultrafast tier; its usage keeps the fast id, which is priced at
+    // the tier's rates. The tier goes into the body directly: the AI SDK drops serviceTier 'priority' for models missing
+    // from its own list, and it has no ultrafast at all.
+    const { fastModelServiceTier, responsesRequestModelId } = await dynamicImport('@mariozechner/pi-ai');
+    const tierClients = new Map<string, ReturnType<typeof createOpenAI>>();
+    const tierOpenai = (serviceTier: string) => {
+      let client = tierClients.get(serviceTier);
+      if (!client) {
+        client = createOpenAI({
+          apiKey,
+          fetch: (url: Parameters<typeof fetch>[0], init?: RequestInit) => globalThis.fetch(url, typeof init?.body === 'string'
+            ? { ...init, body: JSON.stringify({ ...JSON.parse(init.body), service_tier: serviceTier }) }
+            : init),
+        });
+        tierClients.set(serviceTier, client);
+      }
+      return client;
+    };
     const fastModelIds = new WeakMap<object, string>();
     return {
       provider,
       z,
       generateObject: ({ reasoning: _reasoning, attribution, ...input }) => {
         const fastModelId = input.model && typeof input.model === 'object' ? fastModelIds.get(input.model) : undefined;
-        return trackHubGeneration(provider, fastModelId ?? input.model?.modelId ?? 'unknown', () => generateObject(input), false, attribution);
+        // OpenAI may run a fast request on the default tier; usage then goes by the base model, at standard rates.
+        const usageModel = fastModelId
+          ? (response: any) => response?.providerMetadata?.openai?.serviceTier === 'default' ? responsesRequestModelId(fastModelId) : fastModelId
+          : input.model?.modelId ?? 'unknown';
+        return trackHubGeneration(provider, usageModel, () => generateObject(input), false, attribution);
       },
       modelFactory: (modelId) => {
         const requestModelId = responsesRequestModelId(modelId);
         if (requestModelId === modelId) return openai(modelId);
-        const model = priorityOpenai(requestModelId);
+        const model = tierOpenai(fastModelServiceTier(modelId)!)(requestModelId);
         fastModelIds.set(model, modelId);
         return model;
       },

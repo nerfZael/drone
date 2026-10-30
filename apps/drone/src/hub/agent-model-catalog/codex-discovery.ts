@@ -24,7 +24,13 @@ export async function discoverCodexModels(
     } while (cursor);
     const models = parseAgentModelList(JSON.stringify(entries));
     if (!models.length) throw new Error('Codex returned no available models');
-    return models;
+    return models.map((model) => {
+      const entry: any = entries.find((item: any) => (item?.id ?? item?.model) === model.id);
+      const serviceTiers = Array.isArray(entry?.serviceTiers)
+        ? entry.serviceTiers.map((tier: any) => tier?.id).filter((id: unknown): id is string => typeof id === 'string')
+        : undefined;
+      return serviceTiers ? { ...model, serviceTiers } : model;
+    });
   } finally {
     clearTimeout(timeout);
     connection.stop();

@@ -5,6 +5,8 @@ export type ModelCatalogModel = {
   defaultReasoningLevel: string;
   isDefault?: boolean;
   isCurrent?: boolean;
+  /** Service tier ids the account can request for the model ("priority", "ultrafast"), when the agent reports them. */
+  serviceTiers?: string[];
 };
 
 export type ProviderModelCatalogModel = ModelCatalogModel & {

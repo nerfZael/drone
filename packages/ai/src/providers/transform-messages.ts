@@ -8,6 +8,7 @@ import type {
 	ToolCall,
 	ToolResultMessage,
 } from "../types.js";
+import { sameRequestModel } from "./fast-models.js";
 
 const NON_VISION_USER_IMAGE_PLACEHOLDER = "(image omitted: model does not support images)";
 const NON_VISION_TOOL_IMAGE_PLACEHOLDER = "(tool image omitted: model does not support images)";
@@ -92,7 +93,8 @@ export function transformMessages<TApi extends Api>(
 			const isSameModel =
 				assistantMsg.provider === model.provider &&
 				assistantMsg.api === model.api &&
-				assistantMsg.model === model.id;
+				// A fast model is its base model on a faster tier, so their reasoning replays across a switch.
+				sameRequestModel(assistantMsg.model, model.id);
 
 			const transformedContent = assistantMsg.content.flatMap((block) => {
 				if (block.type === "thinking") {

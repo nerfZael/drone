@@ -7,7 +7,7 @@ import type { UsageObservation } from '@drone/assistant-chat';
 export type HubGenerationAttribution = { purpose: string; chatId?: string; droneId?: string; chatName?: string };
 
 /** Covers Hub helper requests such as generated drone names, including failed responses with usage. */
-export async function trackHubGeneration<T>(provider: string, model: string, generate: () => Promise<T>, native = false,
+export async function trackHubGeneration<T>(provider: string, model: string | ((response: any) => string), generate: () => Promise<T>, native = false,
   attribution?: HubGenerationAttribution): Promise<T> {
   const store = getUsageStore();
   const execution = { id: `hub:${crypto.randomUUID()}`, agent: 'native', purpose: 'auxiliary',
@@ -27,7 +27,7 @@ export async function trackHubGeneration<T>(provider: string, model: string, gen
       reasoning: usage.outputTokenDetails?.reasoningTokens ?? null,
     } : null;
     const observation: UsageObservation | null = counts ? { ...counts, id: execution.id,
-      model: response?.model ?? model, provider: provider === 'codex' ? 'openai-codex' : provider === 'gemini' ? 'google' : provider,
+      model: response?.model ?? (typeof model === 'function' ? model(response) : model), provider: provider === 'codex' ? 'openai-codex' : provider === 'gemini' ? 'google' : provider,
       complete: status === 'completed', scope: 'request', raw: usage } : null;
     try {
       journal.append({ execution: { ...execution, status }, observations: observation ? [observation] : [], replace: true });

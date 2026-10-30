@@ -115,6 +115,19 @@ describe('Codex discovery', () => {
     expect(stopped).toBe(true);
   });
 
+  test('keeps the service tiers Codex offers for each model', async () => {
+    const models = await discoverCodexModels({
+      async call() {
+        return { data: [
+          { id: 'gpt-6.1-sol', displayName: 'GPT-6.1-Sol', serviceTiers: [{ id: 'priority', name: 'Fast', description: '2x speed' }] },
+          { id: 'plain', displayName: 'Plain' },
+        ], nextCursor: null };
+      },
+      stop() {},
+    });
+    expect(models.map((entry) => entry.serviceTiers)).toEqual([['priority'], undefined]);
+  });
+
   test('forced refresh bypasses the file cache and reports cached fallback on failure', async () => {
     let fails = false;
     let discoveries = 0;

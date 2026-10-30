@@ -7,6 +7,7 @@ const KEY = 'llm.codex-models';
 const bundled = HUB_AGENT_MODEL_OPTIONS.filter((option) => option.provider === 'codex');
 let models: AgentModelCatalogModel[] = [];
 const supported = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh']);
+const dynamicImport = new Function('specifier', 'return import(specifier)') as (specifier: string) => Promise<any>;
 
 export async function saveCodexCatalog(next: AgentModelCatalogModel[]) {
   if (next.length) await (await getHubSettingsRepository()).put(KEY, next);
@@ -25,9 +26,17 @@ export async function loadCodexCatalog() {
     }));
   });
   const ids = new Set(models.map((model) => model.id));
+  // A fast model needs its tier on the account: Codex lists the tiers each model offers, and Ultrafast is limited to
+  // some plans. A catalog saved before tiers were recorded keeps every fast model.
+  const { fastModelServiceTier, responsesRequestModelId } = await dynamicImport('@mariozechner/pi-ai');
+  const tierOffered = (option: HubAgentModelOption) => {
+    const tier = fastModelServiceTier(option.id);
+    const base = models.find((model) => model.id === responsesRequestModelId(option.id));
+    return !tier || !base?.serviceTiers || base.serviceTiers.includes(tier);
+  };
   const others = HUB_AGENT_MODEL_OPTIONS.filter((option) => option.provider !== 'codex');
   HUB_AGENT_MODEL_OPTIONS.splice(0, HUB_AGENT_MODEL_OPTIONS.length,
-    ...others, ...discovered, ...bundled.filter((option) => !ids.has(option.id)));
+    ...others, ...discovered, ...bundled.filter((option) => !ids.has(option.id) && tierOffered(option)));
 }
 
 // Selection discovery does not include verified token limits. Never manufacture

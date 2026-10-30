@@ -11,10 +11,10 @@ describe('native model catalog', () => {
   test('offers GPT-6 models for OpenAI and Codex native agents', () => {
     const catalog = buildNativeModelCatalog(HUB_AGENT_MODEL_OPTIONS);
     for (const provider of ['openai', 'codex']) {
-      for (const id of ['gpt-6.1-sol', 'gpt-6.1-terra', 'gpt-6.1-terra-fast', 'gpt-6-sol', 'gpt-6-luna']) {
+      for (const id of ['gpt-6.1-sol', 'gpt-6.1-sol-fast', 'gpt-6.1-sol-ultrafast', 'gpt-6.1-terra', 'gpt-6.1-terra-fast', 'gpt-6-sol', 'gpt-6-luna']) {
         expect(catalog.find((model) => model.provider === provider && model.id === id))
           .toMatchObject({
-            reasoningLevels: provider === 'openai' && id !== 'gpt-6.1-sol' ? ['off', 'low', 'medium', 'high', 'xhigh'] : ['low', 'medium', 'high', 'xhigh'],
+            reasoningLevels: provider === 'openai' && !id.startsWith('gpt-6.1-sol') ? ['off', 'low', 'medium', 'high', 'xhigh'] : ['low', 'medium', 'high', 'xhigh'],
             defaultReasoningLevel: 'medium',
           });
       }
@@ -63,6 +63,36 @@ describe('native model catalog', () => {
           expect(model.id).toBe(id);
           expect(model.contextWindow).toBe(272000);
         }
+      } finally {
+        await (await getHubSettingsRepository()).put('llm.codex-models', []);
+        await loadCodexCatalog();
+        HUB_AGENT_MODEL_OPTIONS.splice(0, HUB_AGENT_MODEL_OPTIONS.length, ...original);
+        resetHubSettingsRepositoryForTests();
+      }
+    });
+  });
+
+  test('Codex offers a fast model only when the account has its service tier', async () => {
+    const original = [...HUB_AGENT_MODEL_OPTIONS];
+    const codexIds = () => new Set(HUB_AGENT_MODEL_OPTIONS.filter((option) => option.provider === 'codex').map((option) => option.id));
+    await withTempDroneDataDir('codex-tiers-', async () => {
+      resetHubSettingsRepositoryForTests();
+      try {
+        const sol = { id: 'gpt-6.1-sol', label: 'GPT-6.1-Sol', reasoningLevels: ['low', 'medium'], defaultReasoningLevel: 'medium' };
+        await saveCodexCatalog([{ ...sol, serviceTiers: ['priority'] }]);
+        await loadCodexCatalog();
+        expect(codexIds().has('gpt-6.1-sol-fast')).toBe(true);
+        expect(codexIds().has('gpt-6.1-sol-ultrafast')).toBe(false);
+        expect(codexIds().has('gpt-6.1-terra-fast')).toBe(true); // Terra is not in the catalog, so nothing says it lacks the tier
+
+        await saveCodexCatalog([{ ...sol, serviceTiers: ['priority', 'ultrafast'] }]);
+        await loadCodexCatalog();
+        expect(codexIds().has('gpt-6.1-sol-ultrafast')).toBe(true);
+
+        await saveCodexCatalog([sol]); // saved before tiers were recorded
+        await loadCodexCatalog();
+        expect(codexIds().has('gpt-6.1-sol-ultrafast')).toBe(true);
+        expect(HUB_AGENT_MODEL_OPTIONS.some((option) => option.provider === 'openai' && option.id === 'gpt-6.1-sol-ultrafast')).toBe(true);
       } finally {
         await (await getHubSettingsRepository()).put('llm.codex-models', []);
         await loadCodexCatalog();

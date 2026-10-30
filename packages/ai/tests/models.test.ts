@@ -41,6 +41,18 @@ describe("model registry", () => {
 		});
 	}
 
+	for (const provider of ["openai", "openai-codex"] as const) {
+		it(`prices ${provider}/gpt-6.1-sol-fast and -ultrafast at Sol's standard rates, which their tiers multiply`, () => {
+			const sol = getModel(provider, "gpt-6.1-sol");
+			for (const id of ["gpt-6.1-sol-fast", "gpt-6.1-sol-ultrafast"] as const) {
+				const model = getModel(provider, id);
+				expect(model.cost).toEqual(sol.cost);
+				expect(model.contextWindow).toBe(sol.contextWindow);
+				expect(getSupportedThinkingLevels(model)).toEqual(getSupportedThinkingLevels(sol));
+			}
+		});
+	}
+
 	it("includes Gemini 3.5 Flash-Lite with its documented thinking levels", () => {
 		const model = getModel("google", "gemini-3.5-flash-lite");
 

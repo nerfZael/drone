@@ -11,6 +11,9 @@ type Bundled = Pick<UsagePrice, 'input' | 'output' | 'cacheRead' | 'cacheWrite'>
 const BUNDLED: Record<string, Bundled> = {
   // https://developers.openai.com/api/docs/pricing (standard rates, verified 2026-09-30)
   'gpt-6.1-sol': { input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10, longContext: { inputTokensAbove: 272_000, input: 4, cacheRead: 0.2, cacheWrite: 5, output: 15 } },
+  // Fast and Ultrafast tables on the same page (verified 2026-10-30): 2x and 6x standard, long context included
+  'gpt-6.1-sol-fast': { input: 4, cacheRead: 0.2, cacheWrite: 5, output: 20, longContext: { inputTokensAbove: 272_000, input: 8, cacheRead: 0.4, cacheWrite: 10, output: 30 } },
+  'gpt-6.1-sol-ultrafast': { input: 12, cacheRead: 0.6, cacheWrite: 15, output: 60, longContext: { inputTokensAbove: 272_000, input: 24, cacheRead: 1.2, cacheWrite: 30, output: 90 } },
   // https://developers.openai.com/api/docs/models/gpt-6.1-terra (verified 2026-10-27); Fast is fast mode, 2x standard
   'gpt-6.1-terra': { input: 1, cacheRead: 0.05, cacheWrite: 1.25, output: 5, longContext: { inputTokensAbove: 272_000, input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 7.5 } },
   'gpt-6.1-terra-fast': { input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10, longContext: { inputTokensAbove: 272_000, input: 4, cacheRead: 0.2, cacheWrite: 5, output: 15 } },

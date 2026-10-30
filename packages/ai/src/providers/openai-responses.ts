@@ -23,6 +23,7 @@ import {
 	convertResponsesTools,
 	processResponsesStream,
 	responsesRequestModelId,
+	serviceTierCostMultiplier,
 	withFastModelServiceTier,
 } from "./openai-responses-shared.js";
 import { buildBaseOptions } from "./simple-options.js";
@@ -272,26 +273,12 @@ function buildParams(model: Model<"openai-responses">, context: Context, options
 	return params;
 }
 
-function getServiceTierCostMultiplier(
-	model: Pick<Model<"openai-responses">, "id">,
-	serviceTier: ResponseCreateParamsStreaming["service_tier"] | undefined,
-): number {
-	switch (serviceTier) {
-		case "flex":
-			return 0.5;
-		case "priority":
-			return model.id === "gpt-5.5" ? 2.5 : 2;
-		default:
-			return 1;
-	}
-}
-
 function applyServiceTierPricing(
 	usage: Usage,
 	serviceTier: ResponseCreateParamsStreaming["service_tier"] | undefined,
 	model: Pick<Model<"openai-responses">, "id">,
 ) {
-	const multiplier = getServiceTierCostMultiplier(model, serviceTier);
+	const multiplier = serviceTierCostMultiplier(model.id, serviceTier);
 	if (multiplier === 1) return;
 
 	usage.cost.input *= multiplier;

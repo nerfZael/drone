@@ -31,7 +31,7 @@ test('bundled long-context rates join the catalog price, survive a catalog refre
   await refreshUsagePrices(store, fetcher);
   await new Promise(r => setTimeout(r, 5));
   store.addPrice({ provider: 'openai', model: 'gpt-6-luna', effectiveAt: new Date().toISOString(), source: 'mine', input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: null, origin: 'manual' });
-  expect(applyBundledPrices(store)).toBe(9); // both Sol versions, Terra and Terra Fast for both providers, luna for openai-codex; the manual openai luna stays
+  expect(applyBundledPrices(store)).toBe(13); // both Sol versions, Sol Fast and Ultrafast, Terra and Terra Fast for both providers, luna for openai-codex; the manual openai luna stays
   expect(applyBundledPrices(store)).toBe(0);
   const codexSol = store.currentPrice('openai-codex', 'gpt-6-sol')!;
   expect(codexSol).toMatchObject({ input: 2, cacheWrite: 2.5, origin: 'bundled', longContext: { inputTokensAbove: 272_000, output: 15 } });
@@ -74,6 +74,21 @@ test('GPT-6.1 Terra Fast is priced at twice Terra, long context included', () =>
     for (const input of [100_000, 300_000]) {
       const tokens = { input, cacheRead: 150_000, cacheWrite: 22_000, output: 10_000, reasoning: null };
       expect(estimateUsageCost(fast, tokens)).toBeCloseTo(2 * estimateUsageCost(terra, tokens)!, 10);
+    }
+  }
+});
+
+test('GPT-6.1 Sol Fast and Ultrafast are priced at twice and six times Sol, long context included', () => {
+  const store = new UsageStore(':memory:');
+  applyBundledPrices(store);
+  for (const provider of ['openai', 'openai-codex']) {
+    const sol = store.currentPrice(provider, 'gpt-6.1-sol')!;
+    for (const [id, multiplier] of [['gpt-6.1-sol-fast', 2], ['gpt-6.1-sol-ultrafast', 6]] as const) {
+      const fast = store.currentPrice(provider, id)!;
+      for (const input of [100_000, 300_000]) {
+        const tokens = { input, cacheRead: 150_000, cacheWrite: 22_000, output: 10_000, reasoning: null };
+        expect(estimateUsageCost(fast, tokens)).toBeCloseTo(multiplier * estimateUsageCost(sol, tokens)!, 10);
+      }
     }
   }
 });

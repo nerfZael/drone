@@ -46,6 +46,7 @@ import {
 	convertResponsesTools,
 	processResponsesStream,
 	responsesRequestModelId,
+	serviceTierCostMultiplier,
 	withFastModelServiceTier,
 } from "./openai-responses-shared.js";
 import { buildBaseOptions } from "./simple-options.js";
@@ -473,26 +474,12 @@ export function codexPromptCacheKey(sessionId: string | undefined): string | und
 	return `sid-${shortHash(sessionId)}`;
 }
 
-function getServiceTierCostMultiplier(
-	model: Pick<Model<"openai-codex-responses">, "id">,
-	serviceTier: ResponseCreateParamsStreaming["service_tier"] | undefined,
-): number {
-	switch (serviceTier) {
-		case "flex":
-			return 0.5;
-		case "priority":
-			return model.id === "gpt-5.5" ? 2.5 : 2;
-		default:
-			return 1;
-	}
-}
-
 function applyServiceTierPricing(
 	usage: Usage,
 	serviceTier: ResponseCreateParamsStreaming["service_tier"] | undefined,
 	model: Pick<Model<"openai-codex-responses">, "id">,
 ) {
-	const multiplier = getServiceTierCostMultiplier(model, serviceTier);
+	const multiplier = serviceTierCostMultiplier(model.id, serviceTier);
 	if (multiplier === 1) return;
 
 	usage.cost.input *= multiplier;
@@ -506,7 +493,10 @@ function resolveCodexServiceTier(
 	responseServiceTier: ResponseCreateParamsStreaming["service_tier"] | undefined,
 	requestServiceTier: ResponseCreateParamsStreaming["service_tier"] | undefined,
 ): ResponseCreateParamsStreaming["service_tier"] | undefined {
-	if (responseServiceTier === "default" && (requestServiceTier === "flex" || requestServiceTier === "priority")) {
+	if (
+		responseServiceTier === "default" &&
+		(requestServiceTier === "flex" || requestServiceTier === "priority" || (requestServiceTier as string) === "ultrafast")
+	) {
 		return requestServiceTier;
 	}
 	return responseServiceTier ?? requestServiceTier;

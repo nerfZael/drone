@@ -99,6 +99,10 @@ function isGpt6WithReasoningNone(modelId: string): boolean {
 	);
 }
 
+function isGpt61Sol(modelId: string): boolean {
+	return modelId === "gpt-6.1-sol" || modelId === "gpt-6.1-sol-fast" || modelId === "gpt-6.1-sol-ultrafast";
+}
+
 function supportsOpenAiXhigh(modelId: string): boolean {
 	return (
 		modelId.includes("gpt-5.2") ||
@@ -107,7 +111,7 @@ function supportsOpenAiXhigh(modelId: string): boolean {
 		modelId.includes("gpt-5.5") ||
 		modelId.includes("gpt-5.6") ||
 		isGpt6WithReasoningNone(modelId) ||
-		modelId === "gpt-6.1-sol"
+		isGpt61Sol(modelId)
 	);
 }
 
@@ -178,7 +182,7 @@ function applyThinkingLevelMetadata(model: Model<any>): void {
 	if (model.provider === "openai-codex" && supportsOpenAiXhigh(model.id)) {
 		mergeThinkingLevelMap(model, { minimal: "low" });
 	}
-	if (model.id === "gpt-6.1-sol") {
+	if (isGpt61Sol(model.id)) {
 		mergeThinkingLevelMap(model, { off: null, minimal: null, xhigh: "xhigh" });
 	}
 	if (isGpt6WithReasoningNone(model.id)) {
@@ -1216,10 +1220,12 @@ async function generateModels() {
 	// Official metadata: https://developers.openai.com/api/docs/models/gpt-6-sol
 	// https://developers.openai.com/api/docs/models/gpt-6-luna and /api/docs/pricing
 	// https://developers.openai.com/api/docs/models/gpt-6.1-sol
-	// https://developers.openai.com/api/docs/models/gpt-6.1-terra (fast mode: the priority tier at 2x, which the
-	// providers apply to the fast model's standard rates)
+	// https://developers.openai.com/api/docs/models/gpt-6.1-terra (fast mode: the priority tier at 2x, and for 6.1 Sol
+	// ultrafast mode at 6x, which the providers apply to the fast model's standard rates)
 	const latestGptModels = [
 		{ id: "gpt-6.1-sol", name: "GPT-6.1 Sol", cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 } },
+		{ id: "gpt-6.1-sol-fast", name: "GPT-6.1 Sol Fast", cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 } },
+		{ id: "gpt-6.1-sol-ultrafast", name: "GPT-6.1 Sol Ultrafast", cost: { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 } },
 		{ id: "gpt-6.1-terra", name: "GPT-6.1 Terra", cost: { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 } },
 		{ id: "gpt-6.1-terra-fast", name: "GPT-6.1 Terra Fast", cost: { input: 1, output: 5, cacheRead: 0.05, cacheWrite: 1.25 } },
 		{ id: "gpt-6-sol", name: "GPT-6 Sol", cost: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 } },

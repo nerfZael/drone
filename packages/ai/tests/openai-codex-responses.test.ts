@@ -61,6 +61,15 @@ describe("openai codex responses", () => {
 		expect(standard.service_tier).toBeUndefined();
 	});
 
+	test("sends GPT-6.1 Sol Fast and Ultrafast as GPT-6.1 Sol on the priority and ultrafast tiers", async () => {
+		for (const [id, tier] of [["gpt-6.1-sol-fast", "priority"], ["gpt-6.1-sol-ultrafast", "ultrafast"]] as const) {
+			const payload = await capturePayload(getModel("openai-codex", id), "high");
+			expect(payload.model).toBe("gpt-6.1-sol");
+			expect(payload.service_tier).toBe(tier);
+			expect(payload.reasoning.effort).toBe("high");
+		}
+	});
+
 	test.each(["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"])("registers %s for ChatGPT authentication", (modelId) => {
 		const model = getModel("openai-codex", modelId) as Model<"openai-codex-responses">;
 

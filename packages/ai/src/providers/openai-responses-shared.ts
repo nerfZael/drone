@@ -31,7 +31,10 @@ import type { AssistantMessageEventStream } from "../utils/event-stream.js";
 import { shortHash } from "../utils/hash.js";
 import { parseStreamingJson } from "../utils/json-parse.js";
 import { sanitizeSurrogates } from "../utils/sanitize-unicode.js";
+import { fastModelServiceTier, responsesRequestModelId, sameRequestModel } from "./fast-models.js";
 import { transformMessages } from "./transform-messages.js";
+
+export { fastModelServiceTier, responsesRequestModelId, sameRequestModel } from "./fast-models.js";
 
 // =============================================================================
 // Utilities
@@ -75,26 +78,32 @@ export interface OpenAIResponsesStreamOptions {
 	) => void;
 }
 
-/**
- * Fast models are their base model on the priority service tier (OpenAI's "fast mode", 2x the standard rates). They
- * get their own ids so a chat can pick one like any other model; requests name the base model.
- */
-const FAST_MODEL_BASE_IDS: Record<string, string> = {
-	"gpt-6.1-terra-fast": "gpt-6.1-terra",
-};
-
-/** The model id a request names: a fast model's base model, any other model's own id. */
-export function responsesRequestModelId(modelId: string): string {
-	return FAST_MODEL_BASE_IDS[modelId] ?? modelId;
-}
-
-/** Options with a fast model's priority tier filled in, unless the caller chose a tier. */
+/** Options with a fast model's service tier filled in, unless the caller chose a tier. */
 export function withFastModelServiceTier<T extends { serviceTier?: ResponseCreateParamsStreaming["service_tier"] }>(
 	modelId: string,
 	options: T | undefined,
 ): T | undefined {
-	if (!(modelId in FAST_MODEL_BASE_IDS) || options?.serviceTier !== undefined) return options;
-	return { ...options, serviceTier: "priority" } as T;
+	const serviceTier = fastModelServiceTier(modelId);
+	if (!serviceTier || options?.serviceTier !== undefined) return options;
+	// The SDK's tier type predates ultrafast; the API takes it as is.
+	return { ...options, serviceTier: serviceTier as ResponseCreateParamsStreaming["service_tier"] } as T;
+}
+
+/**
+ * What a service tier costs relative to the standard rates. Responses name the priority tier "fast" for newer models.
+ */
+export function serviceTierCostMultiplier(modelId: string, serviceTier: string | null | undefined): number {
+	switch (serviceTier) {
+		case "flex":
+			return 0.5;
+		case "priority":
+		case "fast":
+			return modelId === "gpt-5.5" ? 2.5 : 2;
+		case "ultrafast":
+			return 6;
+		default:
+			return 1;
+	}
 }
 
 export interface ConvertResponsesMessagesOptions {
@@ -210,7 +219,7 @@ export function convertResponsesMessages<TApi extends Api>(
 			const output: ResponseInput = [];
 			const assistantMsg = msg as AssistantMessage;
 			const isDifferentModel =
-				assistantMsg.model !== model.id &&
+				!sameRequestModel(assistantMsg.model, model.id) &&
 				assistantMsg.provider === model.provider &&
 				assistantMsg.api === model.api;
 
@@ -546,6 +555,15 @@ export async function processResponsesStream<TApi extends Api>(
 					? options.resolveServiceTier(response?.service_tier, options.serviceTier)
 					: (response?.service_tier ?? options.serviceTier);
 				options.applyServiceTierPricing(output.usage, serviceTier);
+				// OpenAI may run a fast request on the default tier; usage then goes by the base model, at standard rates.
+				const fastTier = fastModelServiceTier(model.id);
+				if (
+					fastTier &&
+					serviceTier &&
+					serviceTierCostMultiplier(model.id, serviceTier) !== serviceTierCostMultiplier(model.id, fastTier)
+				) {
+					output.model = responsesRequestModelId(model.id);
+				}
 			}
 			// Map status to stop reason
 			output.stopReason = mapStopReason(response?.status);
