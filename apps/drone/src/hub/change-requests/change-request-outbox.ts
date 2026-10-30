@@ -23,7 +23,9 @@ export function appendChangeRequestOutboxEvent(
       ? `change-request:${event.requestNumber}:comment:${event.comment.commentId}`
       : event.eventType === 'change_request.comments.changed'
         ? `change-request:${event.requestNumber}:comments:${event.id}`
-        : `change-request:${event.requestNumber}:v${event.stateVersion}`,
+        : event.stack
+          ? `change-request:${event.requestNumber}:stack:v${event.stateVersion}`
+          : `change-request:${event.requestNumber}:v${event.stateVersion}`,
   });
 }
 

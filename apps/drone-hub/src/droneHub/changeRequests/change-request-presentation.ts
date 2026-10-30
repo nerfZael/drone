@@ -2,6 +2,7 @@ import type {
   ChangeRequestCheckoutRef,
   ChangeRequestLanding,
   ChangeRequestLocation,
+  ChangeRequestRevisionView,
   ChangeRequestView,
 } from '@drone/hub-model/change-requests';
 
@@ -79,4 +80,13 @@ export function landingSummary(landing: ChangeRequestLanding, repoRoot?: string)
             : 'Published a pull request for';
   const status = landing.status === 'failed' ? ' (failed)' : landing.status === 'prepared' ? ' (in progress)' : '';
   return `${verb} ${where}${status}`;
+}
+
+/** Why a revision exists, for the ones a person didn't create directly. */
+export function revisionOriginLabel(origin: ChangeRequestRevisionView['origin']): string | null {
+  if (origin.kind === 'stacked_landing') return `Added after #${origin.request}, stacked on this request, landed into its source branch.`;
+  if (origin.kind === 'restacked') return `Moved onto the destination of #${origin.onto} after it landed.`;
+  if (origin.kind === 'retarget') return `Retargeted from revision ${origin.fromRevision}.`;
+  if (origin.kind === 'review') return 'Published from a review workspace.';
+  return null;
 }

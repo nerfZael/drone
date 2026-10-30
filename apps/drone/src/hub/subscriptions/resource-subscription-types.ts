@@ -10,6 +10,7 @@ export const RESOURCE_SUBSCRIPTION_EVENTS = [
   'change_request.merged',
   'change_request.closed',
   'change_request.comment.created',
+  'change_request.stack_updated',
   'cron.triggered',
   'question_request.resolved',
   'custom.emitted',

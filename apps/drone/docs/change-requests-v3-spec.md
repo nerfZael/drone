@@ -889,3 +889,26 @@ author sees at a glance whether there is feedback.
     outdated across revisions, replies, resolve, and author-only edit and delete.
   - Authorization tests for the comment tools.
 
+
+## 15. ✏️ Stacked change requests (built 2026-10-29, branch `feat/stacked-change-requests`)
+
+The plan and its decisions are in `todos/stacked-change-requests.md` (in the main checkout, not committed). What was built:
+
+- **Detection.** A request is stacked on an open request when its destination is that request's source branch: the same branch in the same checkout, or the origin branch that the source branch tracks (`<branch>@{upstream}` is `origin/<branch>`). Upstream checks are cached for 5 minutes. When the checkout can't be read, such as a stopped drone, matching branch names count as stacked. Views carry `stackedOn`, `stackedBelow`, `stackedOnClosed`, `sourceAhead` and `landingNotes`.
+- **A child lands into the parent's source branch** (Merge or Commit through the Hub). The parent gets a revision with origin `{ kind: 'stacked_landing', request }`, built straight from the landing commit already in the review store. It doesn't recapture the checkout, so a dirty or switched checkout doesn't block it. Landings on origin don't refresh a parent whose source is a checkout; `sourceAhead` shows once that checkout pulls.
+- **A parent completes.** Each open child is retargeted to the parent's destination in one transaction, with a revision of origin `{ kind: 'restacked', onto }`.
+  - **Base:** `merge-base(child source head, parent's landed source head)`, so the diff and commit list show only the child's own work.
+  - **Landing:** the candidate still uses Git's own merge base. That merges cleanly because the parent's changes are identical on both sides. Real conflicts show as `conflicted` like any other request.
+  - **If the move fails,** the child keeps its target and gets `lastError`.
+- **`change_request.stack_updated`.** It is queued with each revision the stack causes, with payload `stack: { reason, otherRequest, revision }` and its own outbox key. Creators are auto-subscribed to it.
+- **Locks.** The follow-up updates run after the landing's lock is released, so a parent and a child landing at the same time can't deadlock.
+- **`sourceAhead`** compares the last revision captured from the source branch (`checkout` or `stacked_landing` origin) with the tracked tip of that branch. Like the destination tip, it updates when the request is refreshed.
+- **UI.**
+  - **List:** "Stacked on #N" and "New commits" chips.
+  - **Detail:** strips for stacked-on (with Open #N), builds-on-this, parent-closed, and source-ahead (with Refresh).
+  - **Land panel:** the landing notes.
+  - **History:** a line explaining stack revisions.
+- **Not covered yet:**
+  - A parent merged through its GitHub pull request doesn't restack its children.
+  - Landings confirmed by startup recovery don't run the follow-ups.
+- **Tests:** seven real-repo scenarios in `tests/node/change-requests-v3.test.ts` (`stacks:`), and delivery in `tests/node/change-request-stack-events.test.ts`.

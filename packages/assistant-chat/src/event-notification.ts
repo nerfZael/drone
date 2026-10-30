@@ -274,6 +274,7 @@ export function eventNotificationEventLabel(eventTypeRaw: unknown): string {
     'change_request.merged': 'Change request merged',
     'change_request.closed': 'Change request closed',
     'change_request.comment.created': 'Change request comment',
+    'change_request.stack_updated': 'Change request stack',
     'cron.triggered': 'Scheduled run',
     'question_request.resolved': 'Question responses',
     'custom.emitted': 'Custom event emitted',

@@ -194,6 +194,13 @@ export function ChangeRequestLandPanel({
         ))}
       </div>
 
+      {request.landingNotes.length > 0 ? (
+        <div className="mt-2 grid gap-1 text-[var(--fg-secondary)]">
+          {request.landingNotes.map((note) => (
+            <div key={note}>{note}</div>
+          ))}
+        </div>
+      ) : null}
       <div className="mt-2 grid gap-2 md:grid-cols-2">
         {option && !option.allowed ? (
           <div className="text-[var(--muted)] md:col-span-2">{option.reason}</div>

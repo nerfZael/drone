@@ -65,6 +65,7 @@ type Fixture = {
   beta: string;
   service: ChangeRequestService;
   repository: SqliteChangeRequestRepository;
+  database: ReturnType<typeof memoryHubDatabase>['database'];
   stopped: Set<string>;
   chatWrites: Set<string>;
   close: () => Promise<void>;
@@ -151,6 +152,7 @@ async function fixture(): Promise<Fixture> {
     beta,
     service,
     repository,
+    database,
     stopped,
     chatWrites,
     close: async () => {
@@ -797,4 +799,226 @@ test('byte ranges for video seeking', () => {
   assert.equal(byteRange('bytes=10-', 10), 'unsatisfiable');
   assert.equal(byteRange(undefined, 10), null);
   assert.equal(byteRange('bytes=0-1,4-5', 10), null);
+});
+
+/** Stack events queued for a request, as `reason:otherRequest:revision`. */
+function stackEvents(f: Fixture, requestNumber: number): string[] {
+  return f.database.read((connection) =>
+    (
+      connection
+        .prepare(
+          "SELECT payload_json AS payload FROM hub_outbox WHERE topic = 'change-request.events' AND event_type = 'change_request.stack_updated' AND aggregate_id = ? ORDER BY id",
+        )
+        .all(String(requestNumber)) as Array<{ payload: string }>
+    ).map(({ payload }) => {
+      const stack = JSON.parse(payload).stack;
+      return `${stack.reason}:${stack.otherRequest}:${stack.revision}`;
+    }),
+  );
+}
+
+/**
+ * #1 proposes alpha's branch A into dev on origin. #2 proposes beta's branch B,
+ * built on A, into A in alpha's checkout.
+ */
+async function stackOfTwo(f: Fixture): Promise<void> {
+  await git(f.alpha, 'checkout', '-q', '-b', 'A', 'origin/dev');
+  await commitFile(f.alpha, 'src/a.txt', 'from A\n');
+  await f.service.create({ droneRef: 'alpha', title: 'A', destinationBranch: 'dev', actor: user });
+  await git(f.beta, 'fetch', '-q', f.alpha, 'A:A');
+  await git(f.beta, 'checkout', '-q', '-b', 'B', 'A');
+  await commitFile(f.beta, 'src/b.txt', 'from B\n');
+  await f.service.create({
+    droneRef: 'beta',
+    title: 'B',
+    destinationBranch: 'A',
+    destinationLocation: `drone:alpha:${f.alpha}`,
+    actor: user,
+  });
+}
+
+async function changedPaths(f: Fixture, requestNumber: number): Promise<string[]> {
+  return (await f.service.changes(requestNumber)).entries.map((entry) => entry.path);
+}
+
+test('stacks: a child shows only its changes, and landing it gives the parent a revision', async () => {
+  const f = await fixture();
+  try {
+    await stackOfTwo(f);
+    const parent = await f.service.get(1);
+    const child = await f.service.get(2);
+    assert.equal(child.stackedOn, 1);
+    assert.deepEqual(parent.stackedBelow, [2]);
+    assert.equal(parent.stackedOn, null);
+    assert.match(parent.landingNotes[0] ?? '', /#2 is stacked on this request/);
+    assert.deepEqual(await changedPaths(f, 2), ['src/b.txt']);
+
+    const landed = await f.service.land(2, { method: 'commit', actor: user, message: 'B (CR #2)' });
+    assert.equal(landed.request.status, 'merged');
+    const refreshed = await f.service.get(1);
+    assert.equal(refreshed.revision, 2);
+    assert.equal(refreshed.sourceHeadSha, landed.landing.afterSha);
+    assert.deepEqual(refreshed.stackedBelow, []);
+    assert.equal(refreshed.sourceAhead, false);
+    const revisions = await f.service.revisions(1);
+    assert.deepEqual(revisions[0]?.origin, { kind: 'stacked_landing', request: 2 });
+    assert.deepEqual(await changedPaths(f, 1), ['src/a.txt', 'src/b.txt']);
+    assert.deepEqual(stackEvents(f, 1), ['parent_refreshed:2:2']);
+    assert.deepEqual(stackEvents(f, 2), []);
+
+    // An ordinary edit is not a stack event.
+    await f.service.update(1, { title: 'A and B', actor: user });
+    assert.deepEqual(stackEvents(f, 1), ['parent_refreshed:2:2']);
+  } finally {
+    await f.close();
+  }
+});
+
+test('stacks: when the parent lands first, the child moves onto its destination and still shows only its changes', async () => {
+  const f = await fixture();
+  try {
+    await stackOfTwo(f);
+    await f.service.updatePolicy({ droneId: 'alpha' }, { acceptRisk: true });
+    const parentLanded = await f.service.land(1, { method: 'merge', actor: user, message: 'A (CR #1)' });
+    assert.equal(parentLanded.request.status, 'merged');
+
+    const child = await f.service.get(2, { refresh: true });
+    assert.deepEqual(child.destination, { location: { kind: 'origin' }, branch: 'dev', createFrom: null });
+    assert.equal(child.revision, 2);
+    assert.equal(child.stackedOn, null);
+    assert.equal(child.conflicted, false);
+    assert.deepEqual(await changedPaths(f, 2), ['src/b.txt']);
+    const revisions = await f.service.revisions(2);
+    assert.deepEqual(revisions[0]?.origin, { kind: 'restacked', onto: 1 });
+    assert.deepEqual(revisions[0]?.commits.map((commit) => commit.subject), ['edit src/b.txt']);
+    assert.deepEqual(stackEvents(f, 2), ['restacked:1:2']);
+
+    const childLanded = await f.service.land(2, { method: 'merge', actor: user, message: 'B (CR #2)' });
+    assert.equal(childLanded.request.status, 'merged');
+    const dev = childLanded.landing.afterSha!;
+    assert.equal(await git(f.origin, 'show', `${dev}:src/a.txt`), 'from A');
+    assert.equal(await git(f.origin, 'show', `${dev}:src/b.txt`), 'from B');
+    assert.equal(await git(f.origin, 'rev-parse', `${dev}^`), parentLanded.landing.afterSha);
+  } finally {
+    await f.close();
+  }
+});
+
+test('stacks: a restacked child that conflicts with the new destination shows as conflicted', async () => {
+  const f = await fixture();
+  try {
+    await stackOfTwo(f);
+    await git(f.host, 'checkout', '-q', '-b', 'dev', 'origin/dev');
+    await commitFile(f.host, 'src/b.txt', 'someone else\n');
+    await git(f.host, 'push', '-q', 'origin', 'dev');
+    await f.service.updatePolicy({ droneId: 'alpha' }, { acceptRisk: true });
+    await f.service.land(1, { method: 'merge', actor: user });
+    const child = await f.service.get(2, { refresh: true });
+    assert.equal(child.destination.branch, 'dev');
+    assert.equal(child.conflicted, true);
+    assert.deepEqual(child.conflictFiles, ['src/b.txt']);
+    assert.deepEqual(await changedPaths(f, 2), ['src/b.txt']);
+  } finally {
+    await f.close();
+  }
+});
+
+test('stacks: three levels; landing the middle one updates the bottom and moves the top', async () => {
+  const f = await fixture();
+  try {
+    await stackOfTwo(f);
+    await git(f.host, 'fetch', '-q', f.beta, 'B:B');
+    await git(f.host, 'checkout', '-q', '-b', 'C', 'B');
+    await commitFile(f.host, 'src/c.txt', 'from C\n');
+    const root = await f.service.create({
+      droneRef: 'alpha',
+      title: 'C',
+      source: `host:${f.host}`,
+      destinationBranch: 'B',
+      destinationLocation: `drone:beta:${f.beta}`,
+      actor: user,
+    });
+    assert.equal(root.number, 3);
+    assert.equal(root.stackedOn, 2);
+    assert.deepEqual((await f.service.get(2)).stackedBelow, [3]);
+
+    await f.service.land(2, { method: 'commit', actor: user });
+    assert.equal((await f.service.get(1)).revision, 2);
+    const top = await f.service.get(3);
+    assert.deepEqual(top.destination, {
+      location: { kind: 'checkout', checkout: { runtime: 'container', droneId: 'alpha', path: f.alpha } },
+      branch: 'A',
+      createFrom: null,
+    });
+    assert.equal(top.stackedOn, 1);
+    assert.deepEqual(await changedPaths(f, 3), ['src/c.txt']);
+    assert.deepEqual((await f.service.get(1)).stackedBelow, [3]);
+  } finally {
+    await f.close();
+  }
+});
+
+test('stacks: a child on the origin branch the parent tracks is stacked, and only marks the parent ahead', async () => {
+  const f = await fixture();
+  try {
+    await git(f.alpha, 'checkout', '-q', '-b', 'A', 'origin/dev');
+    await commitFile(f.alpha, 'src/a.txt', 'from A\n');
+    await git(f.alpha, 'push', '-q', '-u', 'origin', 'A');
+    await f.service.create({ droneRef: 'alpha', title: 'A', destinationBranch: 'dev', actor: user });
+    await git(f.beta, 'fetch', '-q', 'origin');
+    await git(f.beta, 'checkout', '-q', '-b', 'B', 'origin/A');
+    await commitFile(f.beta, 'src/b.txt', 'from B\n');
+    await f.service.create({ droneRef: 'beta', title: 'B', destinationBranch: 'A', actor: user });
+    assert.equal((await f.service.get(2)).stackedOn, 1);
+    assert.deepEqual((await f.service.get(1)).stackedBelow, [2]);
+
+    await f.service.updatePolicy({ droneId: 'alpha' }, { acceptRisk: true });
+    await f.service.land(2, { method: 'merge', actor: user });
+    const parent = await f.service.get(1, { refresh: true });
+    assert.equal(parent.revision, 1);
+    assert.equal(parent.sourceAhead, false, 'the checkout has not pulled yet');
+    assert.deepEqual(stackEvents(f, 1), []);
+    await git(f.alpha, 'pull', '-q', '--ff-only');
+    assert.equal((await f.service.get(1, { refresh: true })).sourceAhead, true);
+  } finally {
+    await f.close();
+  }
+});
+
+test('stacks: a branch that does not track origin is not stacked under a request targeting that origin branch', async () => {
+  const f = await fixture();
+  try {
+    await git(f.alpha, 'checkout', '-q', '-b', 'A', 'origin/dev');
+    await commitFile(f.alpha, 'src/a.txt', 'from A\n');
+    await git(f.alpha, 'push', '-q', 'origin', 'A');
+    await f.service.create({ droneRef: 'alpha', title: 'A', destinationBranch: 'dev', actor: user });
+    await git(f.beta, 'fetch', '-q', 'origin');
+    await git(f.beta, 'checkout', '-q', '-b', 'B', 'origin/A');
+    await commitFile(f.beta, 'src/b.txt', 'from B\n');
+    await f.service.create({ droneRef: 'beta', title: 'B', destinationBranch: 'A', actor: user });
+    assert.equal((await f.service.get(2)).stackedOn, null);
+  } finally {
+    await f.close();
+  }
+});
+
+test('stacks: commits made outside the Hub only mark the source ahead; closing a parent leaves the child a notice', async () => {
+  const f = await fixture();
+  try {
+    await stackOfTwo(f);
+    await commitFile(f.alpha, 'src/a.txt', 'from A, edited by hand\n');
+    const parent = await f.service.get(1, { refresh: true });
+    assert.equal(parent.sourceAhead, true);
+    assert.equal(parent.revision, 1);
+    await f.service.update(1, { refreshSnapshot: true, actor: user });
+    assert.equal((await f.service.get(1)).sourceAhead, false);
+
+    await f.service.close(1);
+    const child = await f.service.get(2);
+    assert.equal(child.stackedOn, null);
+    assert.equal(child.stackedOnClosed, 1);
+    assert.equal(child.destination.branch, 'A');
+  } finally {
+    await f.close();
+  }
 });

@@ -25,6 +25,7 @@ import { requestJson } from '../http';
 import { RequestOverview } from '../requests/RequestOverview';
 import { ChangeRequestGithubMirrorPanel } from './ChangeRequestGithubMirrorPanel';
 import { ChangeRequestLandPanel } from './ChangeRequestLandPanel';
+import { requestOpenChangeRequest } from './change-request-navigation';
 import { CommentComposer, CommentThread, useChangeRequestThreads } from './ChangeRequestComments';
 import type { DiffComments, DiffCommentSide } from '../changes/DiffBlock';
 import {
@@ -51,6 +52,7 @@ import {
   checkoutRefId,
   checkoutShortLabel,
   landingSummary,
+  revisionOriginLabel,
   relativeChangeRequestTime,
   shortChangeRequestSha,
 } from './change-request-presentation';
@@ -592,6 +594,9 @@ export function ChangeRequestDetail({
           </div>
           {selectedRevision ? (
             <div className="mt-2">
+              {revisionOriginLabel(selectedRevision.origin) ? (
+                <div className="text-[var(--fg-secondary)]">{revisionOriginLabel(selectedRevision.origin)}</div>
+              ) : null}
               <div className="text-[var(--muted-dim)]">
                 Base{' '}
                 <span className="font-mono">{shortChangeRequestSha(selectedRevision.baseSha)}</span>
@@ -624,6 +629,65 @@ export function ChangeRequestDetail({
         </div>
       ) : null}
 
+      {isOpen && request.stackedOn !== null ? (
+        <UiPanelStatusStrip
+          tone="info"
+          action={
+            <UiToolbarButton
+              size="xsmall"
+              onClick={() => requestOpenChangeRequest({ droneId, requestNumber: request.stackedOn! })}
+            >
+              Open #{request.stackedOn}
+            </UiToolbarButton>
+          }
+        >
+          Stacked on #{request.stackedOn}: this shows only the changes on top of its branch. If #{request.stackedOn}{' '}
+          lands first, this request moves onto its destination.
+        </UiPanelStatusStrip>
+      ) : null}
+      {isOpen && request.stackedBelow.length > 0 ? (
+        <UiPanelStatusStrip tone="info">
+          {request.stackedBelow.map((number, index) => (
+            <React.Fragment key={number}>
+              {index > 0 ? ', ' : null}
+              <button
+                type="button"
+                className="underline decoration-dotted underline-offset-2"
+                onClick={() => requestOpenChangeRequest({ droneId, requestNumber: number })}
+              >
+                #{number}
+              </button>
+            </React.Fragment>
+          ))}{' '}
+          {request.stackedBelow.length === 1 ? 'builds' : 'build'} on this request. Landing{' '}
+          {request.stackedBelow.length === 1 ? 'it' : 'one'} adds a revision here.
+        </UiPanelStatusStrip>
+      ) : null}
+      {isOpen && request.stackedOnClosed !== null ? (
+        <UiPanelStatusStrip tone="warning">
+          #{request.stackedOnClosed}, which this request was stacked on, was closed without landing. Retarget this
+          request with Edit, or land it into {request.destination.branch}.
+        </UiPanelStatusStrip>
+      ) : null}
+      {isOpen && request.sourceAhead && request.source ? (
+        <UiPanelStatusStrip
+          tone="info"
+          action={
+            <UiToolbarButton
+              size="xsmall"
+              loading={busy === 'refresh-source'}
+              disabled={actionDisabled}
+              onClick={() =>
+                void mutate('refresh-source', () => updateChangeRequest(request.number, { refreshSnapshot: true }))
+              }
+            >
+              Refresh
+            </UiToolbarButton>
+          }
+        >
+          {request.source.branch} has new commits this request doesn't include yet.
+        </UiPanelStatusStrip>
+      ) : null}
       {request.conflicted ? (
         <UiPanelStatusStrip tone="danger">
           This request conflicts with{' '}

@@ -14,7 +14,7 @@ import {
   type ChangeRequestDomainEventType,
 } from './change-request-events';
 import { appendChangeRequestOutboxEvent, CHANGE_REQUEST_OUTBOX_TOPIC } from './change-request-outbox';
-import type { ChangeRequestCommentEventDetail } from './change-request-events';
+import type { ChangeRequestCommentEventDetail, ChangeRequestStackEventDetail } from './change-request-events';
 import type {
   ChangeRequestActor,
   ChangeRequestComment,
@@ -181,10 +181,12 @@ export interface ChangeRequestRepository {
   }): ChangeRequestRecord[];
   /** Atomically reads and updates a change request when given an updater function. */
   update(id: string, update: ChangeRequestUpdate): Promise<ChangeRequestRecord>;
+  /** With `stack`, also queues change_request.stack_updated for the new revision. */
   updateWithRevision(
     id: string,
     update: ChangeRequestUpdate,
     revision: ChangeRequestRevisionInsert,
+    options?: { stack?: Omit<ChangeRequestStackEventDetail, 'revision'> },
   ): Promise<ChangeRequestRecord>;
   getRevision(id: string, revision: number): ChangeRequestRevisionRecord | null;
   listRevisions(id: string): ChangeRequestRevisionRecord[];
@@ -1034,10 +1036,18 @@ export class SqliteChangeRequestRepository implements ChangeRequestRepository {
     id: string,
     update: ChangeRequestUpdate,
     revision: ChangeRequestRevisionInsert,
+    options: { stack?: Omit<ChangeRequestStackEventDetail, 'revision'> } = {},
   ): Promise<ChangeRequestRecord> {
-    return await this.database.writeTransaction('update change request', (connection) =>
-      this.applyUpdate(connection, id, update, revision),
-    );
+    return await this.database.writeTransaction('update change request', (connection) => {
+      const changed = this.applyUpdate(connection, id, update, revision);
+      if (options.stack) {
+        appendChangeRequestOutboxEvent(connection, {
+          ...createChangeRequestDomainEvent(changed, 'change_request.stack_updated', changed.updatedAt),
+          stack: { ...options.stack, revision: revision.number },
+        });
+      }
+      return changed;
+    });
   }
 
   async emitEvent(

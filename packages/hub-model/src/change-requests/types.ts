@@ -103,7 +103,11 @@ export type ChangeRequestRevisionOrigin =
   | { kind: 'checkout'; checkout: ChangeRequestCheckoutRef; branch: string }
   | { kind: 'review'; workspaceId: string }
   | { kind: 'revert'; revertsRequest: number }
-  | { kind: 'retarget'; fromRevision: number };
+  | { kind: 'retarget'; fromRevision: number }
+  /** The source branch moved because the Hub landed a change request stacked on this one. */
+  | { kind: 'stacked_landing'; request: number }
+  /** Moved onto the destination of the change request it was stacked on, after that one landed. */
+  | { kind: 'restacked'; onto: number };
 
 /**
  * One immutable proposal published to a change request. Revisions are review
@@ -194,6 +198,19 @@ export type ChangeRequestView = Omit<ChangeRequestRecord, 'id' | 'githubMirror'>
     commentCount: number;
     /** When a thread last got a comment, edit, delete, resolve or reopen; null without threads. */
     commentsUpdatedAt: string | null;
+    /**
+     * The open change request this one is stacked on: its destination is that
+     * request's source branch. Null when it isn't stacked.
+     */
+    stackedOn: number | null;
+    /** Open change requests stacked on this one, lowest number first. */
+    stackedBelow: number[];
+    /** Set when the request this one was stacked on was closed without landing. */
+    stackedOnClosed: number | null;
+    /** The source branch has commits the current revision doesn't include. */
+    sourceAhead: boolean;
+    /** What landing this request will also do, such as moving stacked requests. */
+    landingNotes: string[];
   };
 
 export type ChangeRequestFileChange = {

@@ -61,6 +61,9 @@ import { prepareChangeRequestCandidate } from './prepare-change-request-candidat
 export { ChangeRequestError } from './change-request-error';
 
 const MAX_REVISION_MEDIA_BYTES = 200 * 1024 * 1024;
+const UPSTREAM_CACHE_MS = 5 * 60_000;
+/** Who revisions caused by the stack are attributed to. */
+const STACK_ACTOR: ChangeRequestActor = { kind: 'system', id: null, label: 'DroneHub' };
 const MEDIA_CACHE_BYTES = 256 * 1024 * 1024;
 
 export type ChangeRequestServiceDependencies = ChangeRequestCheckoutDependencies & {
@@ -145,6 +148,7 @@ export class ChangeRequestService {
   private readonly assessmentCache = new Map<string, { conflicted: boolean; conflictFiles: string[] }>();
   private readonly lineStatsCache = new Map<string, ChangeRequestLineStats | null>();
   private readonly mediaCache = new Map<string, Buffer>();
+  private readonly upstreamCache = new Map<string, { tracks: boolean; at: number }>();
 
   constructor(private readonly deps: ChangeRequestServiceDependencies) {
     this.operationLock = deps.operationLock ?? new ChangeRequestOperationLock();
@@ -437,7 +441,8 @@ export class ChangeRequestService {
     input: ChangeRequestLandInput,
   ): Promise<{ request: ChangeRequestView; landing: ChangeRequestLanding; matchesReviewedDestination?: boolean }> {
     const id = this.requiredRecord(requestNumberRaw).id;
-    return await this.withLock(id, async () => {
+    let landed: ChangeRequestLandingRecord | null = null;
+    const result = await this.withLock(id, async () => {
       const record = this.requiredOpenRecord(id);
       const revision = this.currentRevision(record);
       const store = await this.storeFor(record);
@@ -488,15 +493,230 @@ export class ChangeRequestService {
       }
       const updated = this.requiredRecord(id);
       if (updated.status === 'merged') await this.deps.githubMirrorLifecycle?.closeAfterNativeCompletion(updated);
+      landed = result.landing;
       const { requestId: _requestId, ...landing } = result.landing;
       return {
-        request: await this.view(this.requiredRecord(id)),
         landing,
         ...(result.matchesReviewedDestination === undefined
           ? {}
           : { matchesReviewedDestination: result.matchesReviewedDestination }),
       };
     });
+    // Other requests are updated after this one's lock is released, so a
+    // parent and a child landing at once can't wait on each other.
+    if (landed) await this.updateStackAfterLanding(this.requiredRecord(id), landed);
+    return { request: await this.view(this.requiredRecord(id)), ...result };
+  }
+
+  /**
+   * Keeps stacked requests in step after a landing: a request whose source
+   * branch just moved gets a revision with the new commit, and requests
+   * stacked on one that completed move onto its destination.
+   */
+  private async updateStackAfterLanding(record: ChangeRequestRecord, landing: ChangeRequestLandingRecord): Promise<void> {
+    if (landing.status !== 'done' || !landing.afterSha || (landing.method !== 'merge' && landing.method !== 'commit')) {
+      return;
+    }
+    if (landing.afterSha !== landing.beforeSha) await this.refreshStackParents(record, landing, landing.afterSha);
+    if (landing.completesRequest && record.status === 'merged') await this.restackChildren(record, landing);
+  }
+
+  /** Requests whose source is the branch a landing just moved get a revision with that commit. */
+  private async refreshStackParents(
+    child: ChangeRequestRecord,
+    landing: ChangeRequestLandingRecord,
+    afterSha: string,
+  ): Promise<void> {
+    // Sources are checkouts; a landing on origin reaches them only when the
+    // checkout pulls, which the Hub never does. sourceAhead covers that.
+    if (landing.location.kind !== 'checkout') return;
+    const location = landing.location;
+    const parents = this.deps.repository
+      .list({ repositoryId: child.repositoryId, status: 'open' })
+      .filter(
+        (candidate) =>
+          candidate.id !== child.id &&
+          candidate.source?.branch === landing.branch &&
+          sameLocation({ kind: 'checkout', checkout: candidate.source.checkout }, location),
+      );
+    for (const parent of parents) {
+      await this.withLock(parent.id, async () => {
+        const current = this.deps.repository.get(parent.id);
+        if (current?.status !== 'open') return;
+        const store = await this.storeFor(current);
+        const revision = await this.capture.buildRevision(store, {
+          requestId: current.id,
+          revisionNumber: current.revision + 1,
+          sourceHeadSha: afterSha,
+          destination: current.destination,
+          origin: { kind: 'stacked_landing', request: child.number },
+          actor: STACK_ACTOR,
+        });
+        try {
+          const updated = await this.deps.repository.updateWithRevision(
+            current.id,
+            { revision: revision.number, lastError: null, updatedAt: this.deps.now() },
+            revision,
+            { stack: { reason: 'parent_refreshed', otherRequest: child.number } },
+          );
+          await this.deps.githubMirrorLifecycle?.syncAfterNativeUpdate(updated);
+        } catch (error) {
+          await this.capture.discard(store, revision);
+          throw error;
+        }
+      }).catch(() => {
+        // The parent keeps its revision; its source branch now shows as ahead.
+      });
+    }
+  }
+
+  /** Requests stacked on one that just completed move onto its destination, still showing only their own changes. */
+  private async restackChildren(parent: ChangeRequestRecord, landing: ChangeRequestLandingRecord): Promise<void> {
+    const parentSource = parent.source;
+    const parentRevision = this.deps.repository.getRevision(parent.id, landing.revision);
+    if (!parentSource || !parentRevision) return;
+    const destination: ChangeRequestDestination = {
+      location: parent.destination.location,
+      branch: parent.destination.branch,
+      createFrom: null,
+    };
+    const candidates = this.deps.repository
+      .list({ repositoryId: parent.repositoryId, status: 'open' })
+      .filter((candidate) => candidate.id !== parent.id);
+    for (const candidate of candidates) {
+      if (!(await this.destinationIsSource(candidate.destination, parentSource, parent.repoRoot))) continue;
+      await this.withLock(candidate.id, async () => {
+        const current = this.deps.repository.get(candidate.id);
+        if (current?.status !== 'open') return;
+        if (destination.location.kind !== 'origin' && current.githubMirror?.state === 'open') {
+          throw new ChangeRequestError('its open pull request needs an origin branch as the destination');
+        }
+        const store = await this.storeFor(current);
+        const childRevision = this.currentRevision(current);
+        // Diff from where this request left the parent's landed source, so the
+        // parent's changes, now squashed into the destination, don't reappear.
+        const forkPoint = await this.reviewStore.raw(store, [
+          'merge-base',
+          childRevision.sourceHeadSha,
+          parentRevision.sourceHeadSha,
+        ]);
+        const revision = await this.capture.buildRevision(store, {
+          requestId: current.id,
+          revisionNumber: current.revision + 1,
+          sourceHeadSha: childRevision.sourceHeadSha,
+          destination,
+          origin: { kind: 'restacked', onto: parent.number },
+          actor: STACK_ACTOR,
+          ...(forkPoint.code === 0 && forkPoint.stdout.trim() ? { baseSha: forkPoint.stdout.trim() } : {}),
+        });
+        try {
+          const updated = await this.deps.repository.updateWithRevision(
+            current.id,
+            { destination, revision: revision.number, lastError: null, updatedAt: this.deps.now() },
+            revision,
+            { stack: { reason: 'restacked', otherRequest: parent.number } },
+          );
+          await this.deps.githubMirrorLifecycle?.syncAfterNativeUpdate(updated);
+        } catch (error) {
+          await this.capture.discard(store, revision);
+          throw error;
+        }
+      }).catch(async (error: unknown) => {
+        await this.deps.repository
+          .update(candidate.id, {
+            lastError: `#${parent.number} landed, but this request couldn't move onto ${destination.branch}: ${
+              error instanceof Error ? error.message : String(error)
+            } Retarget it with Edit.`,
+            updatedAt: this.deps.now(),
+          })
+          .catch(() => {});
+      });
+    }
+  }
+
+  /**
+   * Whether a destination is a source branch: the same branch in the same
+   * checkout, or the origin branch that checkout's branch tracks.
+   */
+  private async destinationIsSource(
+    destination: ChangeRequestDestination,
+    source: NonNullable<ChangeRequestRecord['source']>,
+    repoRoot: string,
+  ): Promise<boolean> {
+    if (destination.branch !== source.branch) return false;
+    if (destination.location.kind === 'checkout') {
+      return sameLocation(destination.location, { kind: 'checkout', checkout: source.checkout });
+    }
+    const key = `${checkoutId(source.checkout)}\0${source.branch}`;
+    const cached = this.upstreamCache.get(key);
+    if (cached && Date.now() - cached.at < UPSTREAM_CACHE_MS) return cached.tracks;
+    let tracks: boolean;
+    try {
+      const runtime = await this.checkouts.open(source.checkout, repoRoot);
+      const upstream = await runtime.git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', `${source.branch}@{upstream}`]);
+      tracks = upstream.code === 0 && upstream.stdout.trim() === `origin/${source.branch}`;
+    } catch {
+      // The checkout can't be read now, such as a stopped drone: the branch names match, so assume it tracks.
+      return true;
+    }
+    this.upstreamCache.set(key, { tracks, at: Date.now() });
+    return tracks;
+  }
+
+  /** How a request sits in a stack. Only open requests are linked. */
+  private async stackLinks(record: ChangeRequestRecord): Promise<{
+    stackedOn: number | null;
+    stackedBelow: number[];
+    stackedOnClosed: number | null;
+  }> {
+    const none = { stackedOn: null, stackedBelow: [], stackedOnClosed: null };
+    if (record.status !== 'open') return none;
+    const newestFirst = (status: 'open' | 'closed') =>
+      this.deps.repository
+        .list({ repositoryId: record.repositoryId, status })
+        .filter((other) => other.id !== record.id && other.source)
+        .sort((left, right) => right.number - left.number);
+    const stackedOnAmong = async (candidates: ChangeRequestRecord[]) => {
+      for (const candidate of candidates) {
+        if (await this.destinationIsSource(record.destination, candidate.source!, record.repoRoot)) return candidate.number;
+      }
+      return null;
+    };
+    const open = newestFirst('open');
+    const stackedOn = await stackedOnAmong(open);
+    const stackedBelow: number[] = [];
+    if (record.source) {
+      for (const other of this.deps.repository.list({ repositoryId: record.repositoryId, status: 'open' })) {
+        if (other.id === record.id) continue;
+        if (await this.destinationIsSource(other.destination, record.source, record.repoRoot)) {
+          stackedBelow.push(other.number);
+        }
+      }
+    }
+    return {
+      stackedOn,
+      stackedBelow: stackedBelow.sort((left, right) => left - right),
+      stackedOnClosed: stackedOn === null ? await stackedOnAmong(newestFirst('closed')) : null,
+    };
+  }
+
+  /** Whether the source branch has commits the request doesn't include yet. */
+  private async sourceAhead(
+    store: ReviewStore,
+    record: ChangeRequestRecord,
+    refresh: boolean,
+  ): Promise<boolean> {
+    if (!record.source) return false;
+    // Only revisions captured from the source branch say where it was.
+    const captured = this.deps.repository
+      .listRevisions(record.id)
+      .filter((revision) => revision.origin.kind === 'checkout' || revision.origin.kind === 'stacked_landing')
+      .sort((left, right) => right.number - left.number)[0];
+    if (!captured) return false;
+    const tip = await this.destinations
+      .branchTip(store, { kind: 'checkout', checkout: record.source.checkout }, record.source.branch, { refresh })
+      .catch(() => null);
+    return Boolean(tip?.sha && tip.sha !== captured.sourceHeadSha);
   }
 
   /** A new change request that undoes a landed one on top of the destination's current tip. */
@@ -935,6 +1155,9 @@ export class ChangeRequestService {
       openThreadCount: counts.openThreads,
       commentCount: counts.comments,
       commentsUpdatedAt: counts.updatedAt,
+      ...(await this.stackLinks(record)),
+      sourceAhead: false,
+      landingNotes: [] as string[],
       lineStats: null as ChangeRequestLineStats | null,
       landingOptions: [] as ChangeRequestLandingOption[],
       stale: false,
@@ -964,6 +1187,16 @@ export class ChangeRequestService {
     base.destinationSha = tip.sha;
     base.destinationAsOf = tip.asOf;
     base.landingOptions = await this.landingOptions(store, record);
+    base.sourceAhead = await this.sourceAhead(store, record, options.refresh === true);
+    if (base.stackedBelow.length > 0) {
+      const children = base.stackedBelow.map((number) => `#${number}`);
+      const list = children.length === 1 ? children[0] : `${children.slice(0, -1).join(', ')} and ${children.at(-1)}`;
+      base.landingNotes.push(
+        `${list} ${children.length === 1 ? 'is' : 'are'} stacked on this request. When this lands in its destination, ${
+          children.length === 1 ? 'it moves' : 'they move'
+        } onto ${record.destination.branch}, still showing only ${children.length === 1 ? 'its' : 'their'} own changes.`,
+      );
+    }
     if (!tip.sha) return base;
     const assessment = await this.assess(store, revision, tip.sha);
     return {

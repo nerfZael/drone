@@ -109,6 +109,12 @@ export class ChangeRequestCapture {
       origin: ChangeRequestRevisionOrigin;
       actor: ChangeRequestActor;
       refreshDestination?: boolean;
+      /**
+       * Diff from this commit instead of the merge base with the destination.
+       * A restacked request uses the landed parent's source head, so it still
+       * shows only its own changes after the parent was squashed into the destination.
+       */
+      baseSha?: string;
     },
   ): Promise<ChangeRequestRevisionInsert> {
     const tip = await this.deps.destinations.tip(store, input.destination, {
@@ -123,7 +129,9 @@ export class ChangeRequestCapture {
         'destination_missing',
       );
     }
-    const base = await this.deps.reviewStore.raw(store, ['merge-base', tip.sha, input.sourceHeadSha]);
+    const base = input.baseSha
+      ? { code: 0, stdout: input.baseSha }
+      : await this.deps.reviewStore.raw(store, ['merge-base', tip.sha, input.sourceHeadSha]);
     const baseSha = base.stdout.trim().toLowerCase();
     if (base.code !== 0 || !baseSha) {
       throw new ChangeRequestError(

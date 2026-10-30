@@ -10,6 +10,7 @@ export const CHANGE_REQUEST_SUBSCRIPTION_EVENTS = [
   'change_request.merged',
   'change_request.closed',
   'change_request.comment.created',
+  'change_request.stack_updated',
 ] as const;
 
 export type ChangeRequestSubscriptionEventType =
@@ -70,6 +71,7 @@ export function changeRequestSubscriptionEvent(event: ChangeRequestDomainEvent):
             authorChatId: event.comment.author.kind === 'chat' ? event.comment.author.id : null,
           }
         : {}),
+      ...(event.stack ? { stack: event.stack } : {}),
       requestNumber: event.requestNumber,
       stateVersion: event.stateVersion,
       title: request.title,
@@ -111,6 +113,12 @@ function changeRequestEventSummary(event: ChangeRequestDomainEvent): string {
           ? ` on ${anchor.path}`
           : '';
     return `${author.label} ${replyTo ? 'replied' : 'commented'}${where} in change request #${requestNumber}.`;
+  }
+  if (event.eventType === 'change_request.stack_updated' && event.stack) {
+    const { reason, otherRequest, revision } = event.stack;
+    return reason === 'parent_refreshed'
+      ? `#${otherRequest}, stacked on change request #${requestNumber}, landed into its source branch; #${requestNumber} now includes it as revision ${revision}.`
+      : `#${otherRequest}, which change request #${requestNumber} was stacked on, landed; #${requestNumber} moved onto ${event.request.destination.branch} as revision ${revision}.`;
   }
   return `Change request #${requestNumber} was updated.`;
 }

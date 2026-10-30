@@ -116,6 +116,16 @@ export function DroneChangeRequestsDock({
             {!request.destinationExists && request.status === 'open' ? (
               <span className="text-9 text-[var(--accent)]">New branch</span>
             ) : null}
+            {request.stackedOn !== null ? (
+              <span className="text-9 text-[var(--accent)]" title="Shows only the changes on top of that request's branch">
+                Stacked on #{request.stackedOn}
+              </span>
+            ) : null}
+            {request.sourceAhead ? (
+              <span className="text-9 text-[var(--muted)]" title="The source branch has commits this request doesn't include yet">
+                New commits
+              </span>
+            ) : null}
             {request.openThreadCount > 0 ? (
               <span className="text-9 text-[var(--muted)]" title="Unresolved comment threads">
                 {request.openThreadCount} open {request.openThreadCount === 1 ? 'thread' : 'threads'}

@@ -14,6 +14,8 @@ export const CHANGE_REQUEST_DOMAIN_EVENT_TYPES = [
   'change_request.merged',
   'change_request.closed',
   'change_request.comment.created',
+  // A revision the stack caused: a parent refreshed after a child landed, or a child moved after its parent landed.
+  'change_request.stack_updated',
   // Internal: a comment was edited or deleted, or a thread resolved. Refreshes open views; never a subscription event.
   'change_request.comments.changed',
 ] as const;
@@ -30,6 +32,17 @@ export type ChangeRequestDomainEvent = {
     Partial<ChangeRequestAssessment> & { lineStats?: ChangeRequestLineStats | null };
   /** Set on change_request.comment.created. */
   comment?: ChangeRequestCommentEventDetail;
+  /** Set on change_request.stack_updated. */
+  stack?: ChangeRequestStackEventDetail;
+};
+
+export type ChangeRequestStackEventDetail = {
+  /** parent_refreshed: a request stacked on this one landed into its source branch. restacked: the request this one was stacked on landed, and this one moved onto its destination. */
+  reason: 'parent_refreshed' | 'restacked';
+  /** The other request: the child that landed, or the parent that landed. */
+  otherRequest: number;
+  /** The revision the stack added. */
+  revision: number;
 };
 
 export type ChangeRequestCommentEventDetail = {
