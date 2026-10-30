@@ -163,10 +163,7 @@ import {
   resolveSidebarDroneDraftLocation,
   resolveSidebarGroupDraftLocation,
 } from './sidebar-group-draft-location';
-import {
-  continuousDictationStatusLabel,
-  useContinuousDictation,
-} from '../chat/ContinuousDictationContext';
+import { liveDictationStatusLabel, useLiveDictation } from '../chat/LiveDictationContext';
 import { useActiveComposer } from '../chat/ActiveComposerContext';
 import { browserMicrophoneOwnerLabel } from '../chat/browser-microphone-coordinator';
 import {
@@ -189,7 +186,7 @@ const AUTO_MINIMIZE_REOPEN_GUARD_MS = 220;
 const SIDEBAR_DND_IDLE_DISABLE_DELAY_MS = 1500;
 const NO_HIDDEN_SIDEBAR_GROUP_TOKENS = new Set<string>();
 
-function ContinuousDictationIcon({ active }: { active: boolean }) {
+function LiveDictationIcon({ active }: { active: boolean }) {
   return (
     <span className="relative inline-flex h-4 w-4 items-center justify-center" aria-hidden="true">
       {active ? (
@@ -1099,7 +1096,7 @@ export function DroneSidebar({
   readOnlyDisabledDroneReasonById = {},
   readOnlyDroneStatusHintById = {},
 }: DroneSidebarProps) {
-  const continuousDictation = useContinuousDictation();
+  const liveDictation = useLiveDictation();
   const activeComposer = useActiveComposer();
   const [pinnedSidebarTopTarget, setPinnedSidebarTopTarget] =
     React.useState<HTMLDivElement | null>(null);
@@ -1125,27 +1122,24 @@ export function DroneSidebar({
     () => resolveDroneSidebarCapabilities(capabilities),
     [capabilities],
   );
-  const continuousDictationActive = Boolean(
-    continuousDictation && continuousDictation.status !== 'idle',
+  const liveDictationActive = Boolean(
+    liveDictation && liveDictation.status !== 'idle',
   );
-  const continuousDictationBlocked = Boolean(
-    continuousDictation &&
-    !continuousDictationActive &&
-    continuousDictation.microphoneOwner !== null,
+  const liveDictationBlocked = Boolean(
+    liveDictation &&
+    !liveDictationActive &&
+    liveDictation.microphoneOwner !== null,
   );
-  const continuousDictationActionDisabled = Boolean(
-    continuousDictationBlocked,
+  const liveDictationActionDisabled = Boolean(
+    liveDictationBlocked,
   );
-  const continuousDictationLabel = continuousDictation
-    ? continuousDictation.error ||
-      (continuousDictationBlocked && continuousDictation.microphoneOwner
-        ? `${browserMicrophoneOwnerLabel(continuousDictation.microphoneOwner)} is using the microphone.`
-        : continuousDictationActive && !activeComposer.activeComposerId
-          ? 'Continuous dictation is listening · open a chat to receive text.'
-          : continuousDictationStatusLabel(
-              continuousDictation.status,
-              continuousDictation.pendingCount,
-            ))
+  const liveDictationLabel = liveDictation
+    ? liveDictation.error ||
+      (liveDictationBlocked && liveDictation.microphoneOwner
+        ? `${browserMicrophoneOwnerLabel(liveDictation.microphoneOwner)} is using the microphone.`
+        : liveDictationActive && !activeComposer.activeComposerId
+          ? 'Live dictation is listening · open a chat to receive text.'
+          : liveDictationStatusLabel(liveDictation.status))
     : '';
   const {
     sidebarCollapsed,
@@ -3605,13 +3599,13 @@ export function DroneSidebar({
 
         <FileDictationSidebarIndicator />
 
-        {continuousDictation?.error ? (
+        {liveDictation?.error ? (
           <UiPanelStatusStrip tone="danger" className="mx-2 mb-2 rounded border">
-            {continuousDictation.error}
+            {liveDictation.error}
           </UiPanelStatusStrip>
         ) : null}
 
-        {continuousDictation ||
+        {liveDictation ||
         sidebarCapabilities.repoFooter ||
         sidebarCapabilities.sidebarOptions ||
         sidebarCapabilities.collapseControl ? (
@@ -3630,15 +3624,15 @@ export function DroneSidebar({
                 Repositories {repositoryNavigationItems.length || ''}
               </UiToolbarButton>
             ) : null}
-            {continuousDictation ? (
+            {liveDictation ? (
               <UiToolbarIconButton
-                onClick={() => void continuousDictation.toggle()}
-                label={continuousDictationLabel}
-                title={continuousDictationLabel}
-                icon={<ContinuousDictationIcon active={continuousDictationActive} />}
-                tone={continuousDictationActive ? 'danger' : 'accent'}
-                pressed={continuousDictationActive}
-                disabled={continuousDictationActionDisabled}
+                onClick={() => void liveDictation.toggle()}
+                label={liveDictationLabel}
+                title={liveDictationLabel}
+                icon={<LiveDictationIcon active={liveDictationActive} />}
+                tone={liveDictationActive ? 'danger' : 'accent'}
+                pressed={liveDictationActive}
+                disabled={liveDictationActionDisabled}
               />
             ) : null}
             {sidebarCapabilities.sidebarOptions ? (
@@ -3821,15 +3815,15 @@ export function DroneSidebar({
           disabled={!collapsedRailInteractive}
           tabIndex={collapsedRailInteractive ? 0 : -1}
         />
-        {continuousDictation ? (
+        {liveDictation ? (
           <UiToolbarIconButton
-            onClick={() => void continuousDictation.toggle()}
-            label={continuousDictationLabel}
-            title={continuousDictationLabel}
-            icon={<ContinuousDictationIcon active={continuousDictationActive} />}
-            tone={continuousDictationActive ? 'danger' : 'accent'}
-            pressed={continuousDictationActive}
-            disabled={!collapsedRailInteractive || continuousDictationActionDisabled}
+            onClick={() => void liveDictation.toggle()}
+            label={liveDictationLabel}
+            title={liveDictationLabel}
+            icon={<LiveDictationIcon active={liveDictationActive} />}
+            tone={liveDictationActive ? 'danger' : 'accent'}
+            pressed={liveDictationActive}
+            disabled={!collapsedRailInteractive || liveDictationActionDisabled}
             tabIndex={collapsedRailInteractive ? 0 : -1}
           />
         ) : null}

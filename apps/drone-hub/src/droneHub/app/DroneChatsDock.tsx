@@ -195,6 +195,12 @@ export function DroneChatsDock({ drone, selectedChat, options, onDeleteChats, on
     if (!voice && !send && !focus && !asap) return;
     event.preventDefault();
     event.stopPropagation();
+    if ((voice || send || asap) && activeComposer?.hasVoiceShortcutOverride()) {
+      // Live dictation already has its composer: Q stops it and S sends there.
+      if (voice) activeComposer.toggleVoiceRecording();
+      else activeComposer.sendMessage(asap ? 'asap' : undefined);
+      return;
+    }
     if (!selectedNames.length || !activeComposer) return;
     setPendingComposerAction(voice ? 'voice' : focus ? 'focus' : asap ? 'asap' : 'queue');
   };

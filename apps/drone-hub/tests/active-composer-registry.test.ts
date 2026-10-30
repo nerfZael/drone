@@ -247,4 +247,55 @@ describe('ActiveComposerRegistry', () => {
     expect(calls).toEqual(['clone recording', 'clone recording', 'clone recording']);
   });
 
+  test('live dictation takes the voice shortcuts while it runs and hears composers leave', () => {
+    const registry = new ActiveComposerRegistry();
+    const calls: string[] = [];
+    registry.register({
+      ...composer('main', { eligible: true }),
+      toggleVoiceRecording: () => { calls.push('record'); return true; },
+      sendMessage: (mode) => { calls.push(`send main ${mode}`); return true; },
+    });
+    registry.register({
+      ...composer('other', { eligible: true }),
+      sendMessage: (mode) => { calls.push(`send other ${mode}`); return true; },
+    });
+    registry.composerLeaving('main', () => true);
+    registry.setVoiceShortcutOverride({
+      toggleVoiceRecording: () => { calls.push('live stop'); return true; },
+      sendMessage: (mode) => { calls.push(`live send ${mode}`); return true; },
+      toggleVoiceRecordingPause: () => { calls.push('live pause'); return true; },
+      discardVoiceRecording: () => { calls.push('live discard'); return true; },
+      composerLeaving: (id, send) => { calls.push(`left ${id}`); send('queue'); },
+    });
+    expect(registry.hasVoiceShortcutOverride()).toBe(true);
+    registry.toggleVoiceRecording();
+    registry.sendMessage('asap');
+    registry.toggleVoiceRecordingPause();
+    registry.discardVoiceRecording();
+    registry.composerLeaving('main', (mode) => { calls.push(`old send ${mode}`); return true; });
+    // A composer that is not the active one can still be sent, e.g. the one live dictation just left.
+    expect(registry.sendComposer('other', 'queue')).toBe(true);
+    expect(registry.sendComposer('missing', 'queue')).toBe(false);
+    registry.setVoiceShortcutOverride(null);
+    registry.toggleVoiceRecording();
+    expect(calls).toEqual([
+      'live stop', 'live send asap', 'live pause', 'live discard', 'left main', 'old send queue',
+      'send other queue', 'record',
+    ]);
+  });
+
+  test('a followed composer stays the target as its id changes', () => {
+    const registry = new ActiveComposerRegistry();
+    registry.register(composer('main', { eligible: true }));
+    let canvasId: string | null | undefined = 'canvas:a';
+    registry.register({ ...composer('canvas:a', { eligible: true }), requiresExplicitFocus: true });
+    registry.focusWithin(() => canvasId);
+    expect(registry.ensureTargetId()).toBe('canvas:a');
+    canvasId = 'canvas:b';
+    registry.register({ ...composer('canvas:b', { eligible: true }), requiresExplicitFocus: true });
+    expect(registry.ensureTargetId()).toBe('canvas:b');
+    canvasId = undefined;
+    expect(registry.ensureTargetId()).toBe('main');
+  });
+
 });

@@ -2,6 +2,7 @@ import type { ChatModelOverrides } from '../chat/selected-chat-model-overrides';
 import { chatPathRef } from '../app/chat-identity';
 import type { ChatSendPayload, ChatSendContext } from '../chat/ChatInput';
 import { useOptionalActiveComposer } from '../chat/ActiveComposerContext';
+import { useLiveDictation } from '../chat/LiveDictationContext';
 import type { CanvasSendPrompt, CanvasDraftCreation } from './canvas-messaging';
 import React from 'react';
 import { createFrameBatch } from './frame-batch';
@@ -836,6 +837,17 @@ export function DroneCanvasDock({
   const [assignmentHoverNodeId, setAssignmentHoverNodeId] = React.useState<string | null>(null);
   const [assignmentHoverTargetCount, setAssignmentHoverTargetCount] = React.useState(0);
   const activeComposer = useOptionalActiveComposer();
+  const liveDictation = useLiveDictation();
+  const liveDictationStatusRef = React.useRef(liveDictation?.status ?? 'idle');
+  liveDictationStatusRef.current = liveDictation?.status ?? 'idle';
+  // Live dictation on the canvas writes into the message bar, whichever chats it addresses as the selection changes.
+  const followCanvasComposer = React.useCallback(() => {
+    activeComposer?.followComposer(() => {
+      const viewport = viewportRef.current;
+      if (!viewport?.isConnected) return undefined;
+      return viewport.querySelector<HTMLElement>('[data-canvas-message-bar] [data-active-composer-id]')?.dataset.activeComposerId ?? null;
+    });
+  }, [activeComposer]);
   const composerHasAttachmentsRef = React.useRef(false);
   const draftCreateInFlightRef = React.useRef<Set<string>>(new Set());
   const messageSending = messagePendingCount > 0;
@@ -3817,6 +3829,25 @@ export function DroneCanvasDock({
       const voice = isShortcutMatch(bindings.toggleChatVoiceRecording, event.nativeEvent);
       const send = isShortcutMatch(bindings.sendActiveChatComposer, event.nativeEvent);
       const asap = event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+      if (!event.repeat && (voice || send || asap) && activeComposer?.hasVoiceShortcutOverride()) {
+        // Live dictation already has its composer: Q stops it and S sends there, without moving it to the canvas.
+        event.preventDefault();
+        event.stopPropagation();
+        if (voice) activeComposer.toggleVoiceRecording();
+        else activeComposer.sendMessage(asap ? 'asap' : undefined);
+        return;
+      }
+      if (
+        !event.repeat && liveDictation && selectedDroneIds.length > 0 &&
+        isShortcutMatch(bindings.toggleContinuousDictation, event.nativeEvent) &&
+        (liveDictation.status === 'idle' || liveDictation.status === 'error')
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        followCanvasComposer();
+        void liveDictation.toggle();
+        return;
+      }
       if (!event.repeat && (voice || send || asap)) {
         event.preventDefault();
         event.stopPropagation();
@@ -3965,8 +3996,18 @@ export function DroneCanvasDock({
       removeNodes,
       selectedDroneIds,
       setSelectedDroneIds,
+      liveDictation,
+      followCanvasComposer,
     ],
   );
+
+  // Changing the selection during live dictation sends to the chats left behind and dictates to the new ones.
+  const selectionSignature = selectedDroneIds.join('|');
+  React.useEffect(() => {
+    const status = liveDictationStatusRef.current;
+    if (!selectionSignature || status === 'idle' || status === 'error') return;
+    followCanvasComposer();
+  }, [followCanvasComposer, selectionSignature]);
 
   // Each card's squares, the same array while nothing on it changed, so its card does not render again.
   const squaresCacheRef = React.useRef<Record<string, readonly CanvasSideChatSquare[]>>({});

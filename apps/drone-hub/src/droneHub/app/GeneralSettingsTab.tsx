@@ -18,6 +18,11 @@ import {
   VOICE_INPUT_SILENCE_MILLIS_MAX,
   VOICE_INPUT_SILENCE_MILLIS_MIN,
 } from '../chat/voice-input-silence';
+import {
+  formatLiveDictationSilence,
+  LIVE_DICTATION_SILENCE_MILLIS_MAX,
+  LIVE_DICTATION_SILENCE_MILLIS_MIN,
+} from '../chat/live-dictation-settings';
 import { confirmDialog } from '../../ui/AppConfirmDialog';
 
 function llmProviderLabel(provider: LlmProviderId | null | undefined): string {
@@ -202,6 +207,8 @@ export function GeneralSettingsTab({
           language: voiceInput.settings.voiceInput.language,
           quality: voiceInput.settings.voiceInput.quality,
           confirmationFeedback: voiceInput.settings.voiceInput.confirmationFeedback,
+          liveSilenceMillis: voiceInput.settings.voiceInput.liveSilenceMillis,
+          liveDeliveryMode: voiceInput.settings.voiceInput.liveDeliveryMode,
         }),
   );
   const {
@@ -617,7 +624,7 @@ export function GeneralSettingsTab({
         <div>
           <div className="dh-type-heading">Voice input</div>
           <div className="mt-1 dh-type-supporting">
-            Configure how continuous voice steering and continuous dictation detect and transcribe a completed thought.
+            Configure how continuous voice steering detects and transcribes a completed thought, and when live dictation sends.
           </div>
         </div>
         {voiceInput.error ? (
@@ -732,6 +739,44 @@ export function GeneralSettingsTab({
             label="Transcription confirmation sound"
             description="Play a short confirmation after a continuous voice transcription is accepted."
           />
+          <label className="flex flex-col gap-1.5">
+            <span className="flex items-center justify-between gap-3 dh-type-label">
+              <span>Live dictation sends after</span>
+              <span className="font-mono text-[var(--fg-secondary)]">
+                {formatLiveDictationSilence(voiceInput.draft.liveSilenceMillis)} quiet
+              </span>
+            </span>
+            <UiSlider
+              min={LIVE_DICTATION_SILENCE_MILLIS_MIN}
+              max={LIVE_DICTATION_SILENCE_MILLIS_MAX}
+              step={500}
+              value={voiceInput.draft.liveSilenceMillis}
+              onChange={(event) =>
+                voiceInput.setDraft((current) => ({
+                  ...current,
+                  liveSilenceMillis: Number(event.target.value),
+                }))
+              }
+              aria-label="Live dictation quiet before sending"
+            />
+          </label>
+          <label className="flex flex-col gap-1.5">
+            <span className="dh-type-label">Live dictation delivery</span>
+            <UiSegmentedControl
+              label="Live dictation delivery"
+              value={voiceInput.draft.liveDeliveryMode}
+              onValueChange={(value) =>
+                voiceInput.setDraft((current) => ({
+                  ...current,
+                  liveDeliveryMode: value as typeof current.liveDeliveryMode,
+                }))
+              }
+              options={[
+                { value: 'queue', label: 'Queue' },
+                { value: 'asap', label: 'ASAP' },
+              ]}
+            />
+          </label>
         </div>
         <div className="flex items-center gap-2">
           <UiButton

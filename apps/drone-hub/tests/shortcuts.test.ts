@@ -8,6 +8,7 @@ import {
   migrateChatComposerShortcuts,
   migrateCompanionShortcut,
   migrateFormerPullRequestsShortcut,
+  migrateLiveDictationDeliveryShortcut,
   sanitizeSingleShortcutBinding,
   sanitizeShortcutBindings,
   shortcutBindingFromKeyboardEvent,
@@ -431,5 +432,21 @@ describe('shortcut defaults', () => {
     expect(sidebarSource).toContain(
       "onOpenDraftChatComposer({ ...selectedDroneDraftLocation, group: '' })",
     );
+  });
+});
+
+describe('live dictation Queue/ASAP shortcut', () => {
+  const f = { key: 'f', mod: false, ctrl: false, meta: false, alt: false, shift: false };
+
+  test('is F for existing bindings that leave F free, once', () => {
+    const migrated = migrateLiveDictationDeliveryShortcut({ openCanvasTab: { ...f, key: 'x' } }) as Record<string, unknown>;
+    expect(migrated.toggleLiveDictationDelivery).toEqual(f);
+    expect(migrateLiveDictationDeliveryShortcut(migrated)).toBe(migrated);
+  });
+
+  test('stays unbound when F already does something else', () => {
+    const migrated = migrateLiveDictationDeliveryShortcut({ openFilesTab: f }) as Record<string, unknown>;
+    expect(migrated.toggleLiveDictationDelivery).toBeNull();
+    expect(sanitizeShortcutBindings(migrated).openFilesTab).toEqual(f);
   });
 });

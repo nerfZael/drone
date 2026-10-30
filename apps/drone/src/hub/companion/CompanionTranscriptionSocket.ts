@@ -1,6 +1,9 @@
 import { WebSocket } from 'ws';
 import { resolveEffectiveProviderApiKeySettings } from '../hub-settings';
 
+/** OpenAI rejects a commit of less than 100 ms of audio, and a rejection ends the session. */
+const MIN_COMMIT_BYTES = 24_000 * 2 / 10;
+
 type Dependencies = {
   connect(url: string, apiKey: string): WebSocket;
   credentials(): Promise<{ apiKey: string | null }>;
@@ -23,7 +26,7 @@ function transcriptionError(error: unknown): string {
   return `${reason} Reconnect to retry; your received transcript is retained.`;
 }
 
-/** Streaming transcription only; no GPT-Live delegation runs. Currently unwired: kept for the entity speech-in channel. */
+/** Streaming transcription only; no GPT-Live delegation runs. Live dictation streams composer text through it. */
 export class CompanionTranscriptionSocket {
   private upstream?: WebSocket;
   private closed = false;
@@ -45,6 +48,16 @@ export class CompanionTranscriptionSocket {
     if (message.type === 'live_close') { this.close(); return; }
     if (this.closed) return;
     if (message.type === 'live_ping') { this.lastPing = Date.now(); return; }
+    if (message.type === 'live_commit') {
+      // The browser heard the end of a phrase: finish its transcript now instead of at the ten-second bound.
+      // Less than that stays buffered and goes with the next phrase.
+      if (!this.ready || this.upstream?.readyState !== WebSocket.OPEN || this.bufferedAudioBytes < MIN_COMMIT_BYTES) return;
+      try {
+        this.upstream.send(JSON.stringify({ type: 'input_audio_buffer.commit' }));
+        this.bufferedAudioBytes = 0;
+      } catch { this.fail('Live transcription connection failed.'); }
+      return;
+    }
     if (message.type === 'live_start' && !this.starting) {
       this.starting = true;
       this.timeout = setTimeout(() => this.fail('Live transcription took too long to connect.'), 30_000);

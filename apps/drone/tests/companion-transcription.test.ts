@@ -96,3 +96,25 @@ test('commits bounded audio turns while forwarding deltas immediately', async ()
     expect(h.upstream.sent.filter(event => event.type === 'input_audio_buffer.commit')).toHaveLength(1);
   } finally { h.session.close(); }
 });
+
+test('commits buffered audio when the browser marks the end of a phrase', async () => {
+  const h = harness();
+  try {
+    h.session.handle({ type: 'live_commit' });
+    h.session.handle({ type: 'live_start' }); await tick();
+    h.upstream.readyState = WebSocket.OPEN; h.upstream.emit('open'); h.upstream.event({ type: 'session.updated' });
+    h.session.handle({ type: 'live_commit' });
+    expect(h.upstream.sent).toHaveLength(1);
+    // Two bytes are far below OpenAI's 100 ms minimum, which it answers with a session-ending error.
+    h.session.handle({ type: 'live_event', event: { type: 'session.input_audio.append', audio: 'AQI=' } });
+    h.session.handle({ type: 'live_commit' });
+    expect(h.upstream.sent.at(-1)).toEqual({ type: 'input_audio_buffer.append', audio: 'AQI=' });
+    // 100 ms at 24 kHz, 16-bit mono.
+    const hundredMillis = Buffer.alloc(4_800).toString('base64');
+    h.session.handle({ type: 'live_event', event: { type: 'session.input_audio.append', audio: hundredMillis } });
+    h.session.handle({ type: 'live_commit' });
+    expect(h.upstream.sent.at(-1)).toEqual({ type: 'input_audio_buffer.commit' });
+    h.session.handle({ type: 'live_commit' });
+    expect(h.upstream.sent.filter(event => event.type === 'input_audio_buffer.commit')).toHaveLength(1);
+  } finally { h.session.close(); }
+});

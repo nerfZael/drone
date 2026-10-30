@@ -749,7 +749,8 @@ function proxyDroneHubApiUpgrade(opts: {
     for (const [key, value] of Object.entries(opts.req.headers)) {
       if (value == null) continue;
       const lower = key.toLowerCase();
-      if (lower === 'host' || lower === 'authorization') continue;
+      // Set below; copying them too sends each twice, and ws rejects "Upgrade: websocket, websocket".
+      if (lower === 'host' || lower === 'authorization' || lower === 'connection' || lower === 'upgrade') continue;
       headers.set(key, Array.isArray(value) ? value.join(', ') : String(value));
     }
     headers.set('Host', `${opts.apiHost}:${opts.apiPort}`);

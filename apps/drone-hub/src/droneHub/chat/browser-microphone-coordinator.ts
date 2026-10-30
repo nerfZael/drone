@@ -1,7 +1,7 @@
 export type BrowserMicrophoneOwner =
   | 'voice-message'
   | 'continuous-steering'
-  | 'continuous-dictation'
+  | 'live-dictation'
   | 'file-dictation'
   | 'companion'
   | 'global-dictation';
@@ -45,7 +45,7 @@ class BrowserMicrophoneCoordinator {
 export const browserMicrophoneCoordinator = new BrowserMicrophoneCoordinator();
 
 export function browserMicrophoneOwnerLabel(owner: BrowserMicrophoneOwner): string {
-  if (owner === 'continuous-dictation') return 'Continuous dictation';
+  if (owner === 'live-dictation') return 'Live dictation';
   if (owner === 'continuous-steering') return 'Continuous voice steering';
   if (owner === 'file-dictation') return 'File dictation';
   if (owner === 'companion') return 'Companion';

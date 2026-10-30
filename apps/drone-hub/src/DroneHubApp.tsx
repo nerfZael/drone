@@ -18,7 +18,7 @@ import { AppConfirmDialogProvider } from './ui/AppConfirmDialog';
 import { SaveAsDialogHost } from './droneHub/files/SaveAsDialog';
 import { DesktopDeviceProvider, useDesktopDevice } from './droneHub/app/DesktopDeviceProvider';
 import { RemoteHubLauncher } from './droneHub/app/RemoteHubLauncher';
-import { ContinuousDictationProvider } from './droneHub/chat/ContinuousDictationContext';
+import { LiveDictationProvider } from './droneHub/chat/LiveDictationContext';
 import { ActiveComposerProvider } from './droneHub/chat/ActiveComposerContext';
 import { EditorZoomController } from './droneHub/files/editor-zoom';
 import { FileDictationProvider } from './droneHub/files/FileDictationContext';
@@ -106,7 +106,7 @@ export default function DroneHubApp() {
       <AppConfirmDialogProvider>
         <ActiveComposerProvider>
           <CompanionWorkspaceProvider>
-            <ContinuousDictationProvider>
+            <LiveDictationProvider>
               <RecorderCompanionProvider>
               <CompanionMirrorProvider><CompanionProvider>
                 <FileDictationProvider>
@@ -115,7 +115,7 @@ export default function DroneHubApp() {
                 </FileDictationProvider>
               </CompanionProvider></CompanionMirrorProvider>
               </RecorderCompanionProvider>
-            </ContinuousDictationProvider>
+            </LiveDictationProvider>
           </CompanionWorkspaceProvider>
         </ActiveComposerProvider>
       </AppConfirmDialogProvider>

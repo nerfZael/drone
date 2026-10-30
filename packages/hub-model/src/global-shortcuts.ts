@@ -23,6 +23,7 @@ export const DRONE_HUB_SHORTCUT_ACTION_IDS = [
   'discardChatVoiceRecording',
   'clearChatComposer',
   'toggleContinuousDictation',
+  'toggleLiveDictationDelivery',
   'toggleFileDictation',
   'snipCompanion',
   'captureCompanionScreen',

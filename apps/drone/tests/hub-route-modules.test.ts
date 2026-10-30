@@ -1037,6 +1037,8 @@ describe('extracted Hub route modules', () => {
       language: 'hr-HR',
       quality: 'accurate',
       confirmationFeedback: true,
+      liveSilenceMillis: 4_500,
+      liveDeliveryMode: 'asap',
     };
     const { router, request, responses } = routeHarness(requested);
     let stored: any = null;

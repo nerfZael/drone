@@ -11,6 +11,7 @@ import { type RawData, WebSocket, WebSocketServer } from 'ws';
 import { CompanionRunSession } from './companion-run-session';
 import type { CompanionRuntime } from './companion-runtime';
 import { CompanionLiveSocket } from './CompanionLiveSocket';
+import { CompanionTranscriptionSocket } from './CompanionTranscriptionSocket';
 import { CompanionMirrorSocket } from './CompanionMirrorSocket';
 import type { CompanionMirrorService } from './CompanionMirrorService';
 
@@ -29,7 +30,7 @@ export function createCompanionWebSocketServer(runtime: CompanionRuntime, mirror
   server.on('connection', (socket: WebSocket, _request: http.IncomingMessage) => {
     let session: CompanionRunSession | null = null;
     let cleanedUp = false;
-    let live: CompanionLiveSocket | null = null;
+    let live: CompanionLiveSocket | CompanionTranscriptionSocket | null = null;
     let mirror: CompanionMirrorSocket | null = null;
 
     const send = (payload: unknown) => {
@@ -60,7 +61,10 @@ export function createCompanionWebSocketServer(runtime: CompanionRuntime, mirror
       if (mirror) return;
       if (String(message?.type).startsWith('live_')) {
         if (session) return;
-        live ??= new CompanionLiveSocket(send, { telemetry: runtime.liveTelemetry });
+        // Live dictation asks for transcription only; everything else is a Live voice conversation.
+        live ??= (message as { mode?: unknown }).mode === 'transcription'
+          ? new CompanionTranscriptionSocket(send)
+          : new CompanionLiveSocket(send, { telemetry: runtime.liveTelemetry });
         live.handle(message as unknown as { type?: string });
         return;
       }

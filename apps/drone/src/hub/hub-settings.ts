@@ -144,6 +144,10 @@ export type VoiceInputSettings = {
   language: string | null;
   quality: VoiceInputTranscriptionQuality;
   confirmationFeedback: boolean;
+  /** Live dictation sends the composer after this much quiet. */
+  liveSilenceMillis: number;
+  /** How live dictation's automatic sends reach a chat that is still working. */
+  liveDeliveryMode: 'queue' | 'asap';
 };
 export type UiPreferencesSettings = {
   sidebarGroupingMode: SidebarGroupingMode;
@@ -215,9 +219,13 @@ export const DEFAULT_VOICE_INPUT_SETTINGS: VoiceInputSettings = {
   language: null,
   quality: 'fast',
   confirmationFeedback: false,
+  liveSilenceMillis: 10_000,
+  liveDeliveryMode: 'queue',
 };
 export const VOICE_INPUT_CUSTOM_SILENCE_MILLIS_MIN = 250;
 export const VOICE_INPUT_CUSTOM_SILENCE_MILLIS_MAX = 10_000;
+export const VOICE_INPUT_LIVE_SILENCE_MILLIS_MIN = 500;
+export const VOICE_INPUT_LIVE_SILENCE_MILLIS_MAX = 30_000;
 export const LLM_PROVIDER_IDS = ['openai', 'gemini', 'codex', 'openrouter', 'cerebras'] as const satisfies readonly LlmProviderId[];
 export const STORED_API_KEY_PROVIDER_IDS = ['openai', 'gemini', 'openrouter', 'cerebras', 'groq', 'exa', 'ai-gateway'] as const satisfies readonly StoredApiKeyProviderId[];
 
@@ -1148,6 +1156,21 @@ function parseVoiceInputCustomSilenceMillis(raw: unknown): number | null {
     : null;
 }
 
+function parseVoiceInputLiveSilenceMillis(raw: unknown): number | null {
+  const value = Number(raw);
+  if (!Number.isFinite(value)) return null;
+  const rounded = Math.round(value);
+  return rounded >= VOICE_INPUT_LIVE_SILENCE_MILLIS_MIN &&
+    rounded <= VOICE_INPUT_LIVE_SILENCE_MILLIS_MAX
+    ? rounded
+    : null;
+}
+
+function parseVoiceInputLiveDeliveryMode(raw: unknown): 'queue' | 'asap' | null {
+  const value = String(raw ?? '').trim().toLowerCase();
+  return value === 'queue' || value === 'asap' ? value : null;
+}
+
 export async function resolveEffectiveVoiceInputSettings(): Promise<VoiceInputSettings> {
   const record = await getCanonicalSetting<Partial<VoiceInputSettings>>(
     SETTING_KEYS.voiceInput,
@@ -1168,6 +1191,12 @@ export async function resolveEffectiveVoiceInputSettings(): Promise<VoiceInputSe
       typeof stored?.confirmationFeedback === 'boolean'
         ? stored.confirmationFeedback
         : DEFAULT_VOICE_INPUT_SETTINGS.confirmationFeedback,
+    liveSilenceMillis:
+      parseVoiceInputLiveSilenceMillis(stored?.liveSilenceMillis) ??
+      DEFAULT_VOICE_INPUT_SETTINGS.liveSilenceMillis,
+    liveDeliveryMode:
+      parseVoiceInputLiveDeliveryMode(stored?.liveDeliveryMode) ??
+      DEFAULT_VOICE_INPUT_SETTINGS.liveDeliveryMode,
   };
 }
 
@@ -1202,6 +1231,16 @@ export async function upsertStoredVoiceInputSettings(
   if (input.confirmationFeedback != null && typeof input.confirmationFeedback !== 'boolean') {
     throw new Error('confirmationFeedback must be a boolean');
   }
+  const liveSilence =
+    input.liveSilenceMillis == null ? null : parseVoiceInputLiveSilenceMillis(input.liveSilenceMillis);
+  if (input.liveSilenceMillis != null && liveSilence == null) {
+    throw new Error(
+      `liveSilenceMillis must be between ${VOICE_INPUT_LIVE_SILENCE_MILLIS_MIN} and ${VOICE_INPUT_LIVE_SILENCE_MILLIS_MAX}`,
+    );
+  }
+  const liveDelivery =
+    input.liveDeliveryMode == null ? null : parseVoiceInputLiveDeliveryMode(input.liveDeliveryMode);
+  if (input.liveDeliveryMode != null && !liveDelivery) throw new Error('liveDeliveryMode must be queue or asap');
   const current = await resolveEffectiveVoiceInputSettings();
   await putCanonicalSetting(SETTING_KEYS.voiceInput, {
     endThoughtPreset: preset ?? current.endThoughtPreset,
@@ -1215,6 +1254,8 @@ export async function upsertStoredVoiceInputSettings(
           : language,
     quality: quality ?? current.quality,
     confirmationFeedback: input.confirmationFeedback ?? current.confirmationFeedback,
+    liveSilenceMillis: liveSilence ?? current.liveSilenceMillis,
+    liveDeliveryMode: liveDelivery ?? current.liveDeliveryMode,
   });
 }
 

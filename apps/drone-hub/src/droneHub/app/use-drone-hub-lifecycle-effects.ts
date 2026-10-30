@@ -22,7 +22,7 @@ import { APP_SHORTCUT_BOUNDARY_SELECTOR } from './AppShortcutBoundary';
 import { useDropdownDismiss } from '../../ui/dropdown';
 import { requestSidebarChatGroup, requestSidebarGroupDraft } from './sidebar-group-draft-events';
 import { requestSidebarRootDroneDraft } from './sidebar-drone-draft-events';
-import { useContinuousDictation } from '../chat/ContinuousDictationContext';
+import { useLiveDictation } from '../chat/LiveDictationContext';
 import { useActiveComposer } from '../chat/ActiveComposerContext';
 import { isChatVoiceShortcutDoubleTap } from '../chat/chat-voice-shortcut';
 import { recordingSideChatShortcut } from '../chat/chat-send-shortcuts';
@@ -246,7 +246,10 @@ export function useDroneHubLifecycleEffects({
       window.clearTimeout(pendingCompanionProposalApplyTimerRef.current);
     }
   }, []);
-  const toggleContinuousDictation = useContinuousDictation()?.toggle;
+  const liveDictation = useLiveDictation();
+  const toggleContinuousDictation = liveDictation?.toggle;
+  const liveDictationDeliveryRef = React.useRef(liveDictation);
+  liveDictationDeliveryRef.current = liveDictation;
   const activeComposer = useActiveComposer();
   const toggleActiveComposerVoiceRecording = activeComposer.toggleVoiceRecording;
   const toggleFileDictation = useFileDictation()?.toggle;
@@ -332,6 +335,11 @@ export function useDroneHubLifecycleEffects({
       if (cancelPendingRootVoiceStart()) {
         lastChatVoiceShortcutAtRef.current = 0;
         return true;
+      }
+      if (activeComposer.hasVoiceShortcutOverride()) {
+        // Q stops live dictation; a quick second Q must not count as a double-tap that opens a new drone.
+        lastChatVoiceShortcutAtRef.current = 0;
+        return activeComposer.toggleVoiceRecording();
       }
       const now = Date.now();
       if (isChatVoiceShortcutDoubleTap(lastChatVoiceShortcutAtRef.current, now)) {
@@ -478,6 +486,13 @@ export function useDroneHubLifecycleEffects({
       toggleContinuousDictation: () => {
         if (!toggleContinuousDictation) return false;
         void toggleContinuousDictation();
+        return true;
+      },
+      toggleLiveDictationDelivery: () => {
+        // Only while live dictation runs; otherwise the key stays free for whatever else it does.
+        const live = liveDictationDeliveryRef.current;
+        if (!live || live.status === 'idle' || live.status === 'error') return false;
+        live.setDeliveryMode(live.settings.deliveryMode === 'queue' ? 'asap' : 'queue');
         return true;
       },
       toggleFileDictation: () => {

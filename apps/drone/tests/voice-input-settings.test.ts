@@ -17,6 +17,8 @@ describe('voice input settings', () => {
         language: null,
         quality: 'fast',
         confirmationFeedback: false,
+        liveSilenceMillis: 10_000,
+        liveDeliveryMode: 'queue',
       });
       await upsertStoredVoiceInputSettings({
         endThoughtPreset: 'custom',
@@ -25,6 +27,8 @@ describe('voice input settings', () => {
         language: 'hr-HR',
         quality: 'accurate',
         confirmationFeedback: true,
+        liveSilenceMillis: 500,
+        liveDeliveryMode: 'asap',
       });
       expect((await resolveVoiceInputSettingsResponse()).voiceInput).toEqual({
         endThoughtPreset: 'custom',
@@ -34,6 +38,8 @@ describe('voice input settings', () => {
         language: 'hr-HR',
         quality: 'accurate',
         confirmationFeedback: true,
+        liveSilenceMillis: 500,
+        liveDeliveryMode: 'asap',
       });
     });
   });
@@ -45,6 +51,12 @@ describe('voice input settings', () => {
       );
       await expect(upsertStoredVoiceInputSettings({ language: 'not a language tag' })).rejects.toThrow(
         'valid language tag',
+      );
+      await expect(upsertStoredVoiceInputSettings({ liveSilenceMillis: 30_001 })).rejects.toThrow(
+        'between 500 and 30000',
+      );
+      await expect(upsertStoredVoiceInputSettings({ liveDeliveryMode: 'later' as never })).rejects.toThrow(
+        'queue or asap',
       );
     });
   });

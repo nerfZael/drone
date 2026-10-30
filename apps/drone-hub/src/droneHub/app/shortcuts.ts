@@ -137,8 +137,13 @@ export const SHORTCUT_DEFINITIONS: ShortcutDefinition[] = [
   },
   {
     id: 'toggleContinuousDictation',
-    label: 'Toggle continuous dictation',
-    description: 'Starts or stops continuous dictation in the active chat composer.',
+    label: 'Toggle live dictation',
+    description: 'Starts or stops live dictation: speech streams into the active chat composer and sends after a quiet pause.',
+  },
+  {
+    id: 'toggleLiveDictationDelivery',
+    label: 'Switch live dictation Queue/ASAP',
+    description: 'While live dictation runs, switches whether its sends queue behind the current reply or go in as soon as possible.',
   },
   {
     id: 'toggleFileDictation',
@@ -275,6 +280,7 @@ const DEFAULT_SHORTCUT_BINDINGS: ShortcutBindingMap = {
   discardChatVoiceRecording: { key: 'e', mod: false, ctrl: false, meta: false, alt: false, shift: false },
   clearChatComposer: { key: 'r', mod: false, ctrl: false, meta: false, alt: false, shift: true },
   toggleContinuousDictation: { key: 't', mod: false, ctrl: false, meta: false, alt: false, shift: false },
+  toggleLiveDictationDelivery: { key: 'f', mod: false, ctrl: false, meta: false, alt: false, shift: false },
   toggleFileDictation: { key: 'd', mod: false, ctrl: false, meta: false, alt: false, shift: true },
   snipCompanion: null,
   captureCompanionScreen: null,
@@ -504,6 +510,16 @@ export function migrateQuickActionShortcuts(value: unknown): unknown {
   return next;
 }
 
+/** Add live dictation's Queue/ASAP switch once, unbound when its key already does something else. */
+export function migrateLiveDictationDeliveryShortcut(value: unknown): unknown {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const raw = value as Record<string, unknown>;
+  if (Object.prototype.hasOwnProperty.call(raw, 'toggleLiveDictationDelivery')) return value;
+  const binding = DEFAULT_SHORTCUT_BINDINGS.toggleLiveDictationDelivery!;
+  const occupied = Object.values(raw).some((existing) => isSameShortcutBinding(existing, binding));
+  return { ...raw, toggleLiveDictationDelivery: occupied ? null : cloneShortcutBinding(binding) };
+}
+
 /** Add history shortcuts once; preserve custom bindings and explicit unbindings. */
 export function migrateNavigationShortcuts(value: unknown): unknown {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
@@ -565,6 +581,7 @@ export function cloneDefaultShortcutBindings(): ShortcutBindingMap {
     discardChatVoiceRecording: cloneShortcutBinding(DEFAULT_SHORTCUT_BINDINGS.discardChatVoiceRecording),
     clearChatComposer: cloneShortcutBinding(DEFAULT_SHORTCUT_BINDINGS.clearChatComposer),
     toggleContinuousDictation: cloneShortcutBinding(DEFAULT_SHORTCUT_BINDINGS.toggleContinuousDictation),
+    toggleLiveDictationDelivery: cloneShortcutBinding(DEFAULT_SHORTCUT_BINDINGS.toggleLiveDictationDelivery),
     toggleFileDictation: cloneShortcutBinding(DEFAULT_SHORTCUT_BINDINGS.toggleFileDictation),
     snipCompanion: cloneShortcutBinding(DEFAULT_SHORTCUT_BINDINGS.snipCompanion),
     captureCompanionScreen: cloneShortcutBinding(DEFAULT_SHORTCUT_BINDINGS.captureCompanionScreen),

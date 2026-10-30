@@ -50,10 +50,9 @@ import {
   takeChatComposerDraftSnapshot,
   type ChatComposerDraftSnapshot,
 } from './chat-composer-draft';
-import {
-  useContinuousDictation,
-  type ContinuousDictationComposerSnapshot,
-} from './ContinuousDictationContext';
+import type { CompanionTextSnapshot } from '@drone/assistant-chat';
+import { useLiveDictation } from './LiveDictationContext';
+import { LiveDictationComposerStatus } from './LiveDictationComposerStatus';
 import { useActiveComposer } from './ActiveComposerContext';
 import { mergeDraftWithContinuousDictation } from './continuous-dictation-draft';
 import {
@@ -205,6 +204,11 @@ function AttachmentTileLabel({ badge, name }: { badge: string; name: string }) {
 
 export type ChatInputProps = {
   resetKey: string;
+  /**
+   * Who a send goes to, when that changes without `resetKey` (the selected chats on the canvas). Live dictation sends
+   * what it dictated to the previous recipients first.
+   */
+  sendScopeKey?: string;
   draftPersistenceKey?: string;
   droneName: string;
   draftValue?: string;
@@ -283,6 +287,7 @@ function viewedDraftText(attachment: DraftChatAttachment): ViewedAttachment {
 
 export function ChatInput({
   resetKey,
+  sendScopeKey,
   draftPersistenceKey,
   droneName,
   draftValue,
@@ -342,7 +347,7 @@ export function ChatInput({
   const onDraftContentChangeRef = React.useRef(onDraftContentChange);
   onDraftContentChangeRef.current = onDraftContentChange;
   const appendContinuousDictationRef = React.useRef<(text: string) => void>(() => undefined);
-  const readCompanionComposerRef = React.useRef<() => ContinuousDictationComposerSnapshot>(() => {
+  const readCompanionComposerRef = React.useRef<() => CompanionTextSnapshot>(() => {
     throw new Error('NO_ACTIVE_COMPOSER');
   });
   const applyCompanionComposerRef = React.useRef<(baseRevision: string, content: string) => { ok: true; revision: string }>(() => {
@@ -370,6 +375,9 @@ export function ChatInput({
   const setChatInputEditorMode = useDroneHubUiStore((state) => state.setChatInputEditorMode);
   const toggleEditorModeShortcut = useDroneHubUiStore(
     (state) => state.shortcutBindings.toggleChatComposerEditorMode,
+  );
+  const liveDeliveryShortcut = useDroneHubUiStore(
+    (state) => state.shortcutBindings.toggleLiveDictationDelivery,
   );
   const controlledDraftEnabled =
     typeof draftValue === 'string' && typeof onDraftValueChange === 'function';
@@ -402,7 +410,7 @@ export function ChatInput({
   const composerLockedRef = React.useRef(composerLocked);
   composerLockedRef.current = composerLocked;
   const attachmentControlsLocked = composerLocked;
-  const continuousDictation = useContinuousDictation();
+  const liveDictation = useLiveDictation();
   const activeComposer = useActiveComposer();
   const composerInstanceId = React.useId();
   const activeComposerTargetId = `${composerInstanceId}:${resetKey}`;
@@ -455,9 +463,20 @@ export function ChatInput({
     composerLocked,
     activeComposer.registerComposer,
   ]);
+  // What this composer would send right now, as of its last render. When it switches to another chat or closes,
+  // live dictation sends what it dictated here first, with the chat it was dictated for.
+  const committedSendRef = React.useRef<(deliveryMode?: ChatMessageDeliveryMode) => boolean>(() => false);
+  React.useLayoutEffect(() => {
+    committedSendRef.current = sendMessageShortcutRef.current;
+  });
+  React.useLayoutEffect(() => {
+    const targetId = activeComposerTargetId;
+    // Cleanups run before this render's layout effects, so the ref still holds the previous chat's send.
+    return () => activeComposer.composerLeaving(targetId, committedSendRef.current);
+  }, [activeComposerTargetId, activeComposer.composerLeaving, sendScopeKey]);
   const ownsActiveComposer = activeComposer.activeComposerId === activeComposerTargetId;
-  const continuousDictationTargeted = Boolean(
-    ownsActiveComposer && continuousDictation != null && continuousDictation.status !== 'idle',
+  const liveDictationTargeted = Boolean(
+    ownsActiveComposer && liveDictation != null && liveDictation.status !== 'idle' && liveDictation.status !== 'error',
   );
 
   const attachmentsOn = attachmentsEnabled !== false;
@@ -662,14 +681,14 @@ export function ChatInput({
   const voiceRecordingCanPauseOrStop =
     voiceRecordingStatus === 'recording' || voiceRecordingStatus === 'paused';
   const microphoneOwnedElsewhere = Boolean(
-    continuousDictation?.microphoneOwner &&
+    liveDictation?.microphoneOwner &&
     !voiceRecordingActive &&
     !continuousVoiceActive,
   );
   const voiceRecordButtonDisabled =
     composerLocked || voiceActionInFlight || continuousVoiceActive || microphoneOwnedElsewhere;
   // Why recording cannot start right now, for the button's tooltip and the shortcut.
-  const microphoneOwner = continuousDictation?.microphoneOwner ?? null;
+  const microphoneOwner = liveDictation?.microphoneOwner ?? null;
   const voiceRecordDisabledReason = composerLocked
     ? disabledReason ?? 'Messages cannot be sent here right now.'
     : voiceActionInFlight
@@ -758,7 +777,7 @@ export function ChatInput({
     Boolean(composerContext) ||
     referenceTiles.length > 0 ||
     Boolean(promptError || attachmentError) ||
-    continuousDictationTargeted ||
+    liveDictationTargeted ||
     continuousVoiceActive;
   // On the folded line the agent and model picker sits beside the text. The placeholder keeps room for all of
   // itself and a gap before the picker: the picker gives way first, and a composer sized to its content grows.
@@ -1402,7 +1421,7 @@ export function ChatInput({
       data-active-composer-id={activeComposerTargetId}
       data-editor-mode-target-id={editorModeShortcutTargetId}
       data-onboarding-id="chat.input"
-      data-continuous-dictation-target={continuousDictationTargeted ? 'true' : undefined}
+      data-live-dictation-target={liveDictationTargeted ? 'true' : undefined}
       data-editor-full-height={editorFullHeight ? 'true' : undefined}
       className={`dh-chat-composer bg-[var(--chat-background)] px-3 pb-3 pt-1.5 [font-family:var(--chat-composer-font)] ${
         // Covers the pane from its bottom edge: the transcript keeps its place underneath.
@@ -1484,7 +1503,7 @@ export function ChatInput({
           className={`dh-chat-composer-box relative min-h-[3.25rem] overflow-visible ${editorFullHeight ? 'flex flex-1 flex-col' : ''} rounded-[var(--chat-composer-radius)] border bg-[var(--chat-composer-surface)] shadow-[var(--chat-composer-shadow)] transition-colors ${
             dragActive ? 'border-[var(--accent)]' : 'border-[var(--chat-composer-border)]'
           } ${referenceDropActive ? 'ring-1 ring-[var(--accent)]' : ''} ${
-            continuousDictationTargeted
+            liveDictationTargeted
               ? 'ring-1 ring-[var(--accent-muted)] ring-offset-1 ring-offset-[var(--chat-background)]'
               : ''
           }`}
@@ -1964,6 +1983,14 @@ export function ChatInput({
                       {continuousVoiceDuration}
                     </span>
                   </>
+                ) : liveDictationTargeted && liveDictation ? (
+                  <LiveDictationComposerStatus
+                    status={liveDictation.status}
+                    autoSendAt={liveDictation.autoSendAt}
+                    deliveryMode={liveDictation.settings.deliveryMode}
+                    onDeliveryModeChange={liveDictation.setDeliveryMode}
+                    deliveryShortcutLabel={liveDeliveryShortcut ? formatShortcutBinding(liveDeliveryShortcut) : null}
+                  />
                 ) : null}
               </div>
 

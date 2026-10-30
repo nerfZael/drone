@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import { WebSocket, type WebSocketServer } from 'ws';
 
 import { createCompanionWebSocketServer } from '../src/hub/companion/companion-websocket-server';
+import { withTempDroneDataDir } from './test-helpers';
 
 function nextMessage(client: WebSocket): Promise<any> {
   return new Promise((resolve, reject) => {
@@ -431,4 +432,38 @@ test('socket validates image attachments before starting and preserves image byt
     await waitFor(() => runs.length === 1);
     expect(runs[0]).toMatchObject({ prompt: 'Look', messageId: 'shot', attachments: [attachment] });
   } finally { await closeTestServer(client, webSocketServer, httpServer); }
+});
+
+test('a transcription start gets live dictation, not a Live voice conversation', async () => {
+  const savedKey = process.env.OPENAI_API_KEY;
+  delete process.env.OPENAI_API_KEY;
+  try {
+    await withTempDroneDataDir('drone-companion-transcription-route-', async () => {
+      const webSocketServer = createCompanionWebSocketServer({} as any);
+      const httpServer = http.createServer();
+      httpServer.on('upgrade', (request, socket, head) => {
+        webSocketServer.handleUpgrade(request, socket, head, (client) => {
+          webSocketServer.emit('connection', client, request);
+        });
+      });
+      await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
+      const address = httpServer.address();
+      if (!address || typeof address === 'string') throw new Error('test server did not bind');
+      const client = new WebSocket(`ws://127.0.0.1:${address.port}`);
+      try {
+        await new Promise<void>((resolve, reject) => {
+          client.once('open', resolve);
+          client.once('error', reject);
+        });
+        const reply = nextMessage(client);
+        client.send(JSON.stringify({ type: 'live_start', mode: 'transcription' }));
+        // With no OpenAI key the transcription relay says so; a Live voice conversation would check its own setting.
+        expect(await reply).toEqual({ type: 'live_error', error: 'Live transcription requires an OpenAI key in Settings.' });
+      } finally {
+        await closeTestServer(client, webSocketServer, httpServer);
+      }
+    });
+  } finally {
+    if (savedKey !== undefined) process.env.OPENAI_API_KEY = savedKey;
+  }
 });

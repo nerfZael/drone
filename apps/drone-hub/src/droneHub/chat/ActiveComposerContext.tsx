@@ -25,6 +25,18 @@ export type ActiveComposer = {
   clearComposer?(): boolean;
 };
 
+/**
+ * Live dictation takes the voice shortcuts (Q, W, E, S) while it runs, wherever they are pressed from, and hears
+ * when a composer goes away so it can send what was dictated there first.
+ */
+export type VoiceShortcutOverride = {
+  toggleVoiceRecording(): boolean;
+  sendMessage(deliveryMode?: ChatMessageDeliveryMode): boolean;
+  toggleVoiceRecordingPause(): boolean;
+  discardVoiceRecording(): boolean;
+  composerLeaving(id: string, send: (deliveryMode?: ChatMessageDeliveryMode) => boolean): void;
+};
+
 type ActiveComposerContextValue = {
   activeComposerId: string | null;
   /** Makes a window's own composer the target again when that window gets focus. */
@@ -52,6 +64,18 @@ type ActiveComposerContextValue = {
   toggleVoiceRecordingPause(): boolean;
   discardVoiceRecording(): boolean;
   clearComposer(): boolean;
+  /** Sends a composer that need not be the active one, e.g. the one live dictation just left. */
+  sendComposer(id: string, deliveryMode?: ChatMessageDeliveryMode): boolean;
+  hasComposer(id: string): boolean;
+  setVoiceShortcutOverride(override: VoiceShortcutOverride | null): void;
+  hasVoiceShortcutOverride(): boolean;
+  /**
+   * Keeps the target on whatever composer `resolve` names, as it changes: null while it loads, undefined once it is
+   * gone (the default composer takes over).
+   */
+  followComposer(resolve: () => string | null | undefined): void;
+  /** A composer is about to show another chat or close; `send` still sends what it holds now. */
+  composerLeaving(id: string, send: (deliveryMode?: ChatMessageDeliveryMode) => boolean): void;
 };
 
 const ActiveComposerContext = React.createContext<ActiveComposerContextValue | null>(null);
@@ -62,6 +86,7 @@ export class ActiveComposerRegistry {
   /** The last active composer in each window, so returning to a window returns to its composer. */
   private readonly lastByDocument = new WeakMap<Document, string>();
   private focusScope: (() => string | null | undefined) | null = null;
+  private voiceOverride: VoiceShortcutOverride | null = null;
   private readonly listeners = new Set<() => void>();
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -190,21 +215,45 @@ export class ActiveComposerRegistry {
     return recording?.sendRecordingInSideChat?.(kind) ?? false;
   }
 
+  setVoiceShortcutOverride(override: VoiceShortcutOverride | null): void {
+    this.voiceOverride = override;
+  }
+
+  hasVoiceShortcutOverride(): boolean {
+    return this.voiceOverride !== null;
+  }
+
+  composerLeaving(id: string, send: (deliveryMode?: ChatMessageDeliveryMode) => boolean): void {
+    this.voiceOverride?.composerLeaving(id, send);
+  }
+
+  hasComposer(id: string): boolean {
+    return this.composers.has(id);
+  }
+
+  sendComposer(id: string, deliveryMode?: ChatMessageDeliveryMode): boolean {
+    return this.composers.get(id)?.sendMessage?.(deliveryMode) ?? false;
+  }
+
   toggleVoiceRecording(): boolean {
+    if (this.voiceOverride) return this.voiceOverride.toggleVoiceRecording();
     return this.runActiveAction('toggleVoiceRecording');
   }
 
   sendMessage(deliveryMode?: ChatMessageDeliveryMode): boolean {
+    if (this.voiceOverride) return this.voiceOverride.sendMessage(deliveryMode);
     const targetId = this.ensureTargetId();
     const composer = targetId ? this.composers.get(targetId) : null;
     return composer?.sendMessage?.(deliveryMode) ?? false;
   }
 
   toggleVoiceRecordingPause(): boolean {
+    if (this.voiceOverride) return this.voiceOverride.toggleVoiceRecordingPause();
     return this.runRecordingAction('toggleVoiceRecordingPause');
   }
 
   discardVoiceRecording(): boolean {
+    if (this.voiceOverride) return this.voiceOverride.discardVoiceRecording();
     return this.runRecordingAction('discardVoiceRecording');
   }
 
@@ -332,6 +381,24 @@ export function ActiveComposerProvider({ children }: { children: React.ReactNode
     [registry],
   );
   const clearComposer = React.useCallback(() => registry.clearComposer(), [registry]);
+  const sendComposer = React.useCallback(
+    (id: string, deliveryMode?: ChatMessageDeliveryMode) => registry.sendComposer(id, deliveryMode),
+    [registry],
+  );
+  const hasComposer = React.useCallback((id: string) => registry.hasComposer(id), [registry]);
+  const setVoiceShortcutOverride = React.useCallback(
+    (override: VoiceShortcutOverride | null) => registry.setVoiceShortcutOverride(override),
+    [registry],
+  );
+  const composerLeaving = React.useCallback(
+    (id: string, send: (deliveryMode?: ChatMessageDeliveryMode) => boolean) => registry.composerLeaving(id, send),
+    [registry],
+  );
+  const hasVoiceShortcutOverride = React.useCallback(() => registry.hasVoiceShortcutOverride(), [registry]);
+  const followComposer = React.useCallback(
+    (resolve: () => string | null | undefined) => registry.focusWithin(resolve),
+    [registry],
+  );
   const value = React.useMemo<ActiveComposerContextValue>(
     () => ({
       activeComposerId,
@@ -351,8 +418,20 @@ export function ActiveComposerProvider({ children }: { children: React.ReactNode
       toggleVoiceRecordingPause,
       discardVoiceRecording,
       clearComposer,
+      sendComposer,
+      hasComposer,
+      setVoiceShortcutOverride,
+      hasVoiceShortcutOverride,
+      followComposer,
+      composerLeaving,
     }),
     [
+      followComposer,
+      hasVoiceShortcutOverride,
+      composerLeaving,
+      hasComposer,
+      sendComposer,
+      setVoiceShortcutOverride,
       activeComposerId,
       activateIn,
       appendTranscript,

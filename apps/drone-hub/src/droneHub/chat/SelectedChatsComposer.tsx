@@ -57,6 +57,7 @@ type SelectedChatsComposerProps = {
 
 export function SelectedChatsComposer(props: SelectedChatsComposerProps) {
   const surface = props.surface ?? 'canvas';
+  const sendScopeKey = props.targets.map((target) => `${target.droneId}/${target.chatName}`).join('|');
   const [overrides, setOverrides] = React.useState<ChatModelOverrides>({});
   React.useEffect(() => setOverrides({}), [props.selectionKey]);
   const targetLabel = props.selectedLabel?.trim() || `${props.selectedCount} chats`;
@@ -144,7 +145,7 @@ export function SelectedChatsComposer(props: SelectedChatsComposerProps) {
           event.stopPropagation();
         }
       }}>
-      <ChatInput resetKey={props.selectionKey} droneName={targetLabel} focusTargetId={`${surface}:${props.selectionKey}`}
+      <ChatInput resetKey={props.selectionKey} sendScopeKey={sendScopeKey} droneName={targetLabel} focusTargetId={`${surface}:${props.selectionKey}`}
         draftValue={props.draft} onDraftValueChange={props.onDraftChange} onDraftContentChange={props.onDraftContentChange}
         promptError={props.error} waiting={props.sending} disabled={props.sending} sendDisabled={props.selectedCount === 0} attachmentsEnabled attachmentMode="files"
         // On the canvas the empty composer folds to one slim line, and opens when clicked or typed in: the board

@@ -2,8 +2,8 @@ import { expect, test } from 'bun:test';
 import { browserMicrophoneCoordinator } from '../src/droneHub/chat/browser-microphone-coordinator';
 
 test('allows only one browser microphone owner at a time', () => {
-  const first = browserMicrophoneCoordinator.acquire('continuous-dictation');
-  expect(first?.owner).toBe('continuous-dictation');
+  const first = browserMicrophoneCoordinator.acquire('live-dictation');
+  expect(first?.owner).toBe('live-dictation');
   expect(browserMicrophoneCoordinator.acquire('voice-message')).toBeNull();
 
   first?.release();

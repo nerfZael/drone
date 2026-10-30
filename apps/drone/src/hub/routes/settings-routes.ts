@@ -383,6 +383,8 @@ export function registerSettingsRoutes(
         language: body?.language,
         quality: body?.quality,
         confirmationFeedback: body?.confirmationFeedback,
+        liveSilenceMillis: body?.liveSilenceMillis,
+        liveDeliveryMode: body?.liveDeliveryMode,
       });
       respond(200, await resolveVoiceInputSettingsResponse());
     } catch (error: any) {

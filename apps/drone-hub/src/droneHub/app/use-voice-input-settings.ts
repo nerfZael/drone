@@ -8,6 +8,7 @@ import {
   useSettingsPostMutation,
   useSettingsQuery,
 } from './settings-query';
+import { VOICE_INPUT_SETTINGS_CHANGED_EVENT } from '../chat/live-dictation-settings';
 
 type RequestJsonFn = <T>(url: string, init?: RequestInit) => Promise<T>;
 type VoiceInputDraft = Omit<VoiceInputSettingsResponse['voiceInput'], 'silenceMillis'>;
@@ -32,6 +33,8 @@ export function useVoiceInputSettings(requestJson: RequestJsonFn, enabled = true
     language: null,
     quality: 'fast',
     confirmationFeedback: false,
+    liveSilenceMillis: 10_000,
+    liveDeliveryMode: 'queue',
   });
 
   const applySettings = React.useCallback((data: VoiceInputSettingsResponse) => {
@@ -54,11 +57,20 @@ export function useVoiceInputSettings(requestJson: RequestJsonFn, enabled = true
       const data = await saveMutation.mutateAsync(draft);
       queryClient.setQueryData(queryKey, data);
       applySettings(data);
+      window.dispatchEvent(new Event(VOICE_INPUT_SETTINGS_CHANGED_EVENT));
       setNotice('Saved voice input settings.');
     } catch (nextError) {
       setError(settingsErrorMessage(nextError));
     }
   }, [applySettings, draft, queryClient, queryKey, saveMutation]);
+
+  // Live dictation's Queue/ASAP switch in the composer saves this setting too.
+  React.useEffect(() => {
+    if (!enabled) return;
+    const refetch = () => void query.refetch();
+    window.addEventListener(VOICE_INPUT_SETTINGS_CHANGED_EVENT, refetch);
+    return () => window.removeEventListener(VOICE_INPUT_SETTINGS_CHANGED_EVENT, refetch);
+  }, [enabled, query.refetch]);
 
   const load = React.useCallback(async () => {
     setError(null);

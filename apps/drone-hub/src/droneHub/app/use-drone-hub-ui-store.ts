@@ -13,6 +13,7 @@ import {
   migrateChatComposerShortcuts,
   migrateQuickActionShortcuts,
   migrateNavigationShortcuts,
+  migrateLiveDictationDeliveryShortcut,
   migrateCompanionShortcut,
   migrateCompanionSessionShortcuts,
   migrateFormerPullRequestsShortcut,
@@ -958,7 +959,7 @@ function migrateLegacyShortcutBindings(value: unknown): unknown {
     };
     changed = true;
   }
-  return migrateNavigationShortcuts(migrateQuickActionShortcuts(migrateChatComposerShortcuts(migrateCompanionShortcut(changed ? next : value))));
+  return migrateLiveDictationDeliveryShortcut(migrateNavigationShortcuts(migrateQuickActionShortcuts(migrateChatComposerShortcuts(migrateCompanionShortcut(changed ? next : value)))));
 }
 
 let pendingChatInputDraftsPersist: Record<string, string> | null = null;

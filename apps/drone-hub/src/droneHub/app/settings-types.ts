@@ -101,6 +101,8 @@ export type VoiceInputSettingsResponse = {
     language: string | null;
     quality: 'fast' | 'accurate';
     confirmationFeedback: boolean;
+    liveSilenceMillis: number;
+    liveDeliveryMode: 'queue' | 'asap';
   };
 };
 

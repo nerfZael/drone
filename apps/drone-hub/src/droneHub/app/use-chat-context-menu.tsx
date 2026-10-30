@@ -5,7 +5,7 @@ import { useDroneHubUiStore } from './use-drone-hub-ui-store';
 import { isShortcutMatch } from './shortcuts';
 import { useOptionalActiveComposer } from '../chat/ActiveComposerContext';
 import { markCurrentChatComposerEditorModeTarget, toggleCurrentChatComposerEditorMode } from '../chat/chat-composer-editor-mode-shortcut';
-import { useContinuousDictation } from '../chat/ContinuousDictationContext';
+import { useLiveDictation } from '../chat/LiveDictationContext';
 import { recordingSideChatShortcut } from '../chat/chat-send-shortcuts';
 import { useSideChatBusyStore } from './side-chat-busy-store';
 
@@ -34,7 +34,7 @@ export function keepsNativeContextMenu(target: EventTarget | null): boolean {
 export function useChatContextMenu(label: string, getItems: () => SidebarContextMenuItem[], target?: ChatContextTarget) {
   const actions = React.useContext(ChatContextActionsContext);
   const composer = useOptionalActiveComposer();
-  const dictation = useContinuousDictation();
+  const dictation = useLiveDictation();
   useSideChatBusyStore(state => Boolean(target && state.busy[target.droneId]));
   const actionScopeRef = React.useRef({ actions, target });
   actionScopeRef.current = { actions, target };
