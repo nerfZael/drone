@@ -30,6 +30,8 @@ export type LiveDictationPendingSend = {
   label: string;
   dueAt: number;
   canReturn: boolean;
+  /** Failed sends stay, with their text, until the person goes back to them or retries. */
+  state: 'waiting' | 'sending' | 'failed';
 };
 
 type LiveDictationContextValue = {
@@ -203,13 +205,15 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
       const draft = detach();
       if (!draft) return;
       setPendingSends([
-        // One waiting send per set of recipients: leaving them again replaces it with what is there now.
-        ...pendingSendsRef.current.filter((pending) => pending.draft.key !== draft.key),
+        // Never replace one waiting for the same chats: it may not have come back (its composer was busy), and its
+        // text is nowhere else.
+        ...pendingSendsRef.current,
         {
           id: nextPendingIdRef.current++,
           label: draft.label,
           dueAt: Date.now() + settingsRef.current.silenceMillis,
           canReturn: Boolean(draft.returnHere),
+          state: 'waiting',
           draft,
         },
       ]);
@@ -225,9 +229,12 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
     const targetId = composer.activeComposerId;
     if (!targetId || pendingSendsRef.current.length === 0) return;
     const key = composer.composerSendKey(targetId);
-    const pending = key ? pendingSendsRef.current.find((candidate) => candidate.draft.key === key) : undefined;
-    if (!pending || !composer.restoreComposer(targetId, pending.draft)) return;
-    setPendingSends(pendingSendsRef.current.filter((candidate) => candidate !== pending));
+    if (!key) return;
+    // One already on its way cannot come back.
+    const matching = pendingSendsRef.current.filter((candidate) => candidate.draft.key === key && candidate.state !== 'sending');
+    const restored = matching.filter((pending) => composer.restoreComposer(targetId, pending.draft));
+    if (restored.length === 0) return;
+    setPendingSends(pendingSendsRef.current.filter((candidate) => !restored.includes(candidate)));
     const session = sessionRef.current;
     if (session && session.transcript.current.targetId === targetId) {
       // New speech continues after the restored text, which is the session's again: it is sent or left with it.
@@ -424,27 +431,41 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
     if (session) writeComposer(session);
   }, [activeComposer.activeComposerId, activeComposer.hasComposer, parkSegment, restorePendingSend, writeComposer]);
 
+  const deliverPendingSend = React.useCallback((pending: PendingSend) => {
+    const updateState = (state: PendingSend['state']) =>
+      setPendingSends(pendingSendsRef.current.map((candidate) => (candidate.id === pending.id ? { ...candidate, state } : candidate)));
+    updateState('sending');
+    void pending.draft.send(settingsRef.current.deliveryMode).then(
+      (sent) => {
+        if (sent) setPendingSends(pendingSendsRef.current.filter((candidate) => candidate.id !== pending.id));
+        else updateState('failed');
+      },
+      () => updateState('failed'),
+    );
+  }, [setPendingSends]);
+
   // Waiting sends go when their countdown ends, also after live dictation stopped. Coming back cancels them; the
   // canvas's composer keeps its id while its recipients change, so that is checked here too.
+  const waitingCount = pendingSends.filter((pending) => pending.state === 'waiting').length;
   React.useEffect(() => {
     if (pendingSends.length === 0) return;
     const timer = setInterval(() => {
       restorePendingSend();
       const now = Date.now();
-      const due = pendingSendsRef.current.filter((pending) => pending.dueAt <= now);
-      if (due.length === 0) return;
-      setPendingSends(pendingSendsRef.current.filter((pending) => !due.includes(pending)));
-      for (const pending of due) pending.draft.send(settingsRef.current.deliveryMode);
+      for (const pending of pendingSendsRef.current) {
+        if (pending.state === 'waiting' && pending.dueAt <= now) deliverPendingSend(pending);
+      }
     }, 100);
     return () => clearInterval(timer);
-  }, [pendingSends.length, restorePendingSend, setPendingSends]);
+    // Failed ones only need the restore check, which the same timer does.
+  }, [deliverPendingSend, pendingSends.length, restorePendingSend, waitingCount]);
 
-  // Closing the Hub does not take back what was said: waiting sends go now.
+  // Closing the Hub does not take back what was said: waiting sends go now. (A failed one has nowhere to go.)
   React.useEffect(() => {
     const flush = () => {
-      const pending = pendingSendsRef.current;
-      pendingSendsRef.current = [];
-      for (const send of pending) send.draft.send(settingsRef.current.deliveryMode);
+      const pending = pendingSendsRef.current.filter((candidate) => candidate.state === 'waiting');
+      pendingSendsRef.current = pendingSendsRef.current.filter((candidate) => candidate.state !== 'waiting');
+      for (const send of pending) void send.draft.send(settingsRef.current.deliveryMode);
     };
     window.addEventListener('pagehide', flush);
     return () => {
@@ -513,11 +534,15 @@ export function LiveDictationProvider({ children }: { children: React.ReactNode 
   }, []);
 
   const returnToPendingSend = React.useCallback((id: number) => {
-    pendingSendsRef.current.find((pending) => pending.id === id)?.draft.returnHere?.();
-  }, []);
+    const pending = pendingSendsRef.current.find((candidate) => candidate.id === id);
+    if (!pending) return;
+    if (pending.draft.returnHere) pending.draft.returnHere();
+    // Nowhere to go back to: a failed one can only be tried again.
+    else if (pending.state === 'failed') deliverPendingSend(pending);
+  }, [deliverPendingSend]);
 
   const publicPendingSends = React.useMemo<LiveDictationPendingSend[]>(
-    () => pendingSends.map(({ id, label, dueAt, canReturn }) => ({ id, label, dueAt, canReturn })),
+    () => pendingSends.map(({ id, label, dueAt, canReturn, state }) => ({ id, label, dueAt, canReturn, state })),
     [pendingSends],
   );
 

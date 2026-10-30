@@ -105,25 +105,38 @@ export function LiveDictationComposerStatus({
       ) : null}
       {pendingSends.map((pending) => {
         const seconds = Math.max(0, Math.ceil((pending.dueAt - now) / 1_000));
+        const failed = pending.state === 'failed';
+        // A failed one with nowhere to go back to can still be tried again.
+        const clickable = pending.state !== 'sending' && (pending.canReturn || failed);
+        const title = failed
+          ? pending.canReturn
+            ? `Could not send to ${pending.label}. Click to go back to it; its text comes back.`
+            : `Could not send to ${pending.label}. Click to try again.`
+          : pending.state === 'sending'
+            ? `Sending to ${pending.label}…`
+            : pending.canReturn
+              ? `Sends to ${pending.label} in ${seconds} s. Click to go back to it; its text comes back instead of being sent.`
+              : `Sends to ${pending.label} in ${seconds} s.`;
         return (
           <button
             key={pending.id}
             type="button"
             data-live-dictation-pending-send={pending.label}
-            disabled={!pending.canReturn}
-            title={
-              pending.canReturn
-                ? `Sends to ${pending.label} in ${seconds} s. Click to go back to it; its text comes back instead of being sent.`
-                : `Sends to ${pending.label} in ${seconds} s.`
-            }
+            data-live-dictation-pending-state={pending.state}
+            disabled={!clickable}
+            title={title}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => onReturnToPendingSend?.(pending.id)}
-            className="flex min-w-0 max-w-[9rem] items-center gap-1 rounded-[var(--chat-composer-control-radius)] border border-[var(--chat-composer-control-border)] px-1.5 text-[.5625rem] font-medium leading-4 text-[var(--chat-composer-control-fg)] enabled:hover:opacity-70 disabled:cursor-default"
+            className={`flex min-w-0 max-w-[9rem] items-center gap-1 rounded-[var(--chat-composer-control-radius)] border px-1.5 text-[.5625rem] font-medium leading-4 enabled:hover:opacity-70 disabled:cursor-default ${
+              failed
+                ? 'border-[var(--red)] text-[var(--red)]'
+                : 'border-[var(--chat-composer-control-border)] text-[var(--chat-composer-control-fg)]'
+            }`}
           >
             <span aria-hidden="true" className="flex-shrink-0">→</span>
             {/* "default (my-drone)" on the canvas: the chat's name is what tells chips apart; the title has the rest. */}
             <span className="min-w-0 truncate">{pending.label.replace(/\s*\([^)]*\)$/, '') || pending.label}</span>
-            <span className="flex-shrink-0 tabular-nums">{seconds}s</span>
+            <span className="flex-shrink-0 tabular-nums">{failed ? '!' : pending.state === 'sending' ? '…' : `${seconds}s`}</span>
           </button>
         );
       })}

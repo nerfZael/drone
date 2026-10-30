@@ -265,7 +265,7 @@ describe('ActiveComposerRegistry', () => {
       sendMessage: (mode) => { calls.push(`live send ${mode}`); return true; },
       toggleVoiceRecordingPause: () => { calls.push('live pause'); return true; },
       discardVoiceRecording: () => { calls.push('live discard'); return true; },
-      composerLeaving: (id, detach, keepsId) => { calls.push(`left ${id} ${keepsId}`); detach()?.send('queue'); },
+      composerLeaving: (id, detach, keepsId) => { calls.push(`left ${id} ${keepsId}`); void detach()?.send('queue'); },
     });
     expect(registry.hasVoiceShortcutOverride()).toBe(true);
     registry.toggleVoiceRecording();
@@ -274,7 +274,7 @@ describe('ActiveComposerRegistry', () => {
     registry.discardVoiceRecording();
     registry.composerLeaving('main', () => ({
       key: 'main|', label: 'main', prompt: 'hi', payload: null,
-      send: (mode) => { calls.push(`old send ${mode}`); },
+      send: async (mode) => { calls.push(`old send ${mode}`); return true; },
     }), false);
     // A composer that is not the active one can still be sent, e.g. the one live dictation just left.
     expect(registry.sendComposer('other', 'queue')).toBe(true);
@@ -293,7 +293,7 @@ describe('ActiveComposerRegistry', () => {
     registry.register({
       ...composer('canvas', { eligible: true }),
       sendKey: () => 'canvas|a,b',
-      detachDraft: () => ({ key: 'canvas|a,b', label: '2 chats', prompt: 'later', payload: null, send: () => {} }),
+      detachDraft: () => ({ key: 'canvas|a,b', label: '2 chats', prompt: 'later', payload: null, send: async () => true }),
       restoreDraft: (draft) => { restored.push(draft.prompt); return true; },
     });
     expect(registry.composerSendKey('canvas')).toBe('canvas|a,b');

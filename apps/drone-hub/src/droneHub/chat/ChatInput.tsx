@@ -1157,6 +1157,51 @@ export function ChatInput({
     }
   }
 
+  /** Reads and uploads the snapshot's attachments for sending; throws when one cannot be read or uploaded. */
+  async function encodeSnapshotAttachments(snapshot: ChatSubmissionSnapshot): Promise<ChatAttachmentPayload[]> {
+    const { attachments: snapshotAttachments } = snapshot;
+    return await Promise.all(
+      snapshotAttachments.map(async (a): Promise<ChatAttachmentPayload> =>
+        uploadAttachmentFile && a.kind === 'file' && isUploadedChatAttachmentFile({ ...a, uploaded: true })
+          ? {
+              name: a.name,
+              mime: a.mime,
+              size: a.size,
+              uploadId: await uploadAttachmentFile(a.file).catch((error: unknown) => {
+                throw Object.assign(
+                  new Error(`Failed to upload ${a.name}: ${error instanceof Error ? error.message : String(error)}`),
+                  { attachmentUploadFailed: true },
+                );
+              }),
+              disposition: a.disposition,
+            }
+          : a.kind === 'image'
+          ? {
+              name: a.name,
+              mime: a.mime,
+              size: a.size,
+              dataBase64: await fileToBase64(a.file),
+              disposition: a.disposition,
+            }
+          : a.kind === 'text'
+            ? {
+              name: a.name,
+              mime: a.mime,
+              size: a.size,
+              dataBase64: await blobToBase64(new Blob([a.text], { type: a.mime })),
+              disposition: a.disposition,
+            }
+            : {
+                name: a.name,
+                mime: a.mime,
+                size: a.size,
+                dataBase64: await fileToBase64(a.file),
+                disposition: a.disposition,
+              },
+      ),
+    );
+  }
+
   async function submitPromptSnapshot(
     snapshot: ChatSubmissionSnapshot,
     context: ChatSendContext,
@@ -1166,46 +1211,7 @@ export function ChatInput({
     setAttachmentError(null);
     let encoded: ChatAttachmentPayload[] = [];
     try {
-      encoded = await Promise.all(
-        snapshotAttachments.map(async (a): Promise<ChatAttachmentPayload> =>
-          uploadAttachmentFile && a.kind === 'file' && isUploadedChatAttachmentFile({ ...a, uploaded: true })
-            ? {
-                name: a.name,
-                mime: a.mime,
-                size: a.size,
-                uploadId: await uploadAttachmentFile(a.file).catch((error: unknown) => {
-                  throw Object.assign(
-                    new Error(`Failed to upload ${a.name}: ${error instanceof Error ? error.message : String(error)}`),
-                    { attachmentUploadFailed: true },
-                  );
-                }),
-                disposition: a.disposition,
-              }
-            : a.kind === 'image'
-            ? {
-                name: a.name,
-                mime: a.mime,
-                size: a.size,
-                dataBase64: await fileToBase64(a.file),
-                disposition: a.disposition,
-              }
-            : a.kind === 'text'
-              ? {
-                name: a.name,
-                mime: a.mime,
-                size: a.size,
-                dataBase64: await blobToBase64(new Blob([a.text], { type: a.mime })),
-                disposition: a.disposition,
-              }
-              : {
-                  name: a.name,
-                  mime: a.mime,
-                  size: a.size,
-                  dataBase64: await fileToBase64(a.file),
-                  disposition: a.disposition,
-                },
-        ),
-      );
+      encoded = await encodeSnapshotAttachments(snapshot);
     } catch (e: any) {
       const msg = e?.message ?? String(e);
       const restored = restoreSubmissionSnapshot(snapshot);
@@ -1223,6 +1229,25 @@ export function ChatInput({
       companionUndoRef.current = null;
       revokeDraftImagePreviewUrls(snapshotAttachments);
     }
+  }
+
+  /**
+   * Sends a snapshot taken out of this composer earlier, to the recipients `submit` was for. Unlike a normal send it
+   * never puts the text back here on failure: the composer may show other chats by now. The caller keeps it instead.
+   */
+  async function deliverDetachedSnapshot(
+    snapshot: ChatSubmissionSnapshot,
+    context: ChatSendContext,
+    submit: ChatInputProps['onSend'],
+  ): Promise<boolean> {
+    try {
+      const encoded = await encodeSnapshotAttachments(snapshot);
+      if (!(await submit({ prompt: snapshot.prompt, attachments: encoded }, context))) return false;
+    } catch {
+      return false;
+    }
+    revokeDraftImagePreviewUrls(snapshot.attachments);
+    return true;
   }
 
   function takeSubmissionSnapshot(): ChatSubmissionSnapshot | null {
@@ -1420,9 +1445,7 @@ export function ChatInput({
       label: sendLabel?.trim() || droneName,
       prompt: snapshot.prompt,
       payload: snapshot,
-      send: (deliveryMode) => {
-        void submitPromptSnapshot(snapshot, { trigger: 'keyboard', deliveryMode }, submit);
-      },
+      send: (deliveryMode) => deliverDetachedSnapshot(snapshot, { trigger: 'keyboard', deliveryMode }, submit),
       returnHere: showRecipients
         ? () => {
             showRecipients();
@@ -1444,7 +1467,13 @@ export function ChatInput({
     const snapshot = draft.payload as ChatSubmissionSnapshot;
     const current = draftRef.current.trimEnd();
     const prompt = snapshot.prompt;
-    setDraft(current && prompt ? `${current}\n${prompt}` : current || prompt);
+    const content = current && prompt ? `${current}\n${prompt}` : current || prompt;
+    // Like any outside edit: the full text editor takes it through its own model.
+    if (editorModeRef.current) {
+      if (!editorRef.current?.applyCompanionEdit(content)) return false;
+    } else {
+      setDraft(content);
+    }
     if (snapshot.attachments.length > 0) setComposerAttachments((previous) => [...previous, ...snapshot.attachments]);
     return true;
   };

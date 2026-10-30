@@ -14,7 +14,8 @@ export type DetachedComposerDraft = {
   key: string;
   label: string;
   prompt: string;
-  send(deliveryMode: ChatMessageDeliveryMode): void;
+  /** False when it could not be sent; the text is not put back anywhere, so the caller must keep it. */
+  send(deliveryMode: ChatMessageDeliveryMode): Promise<boolean>;
   /** Shows those recipients again, if the composer knows how. */
   returnHere?: () => void;
   /** Only the composer that made it reads this. */
