@@ -73,6 +73,7 @@ type ChildDirectoryCacheEntry = {
 
 const DIRECTORY_REFRESH_MIN_INTERVAL_MS = 1_000;
 const DIRECTORY_BACKSTOP_INTERVAL_MS = 30_000;
+const ACTION_STATUS_CLEAR_MS = 3_000;
 
 const childDirectoryCache = new Map<string, ChildDirectoryCacheEntry>();
 
@@ -275,6 +276,13 @@ export function DroneFilesDock({
   const [actionLoading, setActionLoading] = React.useState(false);
   const actionRunRef = React.useRef(false);
   const [actionStatus, setActionStatus] = React.useState<string | null>(null);
+
+  // Success messages fade on their own; progress ("Deleting...") stays while the action runs.
+  React.useEffect(() => {
+    if (!actionStatus || actionLoading) return;
+    const timer = window.setTimeout(() => setActionStatus(null), ACTION_STATUS_CLEAR_MS);
+    return () => window.clearTimeout(timer);
+  }, [actionLoading, actionStatus]);
   const [actionError, setActionError] = React.useState<string | null>(null);
   const [contextMenu, setContextMenu] = React.useState<DroneFilesContextMenuState | null>(null);
 
