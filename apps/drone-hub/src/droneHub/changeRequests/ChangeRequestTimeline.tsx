@@ -10,7 +10,7 @@ import type {
 } from '@drone/hub-model/change-requests';
 
 import { requestOpenDroneChat } from '../app/open-drone-chat-request';
-import { CommentAuthor, CommentComposer, CommentThread } from './ChangeRequestComments';
+import { AgentColorsProvider, CommentAuthor, CommentComposer, CommentThread } from './ChangeRequestComments';
 import { addChangeRequestComment, loadChangeRequestActivity } from './change-request-api';
 import { listChangeRequestAgentRuns } from './change-request-agents-api';
 import {
@@ -26,7 +26,7 @@ type TimelineEntry =
   | { kind: 'thread'; at: string; thread: ChangeRequestThreadView }
   | { kind: 'landing'; at: string; landing: ChangeRequestLanding }
   | { kind: 'activity'; at: string; activity: ChangeRequestActivity }
-  | { kind: 'agent'; at: string; run: ChangeRequestAgentRun };
+  | { kind: 'agents'; at: string; runs: ChangeRequestAgentRun[] };
 
 /**
  * Everything that happened to a change request, oldest first, as GitHub's conversation tab: who
@@ -73,31 +73,41 @@ export function ChangeRequestTimeline({
     ...threads.map((thread) => ({ kind: 'thread' as const, at: thread.createdAt, thread })),
     ...request.landings.map((landing) => ({ kind: 'landing' as const, at: landing.createdAt, landing })),
     ...activity.map((item) => ({ kind: 'activity' as const, at: item.createdAt, activity: item })),
-    ...agentRuns.map((run) => ({ kind: 'agent' as const, at: run.createdAt, run })),
-  ].sort((left, right) => left.at.localeCompare(right.at));
+    ...agentRuns.map((run) => ({ kind: 'agents' as const, at: run.createdAt, runs: [run] })),
+  ]
+    .sort((left, right) => left.at.localeCompare(right.at))
+    .reduce<TimelineEntry[]>(foldAgentStarts, []);
+
+  // Agents get their colours in the order they first comment.
+  const commentAuthors = entries.flatMap((entry) =>
+    entry.kind === 'thread' ? entry.thread.comments.map((comment) => comment.author) : [],
+  );
 
   return (
-    <div
-      id={`change-request-${request.number}-conversation-panel`}
-      role="tabpanel"
-      aria-labelledby={`change-request-${request.number}-conversation-tab`}
-      className="min-h-0 flex-1 overflow-auto"
-    >
-      <div className="mx-auto grid max-w-4xl gap-3 px-4 py-4 text-10">
-        <ol className="grid gap-3">
-          {entries.map((entry) => (
-            <li key={entryKey(entry)}>{renderEntry(entry, request, onThreadsChanged, onOpenFiles)}</li>
-          ))}
-        </ol>
-        <CommentComposer
-          placeholder="Comment on this change request"
-          onSubmit={async (body) => {
-            await addChangeRequestComment(request.number, { body, revision });
-            onThreadsChanged();
-          }}
-        />
+    <AgentColorsProvider authors={commentAuthors}>
+      <div
+        id={`change-request-${request.number}-conversation-panel`}
+        role="tabpanel"
+        aria-labelledby={`change-request-${request.number}-conversation-tab`}
+        className="min-h-0 flex-1 overflow-auto"
+      >
+        <div className="mx-auto grid max-w-4xl gap-3 px-4 py-4 text-11">
+          {/* The rail: events and comment cards hang off one line, from opening to the latest. */}
+          <ol className="relative grid gap-3 before:absolute before:inset-y-0 before:left-6 before:w-px before:bg-[var(--border-subtle)] before:content-['']">
+            {entries.map((entry) => (
+              <li key={entryKey(entry)} className="relative">{renderEntry(entry, request, onThreadsChanged, onOpenFiles)}</li>
+            ))}
+          </ol>
+          <CommentComposer
+            placeholder="Comment on this change request"
+            onSubmit={async (body) => {
+              await addChangeRequestComment(request.number, { body, revision });
+              onThreadsChanged();
+            }}
+          />
+        </div>
       </div>
-    </div>
+    </AgentColorsProvider>
   );
 }
 
@@ -107,7 +117,24 @@ function entryKey(entry: TimelineEntry): string {
   if (entry.kind === 'thread') return `thread:${entry.thread.threadId}`;
   if (entry.kind === 'landing') return `landing:${entry.landing.id}`;
   if (entry.kind === 'activity') return `activity:${entry.activity.id}`;
-  return `agent:${entry.run.id}`;
+  return `agents:${entry.runs[0]!.id}`;
+}
+
+/**
+ * Agents started one after another on the same revision read as one line ("3 agents started on
+ * revision 1: …"), not a line each. Failed starts stay on their own, with their error.
+ */
+function foldAgentStarts(entries: TimelineEntry[], entry: TimelineEntry): TimelineEntry[] {
+  const previous = entries[entries.length - 1];
+  if (
+    entry.kind === 'agents' &&
+    previous?.kind === 'agents' &&
+    entry.runs[0]!.status !== 'failed' &&
+    previous.runs.every((run) => run.status !== 'failed' && run.revision === entry.runs[0]!.revision)
+  ) {
+    return [...entries.slice(0, -1), { ...previous, runs: [...previous.runs, ...entry.runs] }];
+  }
+  return [...entries, entry];
 }
 
 function renderEntry(
@@ -131,8 +158,8 @@ function renderEntry(
       return <LandingEvent landing={entry.landing} repoRoot={request.repoRoot} />;
     case 'activity':
       return <ActivityEvent activity={entry.activity} />;
-    case 'agent':
-      return <AgentEvent run={entry.run} />;
+    case 'agents':
+      return <AgentsEvent runs={entry.runs} />;
   }
 }
 
@@ -154,9 +181,9 @@ function TimelineEvent({
 }) {
   const color = { muted: 'var(--muted)', success: 'var(--green)', danger: 'var(--red)', accent: 'var(--accent)' }[tone];
   return (
-    <div className="flex min-w-0 gap-2.5 px-1">
+    <div className="flex min-w-0 gap-2.5 px-3">
       <span
-        className="mt-px flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-strong)]"
+        className="mt-px flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--fg)_6%,var(--bg))]"
         style={{ color }}
         aria-hidden="true"
       >
@@ -289,24 +316,44 @@ function ActivityEvent({ activity }: { activity: ChangeRequestActivity }) {
   );
 }
 
-function AgentEvent({ run }: { run: ChangeRequestAgentRun }) {
-  const name = run.chatName ?? run.agentName;
-  const canOpen = Boolean(run.droneId && run.chatName) && run.status !== 'ended';
+function AgentsEvent({ runs }: { runs: ChangeRequestAgentRun[] }) {
+  const first = runs[0]!;
+  const onRevision = first.revision ? ` on revision ${first.revision}` : '';
+  if (runs.length === 1) {
+    return (
+      <TimelineEvent icon={<AgentIcon />} at={first.createdAt} tone={first.status === 'failed' ? 'danger' : 'accent'}>
+        <AgentRunName run={first} />{' '}
+        {first.status === 'failed' ? `failed to start${first.error ? `: ${first.error}` : ''}` : `started${onRevision}`}
+      </TimelineEvent>
+    );
+  }
   return (
-    <TimelineEvent icon={<AgentIcon />} at={run.createdAt} tone={run.status === 'failed' ? 'danger' : 'accent'}>
-      {canOpen ? (
-        <button
-          type="button"
-          className="font-[var(--weight-semibold)] text-[var(--fg)] hover:text-[var(--accent)] hover:underline"
-          onClick={() => requestOpenDroneChat(run.droneId!, run.chatName!)}
-        >
-          {name}
-        </button>
-      ) : (
-        <span className="font-[var(--weight-semibold)] text-[var(--fg)]">{name}</span>
-      )}{' '}
-      {run.status === 'failed' ? `failed to start${run.error ? `: ${run.error}` : ''}` : `started reviewing${run.revision ? ` revision ${run.revision}` : ''}`}
+    <TimelineEvent icon={<AgentIcon />} at={first.createdAt} tone="accent">
+      {runs.length} agents started{onRevision}:{' '}
+      {runs.map((run, index) => (
+        <React.Fragment key={run.id}>
+          {index > 0 ? ', ' : null}
+          <AgentRunName run={run} />
+        </React.Fragment>
+      ))}
     </TimelineEvent>
+  );
+}
+
+/** An agent's chat name, opening the chat while its container is there. */
+function AgentRunName({ run }: { run: ChangeRequestAgentRun }) {
+  const name = run.chatName ?? run.agentName;
+  if (!(run.droneId && run.chatName) || run.status === 'ended') {
+    return <span className="font-[var(--weight-semibold)] text-[var(--fg)]">{name}</span>;
+  }
+  return (
+    <button
+      type="button"
+      className="font-[var(--weight-semibold)] text-[var(--fg)] hover:text-[var(--accent)] hover:underline"
+      onClick={() => requestOpenDroneChat(run.droneId!, run.chatName!)}
+    >
+      {name}
+    </button>
   );
 }
 

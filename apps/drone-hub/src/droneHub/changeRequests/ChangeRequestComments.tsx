@@ -121,6 +121,8 @@ export function CommentComposer({
 
 /** Thread cards are solid so a collapsed comment can fade into them. */
 const THREAD_BACKGROUND = 'color-mix(in srgb, var(--fg) 3%, var(--bg))';
+/** Replies line up under the first comment's text (avatar 1.5rem + gap .625rem), with a rule to their left. */
+const REPLY_INDENT = 'ml-[2.125rem] border-l-2 border-[var(--border-subtle)] pl-3';
 const UUID_LABEL = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\//i;
 
 /**
@@ -161,12 +163,59 @@ function authorLabel(author: ChangeRequestActor, location = author.kind === 'cha
   return location?.chatName ?? author.label.replace(UUID_LABEL, '');
 }
 
-function AuthorAvatar({ author }: { author: ChangeRequestActor }) {
+/** Theme colours agents are told apart by; red is left out, it reads as an error. */
+const AGENT_COLORS = ['var(--accent)', 'var(--green)', 'var(--info)', 'var(--yellow)', 'var(--orange)'];
+
+const agentKey = (author: ChangeRequestActor) => author.id ?? author.label;
+
+/**
+ * Colours for the agents of one conversation, in the order they first speak, so the first few
+ * never share one. Outside such a conversation a chat's colour comes from its id.
+ */
+const AgentColorsContext = React.createContext<ReadonlyMap<string, string> | null>(null);
+
+export function AgentColorsProvider({
+  authors,
+  children,
+}: {
+  authors: readonly ChangeRequestActor[];
+  children: React.ReactNode;
+}) {
+  const keys = authors.filter((author) => author.kind === 'chat').map(agentKey);
+  const signature = keys.join('\u0000');
+  const colors = React.useMemo(() => {
+    const map = new Map<string, string>();
+    for (const key of signature ? signature.split('\u0000') : []) {
+      if (!map.has(key)) map.set(key, AGENT_COLORS[map.size % AGENT_COLORS.length]!);
+    }
+    return map;
+  }, [signature]);
+  return <AgentColorsContext.Provider value={colors}>{children}</AgentColorsContext.Provider>;
+}
+
+/** The same chat keeps its colour, so a page of agents can be scanned by who is talking. */
+function agentColor(author: ChangeRequestActor, assigned: ReadonlyMap<string, string> | null): string {
+  const key = agentKey(author);
+  const color = assigned?.get(key);
+  if (color) return color;
+  let hash = 0;
+  for (let index = 0; index < key.length; index++) hash = (hash * 31 + key.charCodeAt(index)) | 0;
+  return AGENT_COLORS[Math.abs(hash) % AGENT_COLORS.length]!;
+}
+
+export function AuthorAvatar({ author }: { author: ChangeRequestActor }) {
+  const assigned = React.useContext(AgentColorsContext);
   if (author.kind === 'chat') {
+    const color = agentColor(author, assigned);
     return (
       <span
         aria-hidden="true"
-        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent)]"
+        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border"
+        style={{
+          color,
+          borderColor: `color-mix(in srgb, ${color} 45%, transparent)`,
+          background: `color-mix(in srgb, ${color} 14%, var(--bg))`,
+        }}
       >
         <svg viewBox="0 0 16 16" fill="none" className="h-3.5 w-3.5">
           <rect x="3" y="5" width="10" height="8" rx="2" stroke="currentColor" strokeWidth="1.3" />
@@ -209,7 +258,7 @@ function CommentItem({
     <div className="flex min-w-0 gap-2.5">
       <AuthorAvatar author={comment.author} />
       <div className="grid min-w-0 flex-1 gap-1">
-        <div className="flex min-h-6 min-w-0 items-center gap-2 text-10">
+        <div className="flex min-h-6 min-w-0 items-center gap-2 text-11">
           <CommentAuthor author={comment.author} />
           <span className="shrink-0 text-[var(--muted-dim)]" title={comment.createdAt}>
             {relativeChangeRequestTime(comment.createdAt)}
@@ -258,9 +307,10 @@ function CommentItem({
             }}
           />
         ) : (
+          // Comment text at the UI size, not chat prose, and at a readable line length however wide the panel.
           <CollapsibleMarkdown
             text={comment.body}
-            className="dh-markdown text-11"
+            className="dh-markdown max-w-[var(--chat-prose-max)] !text-[length:var(--type-ui)] !leading-[1.6]"
             fadeTo={THREAD_BACKGROUND}
             maxHeightPx={280}
             collapseAfterLines={18}
@@ -292,53 +342,56 @@ export function CommentThread({
   const [replying, setReplying] = React.useState(false);
   const location = threadLocationLabel(thread);
   const first = thread.comments[0];
-  const hasHeader = (showLocation && location) || outdated || thread.resolved || !expanded;
+  const open = !thread.resolved && !outdated;
   return (
     <div
       className="overflow-hidden rounded-[var(--radius-large)] border border-[var(--border-subtle)]"
       style={{ background: THREAD_BACKGROUND }}
     >
-      {hasHeader ? (
-        <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-b border-[var(--border-subtle)] px-3 py-1.5 text-10">
-          {showLocation && location ? (
-            <button
-              type="button"
-              className="min-w-0 truncate rounded-[var(--radius-small)] bg-[var(--surface-strong)] px-1.5 py-0.5 font-mono text-9 text-[var(--link)] hover:text-[var(--link-hover)]"
-              title={location}
-              onClick={() => onOpenLocation?.(thread)}
-            >
-              {location}
-            </button>
-          ) : null}
-          {outdated ? (
-            <span className="rounded-full bg-[var(--yellow-subtle)] px-1.5 py-0.5 text-9 text-[var(--yellow)]">
-              Outdated · revision {thread.revision}
-            </span>
-          ) : null}
-          {thread.resolved ? (
-            <span className="rounded-full bg-[var(--green-subtle)] px-1.5 py-0.5 text-9 text-[var(--green)]">
-              Resolved{thread.resolvedBy ? ` by ${authorLabel(thread.resolvedBy)}` : ''}
-            </span>
-          ) : null}
-          {!expanded && first ? (
-            <button
-              type="button"
-              className="min-w-0 flex-1 truncate text-left text-[var(--muted)] hover:text-[var(--fg-secondary)]"
-              onClick={() => setExpanded(true)}
-            >
-              {authorLabel(first.author)}: {first.deleted ? 'Comment deleted.' : plainMarkdownPreview(first.body)}
-              {thread.comments.length > 1 ? ` (+${thread.comments.length - 1})` : ''}
-            </button>
-          ) : (
-            <span className="flex-1" />
-          )}
-          {expanded && (thread.resolved || outdated) ? (
-            <button type="button" className="text-[var(--muted)] hover:text-[var(--fg-secondary)]" onClick={() => setExpanded(false)}>
-              Collapse
-            </button>
-          ) : null}
-        </div>
-      ) : null}
+      {/* Every thread says up front where it is, whether it is open, and which revision it was written on. */}
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-b border-[var(--border-subtle)] px-3 py-1.5 text-10">
+        {showLocation && location ? (
+          <button
+            type="button"
+            className="min-w-0 truncate rounded-[var(--radius-small)] bg-[var(--surface-strong)] px-1.5 py-0.5 font-mono text-9 text-[var(--link)] hover:text-[var(--link-hover)]"
+            title={location}
+            onClick={() => onOpenLocation?.(thread)}
+          >
+            {location}
+          </button>
+        ) : null}
+        {outdated ? (
+          <span className="rounded-full bg-[var(--yellow-subtle)] px-1.5 py-0.5 text-9 text-[var(--yellow)]">
+            Outdated · revision {thread.revision}
+          </span>
+        ) : null}
+        {thread.resolved ? (
+          <span className="rounded-full bg-[var(--green-subtle)] px-1.5 py-0.5 text-9 text-[var(--green)]">
+            Resolved{thread.resolvedBy ? ` by ${authorLabel(thread.resolvedBy)}` : ''}
+          </span>
+        ) : null}
+        {open ? (
+          <span className="rounded-full bg-[var(--info-subtle)] px-1.5 py-0.5 text-9 text-[var(--info)]">Open</span>
+        ) : null}
+        {!outdated ? <span className="text-9 text-[var(--muted-dim)]">revision {thread.revision}</span> : null}
+        {!expanded && first ? (
+          <button
+            type="button"
+            className="min-w-0 flex-1 truncate text-left text-[var(--muted)] hover:text-[var(--fg-secondary)]"
+            onClick={() => setExpanded(true)}
+          >
+            {authorLabel(first.author)}: {first.deleted ? 'Comment deleted.' : plainMarkdownPreview(first.body)}
+            {thread.comments.length > 1 ? ` (+${thread.comments.length - 1})` : ''}
+          </button>
+        ) : (
+          <span className="flex-1" />
+        )}
+        {expanded && (thread.resolved || outdated) ? (
+          <button type="button" className="text-[var(--muted)] hover:text-[var(--fg-secondary)]" onClick={() => setExpanded(false)}>
+            Collapse
+          </button>
+        ) : null}
+      </div>
       {expanded ? (
         <div className="grid gap-3 px-3 py-2.5">
           {outdated && thread.anchor.kind === 'lines' ? (
@@ -346,17 +399,29 @@ export function CommentThread({
               {thread.anchor.excerpt}
             </pre>
           ) : null}
-          {thread.comments.map((comment) => (
-            <CommentItem
-              key={comment.id}
-              requestNumber={thread.requestNumber}
-              revision={thread.revision}
-              comment={comment}
-              onChanged={onChanged}
-            />
-          ))}
+          {thread.comments.map((comment, index) =>
+            index === 0 ? (
+              <CommentItem
+                key={comment.id}
+                requestNumber={thread.requestNumber}
+                revision={thread.revision}
+                comment={comment}
+                onChanged={onChanged}
+              />
+            ) : (
+              // Replies sit under the comment's text, on a line of their own, so they read as answers.
+              <div key={comment.id} className={REPLY_INDENT}>
+                <CommentItem
+                  requestNumber={thread.requestNumber}
+                  revision={thread.revision}
+                  comment={comment}
+                  onChanged={onChanged}
+                />
+              </div>
+            ),
+          )}
           {replying ? (
-            <div className="pl-8">
+            <div className={REPLY_INDENT}>
               <CommentComposer
                 autoFocus
                 placeholder="Reply"
@@ -370,7 +435,7 @@ export function CommentThread({
               />
             </div>
           ) : (
-            <div className="flex gap-1 pl-7">
+            <div className="ml-[2.125rem] flex gap-1">
               <UiToolbarButton size="xsmall" onClick={() => setReplying(true)}>
                 Reply
               </UiToolbarButton>
