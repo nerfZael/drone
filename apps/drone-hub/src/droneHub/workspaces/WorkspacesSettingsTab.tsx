@@ -173,7 +173,7 @@ function WorkspacesDirectorySection({ state, onChanged }: { state: UserWorkspace
   return (
     <SettingsSection
       title="Workspaces folder"
-      description={`Where New workspace creates folders on this device. The default is ${state.defaultDirectory}.`}
+      description={`Where New workspace creates folders on this device, and where Companion home lives (its companion folder moves with it). The default is ${state.defaultDirectory}.`}
     >
       <form
         className="flex min-w-0 flex-wrap items-center gap-1.5"
@@ -224,7 +224,8 @@ function WorkspacesDirectorySection({ state, onChanged }: { state: UserWorkspace
       >
         <p className="text-sm text-[var(--fg-secondary)]">
           Moving puts their folders in {asking?.directory ?? state.defaultDirectory}. If you don’t move them, they stay where they
-          are and show as missing: agents and the File Explorer cannot use them until you move them or switch back.
+          are and show as missing: agents and the File Explorer cannot use them until you move them or switch back. Companion
+          home moves either way.
           Linked folders are not affected either way.
         </p>
       </UiDialog>

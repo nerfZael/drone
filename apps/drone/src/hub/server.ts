@@ -5867,6 +5867,10 @@ async function startDroneHubApiServerWithLifecycle(
   });
   registerCompanionRoutes(apiRouter, companionTelemetry, companionWorkspaces, { services: hubApplication, sidebar: sidebarCommands }, companionRuntime, companionMirrors);
   registerReflexRoutes(apiRouter);
+  // Before Companion home is offered anywhere: on first start it moves into the workspaces directory.
+  await userWorkspaces().prepare(hubLog).catch((error) =>
+    hubLog('warn', 'workspaces were not prepared', { error: error instanceof Error ? error.message : String(error) }),
+  );
   registerFolderWorkspace({ id: COMPANION_HOME_TARGET_ID, name: 'Companion home', root: ensureCompanionHome, listed: true });
   // The entity's sessions use the Companion's workspace service, each with its own selection.
   registerEntityRoutes(apiRouter, { createWorkspaceService: store => new CompanionWorkspaceService(assistantService, deviceMesh, store) });

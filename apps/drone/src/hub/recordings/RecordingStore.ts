@@ -11,7 +11,12 @@ const PREVIOUS_TRANSCRIPT = 'transcript.previous.json';
 export type CaptureFinished = { durationSeconds: number; error?: string };
 
 export class RecordingStore {
-  constructor(readonly homeRoot = companionHomeRoot(), readonly pendingRoot = droneRootPath('recordings', 'pending')) {}
+  constructor(private readonly fixedHomeRoot?: string, readonly pendingRoot = droneRootPath('recordings', 'pending')) {}
+
+  /** Companion home, read each time: it moves with the workspaces directory. */
+  get homeRoot(): string {
+    return this.fixedHomeRoot ?? companionHomeRoot();
+  }
 
   async create(input: { title?: unknown; keepAudio?: unknown; liveTranscription?: unknown }) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid recording options.');

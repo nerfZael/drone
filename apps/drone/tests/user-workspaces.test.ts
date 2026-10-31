@@ -149,3 +149,60 @@ test('a workspace folder opens with the file manager of the Hub\'s operating sys
   expect(await localFolderFor('open-test-home')).toBe(root);
   await expect(localFolderFor('')).rejects.toThrow('Choose a workspace');
 });
+
+const legacyPaths = () => ({ directory: () => path.join(root, 'data', 'workspaces'), companionHome: () => path.join(root, 'data', 'companion', 'home') });
+const prepared = () => new UserWorkspaces(memory, () => path.join(root, 'default'), legacyPaths());
+function oldCompanionHome(): string {
+  const home = legacyPaths().companionHome();
+  mkdirSync(path.join(home, 'notes'), { recursive: true });
+  writeFileSync(path.join(home, 'notes', 'thoughts.md'), 'mine');
+  return home;
+}
+
+test('a fresh Hub moves Companion home into the default workspaces directory', async () => {
+  const old = oldCompanionHome();
+  const workspaces = prepared();
+  const home = await workspaces.prepare();
+  expect(home).toBe(path.join(root, 'default', 'companion'));
+  expect(existsSync(path.join(home, 'notes', 'thoughts.md'))).toBe(true);
+  expect(existsSync(old)).toBe(false);
+  expect(saved).toBeNull();
+  // Ready already: a second start leaves it where it is.
+  expect(await prepared().prepare()).toBe(home);
+});
+
+test('workspaces created in the old directory stay there, and Companion home joins them', async () => {
+  oldCompanionHome();
+  mkdirSync(path.join(legacyPaths().directory(), 'Guides'), { recursive: true });
+  saved = { directory: null, workspaces: [{ id: 'g', name: 'Guides', kind: 'created', folder: 'Guides', createdAt: '2026-10-10T00:00:00.000Z' }] };
+  const workspaces = prepared();
+  const home = await workspaces.prepare();
+  expect(saved.directory).toBe(legacyPaths().directory());
+  expect(home).toBe(path.join(legacyPaths().directory(), 'companion'));
+  expect((await workspaces.state()).workspaces[0]).toMatchObject({ missing: false });
+
+  // Back to the default with Move: both go there.
+  const result = await workspaces.setDirectory(null, true);
+  expect(result).toEqual({ moved: ['Guides'], failed: [] });
+  expect(workspaces.companionHomeRoot()).toBe(path.join(root, 'default', 'companion'));
+  expect(existsSync(path.join(root, 'default', 'companion', 'notes', 'thoughts.md'))).toBe(true);
+  expect(existsSync(path.join(root, 'default', 'Guides'))).toBe(true);
+});
+
+test('Companion home is never moved onto a companion folder that is already there', async () => {
+  const old = oldCompanionHome();
+  mkdirSync(path.join(root, 'default', 'companion'), { recursive: true });
+  const workspaces = prepared();
+  expect(await workspaces.prepare()).toBe(old);
+  mkdirSync(path.join(root, 'other', 'companion'), { recursive: true });
+  await expect(workspaces.setDirectory(path.join(root, 'other'), false)).rejects.toThrow('Companion home moves with the workspaces');
+  expect(workspaces.companionHomeRoot()).toBe(old);
+});
+
+test('Companion home follows the directory even without Move, and no workspace takes its folder name', async () => {
+  const workspaces = prepared();
+  await workspaces.prepare();
+  await expect(workspaces.create('Companion')).rejects.toThrow('folder of Companion home');
+  await workspaces.setDirectory(path.join(root, 'elsewhere'), false);
+  expect(workspaces.companionHomeRoot()).toBe(path.join(root, 'elsewhere', 'companion'));
+});

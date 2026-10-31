@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { prepareCompanionAttachments, readCompanionAttachments, companionHomeRoot, storeCompanionUpload, removeCompanionUpload, validateCompanionAttachments, readCompanionHomeImages } from '../src/hub/companion/companion-attachments';
+import { COMPANION_HOME_FOLDER, currentCompanionHomeRoot, legacyCompanionHomeRoot } from '../src/hub/user-workspaces';
 const image = { name: 'shot.png', mime: 'image/png', size: 3, dataBase64: 'cG5n' };
 
 test('images reach the model and land in the home workspace uploads folder with reusable proposal/transfer paths', async () => {
@@ -132,9 +133,12 @@ test('any file can be attached: it is kept in uploads and given to the model by 
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });
 
-test('empty requests stay text-only and the home workspace lives under Companion storage', async () => {
+test('empty requests stay text-only and the home workspace is where the workspaces directory keeps it', async () => {
   expect(await prepareCompanionAttachments('hello', [])).toBe('hello');
-  expect(companionHomeRoot().split(path.sep).slice(-2)).toEqual(['companion', 'home']);
+  // Its old place until a Hub start moves it into the workspaces directory.
+  const home = companionHomeRoot();
+  expect(home === legacyCompanionHomeRoot() || path.basename(home) === COMPANION_HOME_FOLDER).toBe(true);
+  expect(home).toBe(currentCompanionHomeRoot());
   await expect(prepareCompanionAttachments('hello', [{ ...image, dataBase64: '' }])).rejects.toThrow();
 });
 

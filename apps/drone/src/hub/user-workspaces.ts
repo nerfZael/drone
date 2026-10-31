@@ -1,7 +1,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { droneRootPath } from '../host/paths';
+import { DEFAULT_PROFILE_NAME, readActiveProfileNameSync } from '../host/profiles';
 import { getHubSettingsRepository } from '../host/hub-settings-repository';
 import { hubChangeEvents } from './hub-change-events';
 
@@ -57,8 +59,34 @@ function parseStored(value: unknown): Stored {
   return { directory, workspaces };
 }
 
-export function defaultUserWorkspacesDirectory(): string {
+/** Where created workspaces went before they defaulted to a folder the user can see. */
+export function legacyUserWorkspacesDirectory(): string {
   return droneRootPath('workspaces');
+}
+
+/**
+ * `~/drone`, beside the user's other folders. A Hub with its own data folder (DRONE_DATA_DIR) or another profile keeps
+ * its workspaces inside its data folder, so it never shares files with the user's Hub.
+ */
+export function defaultUserWorkspacesDirectory(): string {
+  const isolated = Boolean(process.env.DRONE_DATA_DIR?.trim());
+  const profile = readActiveProfileNameSync() ?? DEFAULT_PROFILE_NAME;
+  return !isolated && profile === DEFAULT_PROFILE_NAME ? path.join(os.homedir(), 'drone') : legacyUserWorkspacesDirectory();
+}
+
+/** Companion home's folder in the workspaces directory; no created workspace may use the name. */
+export const COMPANION_HOME_FOLDER = 'companion';
+
+/** Where Companion home was before it lived in the workspaces directory. */
+export function legacyCompanionHomeRoot(): string {
+  return droneRootPath('companion', 'home');
+}
+
+let preparedCompanionHome: string | null = null;
+
+/** Companion home: the companion folder in the workspaces directory once the Hub has prepared it, else its old place. */
+export function currentCompanionHomeRoot(): string {
+  return preparedCompanionHome ?? legacyCompanionHomeRoot();
 }
 
 /** The id pickers and grants use, stable across renames and directory moves. */
@@ -121,11 +149,66 @@ async function moveFolder(from: string, to: string): Promise<void> {
 
 export class UserWorkspaces {
   private writes: Promise<unknown> = Promise.resolve();
+  /** Where Companion home is, once prepare() placed it; it then moves with the directory. */
+  private companionHome: string | null = null;
 
   constructor(
     private readonly storage: UserWorkspaceStorage = settingsStorage,
     private readonly defaultDirectory: () => string = defaultUserWorkspacesDirectory,
+    private readonly legacy: { directory: () => string; companionHome: () => string; onCompanionHome?: (root: string) => void } = {
+      directory: legacyUserWorkspacesDirectory,
+      companionHome: legacyCompanionHomeRoot,
+      onCompanionHome: (root) => {
+        preparedCompanionHome = root;
+      },
+    },
   ) {}
+
+  /** Where Companion home is now (null before prepare()). */
+  companionHomeRoot(): string | null {
+    return this.companionHome;
+  }
+
+  /**
+   * Run once as the Hub starts. Workspaces created where the old default kept them stay there (that folder becomes the
+   * chosen directory; Settings → Workspaces moves them), and Companion home moves from its old place into the
+   * directory. Nothing is overwritten: if the directory already has a companion folder, Companion home stays put.
+   */
+  prepare(log?: (level: 'info' | 'warn', message: string, details?: Record<string, unknown>) => void): Promise<string> {
+    return this.change(async (stored) => {
+      let next = stored;
+      const legacyDirectory = this.legacy.directory();
+      if (stored.directory === null && path.resolve(legacyDirectory) !== path.resolve(this.defaultDirectory())) {
+        const created = stored.workspaces.filter((item) => item.kind === 'created');
+        const held = await Promise.all(created.map((item) => isDirectory(path.join(legacyDirectory, item.folder))));
+        if (held.some(Boolean)) {
+          next = { ...stored, directory: legacyDirectory };
+          log?.('info', 'workspaces stay in their old directory until moved in Settings', { directory: legacyDirectory });
+        }
+      }
+      const target = path.join(this.directoryOf(next), COMPANION_HOME_FOLDER);
+      const old = this.legacy.companionHome();
+      let root = target;
+      if (path.resolve(old) !== path.resolve(target) && (await isDirectory(old))) {
+        try {
+          if (await exists(target)) throw new Error(`${target} already exists`);
+          await fs.mkdir(path.dirname(target), { recursive: true });
+          await moveFolder(old, target);
+          log?.('info', 'moved Companion home', { from: old, to: target });
+        } catch (error) {
+          root = old;
+          log?.('warn', 'Companion home stays in its old folder', { from: old, to: target, error: error instanceof Error ? error.message : String(error) });
+        }
+      }
+      this.placeCompanionHome(root);
+      return { stored: next === stored ? undefined : next, result: root };
+    });
+  }
+
+  private placeCompanionHome(root: string): void {
+    this.companionHome = root;
+    this.legacy.onCompanionHome?.(root);
+  }
 
   private directoryOf(stored: Stored): string {
     return stored.directory ?? this.defaultDirectory();
@@ -182,6 +265,8 @@ export class UserWorkspaces {
       const name = cleanName(nameRaw);
       if (stored.workspaces.length >= MAX_WORKSPACES) throw badRequest(`You can have at most ${MAX_WORKSPACES} workspaces.`);
       const folder = folderNameFor(name);
+      if (folder.toLowerCase() === COMPANION_HOME_FOLDER)
+        throw badRequest(`“${folder}” is the folder of Companion home. Choose another name.`, 409);
       const directory = this.directoryOf(stored);
       const root = path.join(directory, folder);
       const taken = stored.workspaces.find((item) => item.kind === 'created' && item.folder === folder);
@@ -240,7 +325,8 @@ export class UserWorkspaces {
   /**
    * Points created workspaces at another directory (null: the default). With `migrate`, each created workspace's
    * folder moves there; one that cannot move (its name is taken there, or the move fails) stays where it was and is
-   * reported, and will show as missing. Without it, nothing moves.
+   * reported, and will show as missing. Without it, nothing moves. Companion home moves either way, since Companion
+   * always uses it; when the new directory already has a companion folder, nothing changes.
    */
   setDirectory(directoryRaw: unknown, migrate: boolean): Promise<{ moved: string[]; failed: Array<{ name: string; error: string }> }> {
     return this.change(async (stored) => {
@@ -256,7 +342,15 @@ export class UserWorkspaces {
       const inside = path.relative(from, to);
       if (migrate && inside && !inside.startsWith('..') && !path.isAbsolute(inside))
         throw badRequest('The new folder cannot be inside the current one when moving workspaces.');
+      const home = this.companionHome;
+      const homeTarget = path.join(to, COMPANION_HOME_FOLDER);
+      if (home && path.resolve(home) !== path.resolve(homeTarget) && (await exists(homeTarget)))
+        throw badRequest(`${homeTarget} already exists. Companion home moves with the workspaces, so choose another folder.`, 409);
       await fs.mkdir(to, { recursive: true });
+      if (home && path.resolve(home) !== path.resolve(homeTarget)) {
+        if (await isDirectory(home)) await moveFolder(home, homeTarget);
+        this.placeCompanionHome(homeTarget);
+      }
       if (migrate) {
         for (const workspace of stored.workspaces) {
           if (workspace.kind !== 'created') continue;

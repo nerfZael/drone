@@ -1,17 +1,19 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { droneRootPath } from '../../host/paths';
+import { currentCompanionHomeRoot, legacyCompanionHomeRoot } from '../user-workspaces';
 import { CHAT_ATTACHMENT_POLICY } from '@drone/assistant-chat';
 import { normalizeChatImageAttachments, promptWithImageAttachments, type InlineChatImageAttachment } from '../chat-attachments';
 
 export const COMPANION_HOME_TARGET_ID = 'companion-home';
 
 /**
- * Companion's own persistent workspace on the Hub host. Companion can always read and write it,
- * the user can browse it, and everything attached to an instruction lands in its uploads folder.
+ * Companion's own persistent workspace on the Hub host: the companion folder in the workspaces directory. Companion
+ * can always read and write it, the user can browse it, and everything attached to an instruction lands in its
+ * uploads folder.
  */
 export function companionHomeRoot(): string {
-  return droneRootPath('companion', 'home');
+  return currentCompanionHomeRoot();
 }
 
 export async function ensureCompanionHome(root = companionHomeRoot()): Promise<string> {
@@ -32,7 +34,7 @@ export async function readCompanionAttachments(paths: unknown, roots = [companio
   const files = [];
   let total = 0;
   for (const file of paths) {
-    const resolved = await fs.realpath(file);
+    const resolved = await fs.realpath(movedCompanionHomePath(file));
     if (!realRoots.some(root => resolved.startsWith(root + path.sep))) throw new Error('Not a Companion attachment.');
     const stat = await fs.stat(resolved);
     total += stat.size;
@@ -40,6 +42,15 @@ export async function readCompanionAttachments(paths: unknown, roots = [companio
     files.push({ name: path.basename(resolved), mime: mimeOf(resolved), size: stat.size, dataBase64: (await fs.readFile(resolved)).toString('base64') });
   }
   return normalizeChatImageAttachments(files);
+}
+
+/** A path in Companion home from before it moved (an earlier proposal's attachment), where the file is now. */
+function movedCompanionHomePath(file: string): string {
+  const old = legacyCompanionHomeRoot();
+  const now = companionHomeRoot();
+  if (path.resolve(old) === path.resolve(now)) return file;
+  const relative = path.relative(old, path.resolve(file));
+  return relative && !relative.startsWith('..') && !path.isAbsolute(relative) ? path.join(now, relative) : file;
 }
 
 /** Never overwrite an earlier upload: a taken name gets a numeric suffix. */
