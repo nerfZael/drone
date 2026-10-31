@@ -63,8 +63,27 @@ export function registerChangeRequestAgentFeature(
     await required().deleteDefinition(params.agentId);
     json(200, { ok: true });
   });
+  route.get('/api/change-request-agent-runs', async ({ url, json }) => {
+    const numbers = [
+      ...new Set(
+        String(url.searchParams.get('requests') ?? '')
+          .split(',')
+          .filter((value) => value.trim())
+          .map(requestNumber),
+      ),
+    ];
+    if (numbers.length > 500) throw new ChangeRequestError('too many change requests');
+    json(200, { ok: true, runs: await required().listRunsForRequests(numbers) });
+  });
   route.get('/api/change-requests/:requestNumber/agent-runs', async ({ params, json }) => {
     json(200, { ok: true, runs: await required().listRuns(requestNumber(params.requestNumber)) });
+  });
+  route.delete('/api/change-requests/:requestNumber/agent-container', async ({ params, json }) => {
+    json(200, { ok: true, ...(await required().deleteContainer(requestNumber(params.requestNumber))) });
+  });
+  route.delete('/api/change-requests/:requestNumber/agent-runs/:runId', async ({ params, json }) => {
+    await required().deleteRun(requestNumber(params.requestNumber), params.runId);
+    json(200, { ok: true });
   });
   route.post('/api/change-requests/:requestNumber/agent-runs', async ({ params, readJson, json }) => {
     const body = await readJson<Record<string, unknown>>();

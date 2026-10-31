@@ -1,5 +1,9 @@
 import React from 'react';
-import type { ChangeRequestCheckoutView, ChangeRequestView } from '@drone/hub-model/change-requests';
+import type {
+  ChangeRequestAgentRun,
+  ChangeRequestCheckoutView,
+  ChangeRequestView,
+} from '@drone/hub-model/change-requests';
 
 import {
   UiButton,
@@ -16,7 +20,9 @@ import {
   listRepositoryChangeRequests,
   listRepositoryCheckouts,
 } from './change-request-api';
-import { changeRequestRouteLabel, locationLabel, requestDroneNames } from './change-request-presentation';
+import { isChangeRequestAgentChatBusy, useChangeRequestAgentActivity } from './agent-chat-activity';
+import { listChangeRequestAgentRunsFor } from './change-request-agents-api';
+import { changeRequestRouteLabel, checkoutPlainLabel, requestDroneNames } from './change-request-presentation';
 import {
   announceChangeRequestsChanged,
   consumeRequestedChangeRequest,
@@ -61,6 +67,29 @@ export function DroneChangeRequestsDock({
   const [createFrom, setCreateFrom] = React.useState('');
   const [checkouts, setCheckouts] = React.useState<ChangeRequestCheckoutView[]>([]);
   const requestedNumberRef = React.useRef<number | null>(null);
+  // Agent runs of the open requests, for each row's review status.
+  const [agentRuns, setAgentRuns] = React.useState<Record<number, ChangeRequestAgentRun[]>>({});
+  const openNumbersKey = requests
+    .filter((request) => request.status === 'open')
+    .map((request) => request.number)
+    .join(',');
+  const loadAgentRuns = React.useCallback(async () => {
+    const numbers = openNumbersKey ? openNumbersKey.split(',').map(Number) : [];
+    try {
+      setAgentRuns(await listChangeRequestAgentRunsFor(numbers));
+    } catch {
+      // Rows just go without their review status.
+    }
+  }, [openNumbersKey]);
+  React.useEffect(() => {
+    void loadAgentRuns();
+  }, [loadAgentRuns, requests]);
+  const anyAgentStarting = Object.values(agentRuns).some((runs) => runs.some((run) => run.status === 'starting'));
+  React.useEffect(() => {
+    if (!anyAgentStarting) return;
+    const timer = window.setInterval(() => void loadAgentRuns(), 5_000);
+    return () => window.clearInterval(timer);
+  }, [anyAgentStarting, loadAgentRuns]);
   const hasMultipleChats = React.useMemo(
     () => new Set(chatNames.map((name) => String(name ?? '').trim()).filter(Boolean)).size > 1,
     [chatNames],
@@ -99,6 +128,7 @@ export function DroneChangeRequestsDock({
         metadata: <ChangeRequestRowMetadata request={request} />,
         signals: (
           <>
+            {request.status === 'open' ? <AgentReviewStatus runs={agentRuns[request.number] ?? []} /> : null}
             {request.conflicted ? (
               <SignalPill tone="danger">Conflicts</SignalPill>
             ) : request.stale ? (
@@ -115,20 +145,12 @@ export function DroneChangeRequestsDock({
                 New commits
               </SignalPill>
             ) : null}
-            {request.commentCount > 0 ? (
-              <span
-                className={`inline-flex items-center gap-1 text-9 tabular-nums ${request.openThreadCount > 0 ? 'text-[var(--fg-secondary)]' : 'text-[var(--muted-dim)]'}`}
-                title={`${request.commentCount} ${request.commentCount === 1 ? 'comment' : 'comments'}, ${request.openThreadCount} open ${request.openThreadCount === 1 ? 'thread' : 'threads'}`}
-              >
-                <CommentIcon />
-                {request.commentCount}
-              </span>
-            ) : null}
+            <ThreadStatus request={request} />
           </>
         ),
         selectionDisabled: request.status !== 'open',
       })),
-    [visibleRequests],
+    [agentRuns, visibleRequests],
   );
 
   const loadRequests = React.useCallback(
@@ -430,22 +452,23 @@ function errorMessage(error: unknown): string {
 
 /** Who opened the request and where it goes: "author2 · feature → main". */
 function ChangeRequestRowMetadata({ request }: { request: ChangeRequestView }) {
-  const names = requestDroneNames(request);
-  const destination = locationLabel(request.destination.location, request.repoRoot, names);
+  const location = request.destination.location;
+  const destination =
+    location.kind === 'origin' ? null : checkoutPlainLabel(location.checkout, request.repoRoot, requestDroneNames(request));
   return (
     <>
       <span className="truncate" title={`Created by ${request.droneName} / ${request.chatName}`}>
         {request.droneName}
       </span>
-      <span className="flex min-w-0 items-center gap-1" title={changeRequestRouteLabel(request)}>
+      <span className="flex min-w-0 items-center gap-1.5" title={changeRequestRouteLabel(request)}>
         {request.source ? (
           <>
             <BranchChip branch={request.source.branch} />
-            <span aria-hidden="true" className="text-[var(--muted-dim)]">→</span>
+            <ArrowIcon />
           </>
         ) : null}
         <BranchChip branch={request.destination.branch} />
-        {destination !== 'origin' ? <span className="truncate text-[var(--muted-dim)]">@ {destination}</span> : null}
+        {destination ? <span className="truncate text-[var(--muted-dim)]">in {destination}</span> : null}
       </span>
       {request.revision > 1 ? <span className="text-[var(--muted-dim)]">revision {request.revision}</span> : null}
     </>
@@ -454,9 +477,68 @@ function ChangeRequestRowMetadata({ request }: { request: ChangeRequestView }) {
 
 function BranchChip({ branch }: { branch: string }) {
   return (
-    <span className="max-w-[14rem] truncate rounded-[var(--radius-small)] bg-[var(--surface-strong)] px-1.5 py-px font-mono text-9 text-[var(--fg-secondary)]">
+    <span className="max-w-[14rem] truncate rounded-[var(--radius-small)] border border-[var(--border-subtle)] bg-[var(--surface-strong)] px-1.5 font-mono text-10 leading-4 text-[var(--fg-secondary)]">
       {branch}
     </span>
+  );
+}
+
+function ArrowIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className="h-3 w-3 shrink-0 text-[var(--muted)]" aria-label="into">
+      <path d="M3 8h9m-3.5-3.5L12 8l-3.5 3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** Open threads first: they are what needs an answer. Otherwise how many comments there are. */
+function ThreadStatus({ request }: { request: ChangeRequestView }) {
+  if (request.commentCount === 0) return null;
+  const open = request.openThreadCount;
+  return (
+    <span
+      className={`inline-flex items-center gap-1 whitespace-nowrap text-10 tabular-nums ${open > 0 ? 'text-[var(--fg-secondary)]' : 'text-[var(--muted-dim)]'}`}
+      title={`${request.commentCount} ${request.commentCount === 1 ? 'comment' : 'comments'}, ${open} open ${open === 1 ? 'thread' : 'threads'}`}
+    >
+      <CommentIcon />
+      {open > 0 ? `${open} open` : request.commentCount}
+    </span>
+  );
+}
+
+/**
+ * What the request's agents are doing: reviewing while any is starting or its chat is working,
+ * then done. Failed starts show on their own.
+ */
+function AgentReviewStatus({ runs }: { runs: readonly ChangeRequestAgentRun[] }) {
+  useChangeRequestAgentActivity();
+  const live = runs.filter((run) => run.status === 'starting' || run.status === 'running');
+  const working = live.filter(
+    (run) =>
+      run.status === 'starting' ||
+      (run.droneId && run.chatName && isChangeRequestAgentChatBusy(run.droneId, run.chatName)),
+  );
+  const failed = runs.filter((run) => run.status === 'failed');
+  const names = (list: readonly ChangeRequestAgentRun[]) => list.map((run) => run.chatName ?? run.agentName).join(', ');
+  return (
+    <>
+      {working.length > 0 ? (
+        <SignalPill tone="accent" title={`Reviewing: ${names(working)}`}>
+          <span className="mr-1 inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-current align-middle" aria-hidden="true" />
+          {working.length === 1 ? '1 agent reviewing' : `${working.length} agents reviewing`}
+        </SignalPill>
+      ) : live.length > 0 ? (
+        <SignalPill tone="neutral" title={`Finished: ${names(live)}`}>
+          {live.length === 1 ? '1 agent done' : `${live.length} agents done`}
+        </SignalPill>
+      ) : null}
+      {/* A failed start that was retried is history; it only shows while no agent is live. */}
+      {failed.length > 0 && live.length === 0 ? (
+        <SignalPill tone="danger" title={`Failed to start: ${names(failed)}`}>
+          {failed.length === 1 ? '1 agent failed' : `${failed.length} agents failed`}
+        </SignalPill>
+      ) : null}
+    </>
   );
 }
 

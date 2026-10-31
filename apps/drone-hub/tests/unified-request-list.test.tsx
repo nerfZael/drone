@@ -71,9 +71,9 @@ describe('unified request list', () => {
     expect(html).toContain('Flatten request lists');
     expect(html).toContain('Previous request');
     expect(html).toContain('title="Open #1: Flatten request lists"');
-    // The state reads from the icon at the start of the row.
-    expect(html).toContain('aria-label="Open"');
-    expect(html).toContain('aria-label="Merged"');
+    // While selecting, the row's first slot is its checkbox, not its state icon.
+    expect(html).not.toContain('aria-label="Open"');
+    // Size and age sit on the line under the title.
     expect(html).toContain('dateTime="2025-01-02T03:04:05.000Z"');
     expect(html).toContain('2 files changed, 12 additions, 4 modifications, 3 deletions, +9 net lines');
     expect(html).toContain('2 files');
@@ -106,5 +106,32 @@ describe('unified request list', () => {
     expect(html).toContain('Open');
     expect(html).not.toContain('>Merge<');
     expect(html).not.toContain('>Close<');
+    // Filtered to open requests, a state icon on every row would say nothing.
+    expect(html).not.toContain('role="img"');
+  });
+
+  test('rows of mixed states show their state icon, with the checkbox behind it until hovered', () => {
+    const html = renderToStaticMarkup(
+      <UnifiedRequestList
+        ariaLabel="Change requests"
+        items={items}
+        selectedNumbers={new Set()}
+        onSelectedNumbersChange={() => {}}
+        onOpenRequest={() => {}}
+        query=""
+        onQueryChange={() => {}}
+        queryPlaceholder="Search change requests"
+        filters={[{ value: 'all', label: 'All', count: 2 }]}
+        activeFilter="all"
+        onFilterChange={() => {}}
+        mergeAction={{ label: 'Merge', title: 'Merge selected', tone: 'success' }}
+        closeAction={{ label: 'Close', title: 'Close selected', tone: 'danger' }}
+      />,
+    );
+
+    expect(html).toContain('aria-label="Open"');
+    expect(html).toContain('aria-label="Merged"');
+    expect(html).toContain('aria-label="Select request #1"');
+    expect(html).toContain('group-hover:opacity-100');
   });
 });

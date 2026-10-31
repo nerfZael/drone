@@ -86,13 +86,27 @@ export class ChangeRequestAgentService {
 
   /** Runs whose container was deleted (by hand, or with the request) end with it. */
   async listRuns(requestNumber: number): Promise<ChangeRequestAgentRun[]> {
-    const runs = this.deps.store.listRuns(requestNumber);
+    return await this.withGoneContainersEnded(
+      () => this.deps.store.listRuns(requestNumber),
+    );
+  }
+
+  /** The runs of several requests, by request number, for the request list. */
+  async listRunsForRequests(requestNumbers: readonly number[]): Promise<Record<number, ChangeRequestAgentRun[]>> {
+    const runs = await this.withGoneContainersEnded(() => this.deps.store.listRunsForRequests(requestNumbers));
+    const byRequest: Record<number, ChangeRequestAgentRun[]> = {};
+    for (const run of runs) (byRequest[run.requestNumber] ??= []).push(run);
+    return byRequest;
+  }
+
+  private async withGoneContainersEnded(read: () => ChangeRequestAgentRun[]): Promise<ChangeRequestAgentRun[]> {
+    const runs = read();
     const live = runs.filter((run) => run.status === 'running' && run.droneId);
     if (live.length === 0) return runs;
     const droneIds = new Set((await this.deps.listDrones()).map((drone) => drone.id));
     const gone = live.filter((run) => !droneIds.has(run.droneId!));
     for (const run of gone) await this.deps.store.updateRun(run.id, { status: 'ended' });
-    return gone.length === 0 ? runs : this.deps.store.listRuns(requestNumber);
+    return gone.length === 0 ? runs : read();
   }
 
   /** Records the run and returns it at once; the container, branches and chat are prepared in the background. */
@@ -134,6 +148,48 @@ export class ChangeRequestAgentService {
       if (drone.metadata.requestNumber !== requestNumber) continue;
       await this.deleteDrone(drone.id, requestNumber);
     }
+  }
+
+  /**
+   * Deletes the request's agent container and its chats, for instance to start over on a new base
+   * image; the next start makes a new one. Refused while an agent is still starting in it.
+   */
+  async deleteContainer(requestNumber: number): Promise<{ deleted: number }> {
+    if (this.deps.store.listRuns(requestNumber).some((run) => run.status === 'starting')) {
+      throw new ChangeRequestError(
+        'An agent is still starting on this change request. Delete its container once it has started or failed.',
+        409,
+        'agent_starting',
+      );
+    }
+    const drones = (await this.taggedDrones()).filter((drone) => drone.metadata.requestNumber === requestNumber);
+    await this.deps.store.endRuns(requestNumber);
+    for (const drone of drones) await this.deleteDrone(drone.id, requestNumber);
+    return { deleted: drones.length };
+  }
+
+  /** Deletes one agent's chat from the request's container and drops it from the list; the others keep running. */
+  async deleteRun(requestNumber: number, runId: string): Promise<void> {
+    const run = this.deps.store.getRun(String(runId ?? '').trim());
+    if (!run || run.requestNumber !== requestNumber) {
+      throw new ChangeRequestError('Unknown change request agent run.', 404, 'agent_run_not_found');
+    }
+    if (run.status === 'starting') {
+      throw new ChangeRequestError('This agent is still starting. Delete it once it has started or failed.', 409, 'agent_starting');
+    }
+    const chatRef = run.chatId ?? run.chatName;
+    if (run.status !== 'ended' && run.droneId && chatRef) {
+      try {
+        await this.deps.localApiRequest(
+          'DELETE',
+          `/api/drones/${encodeURIComponent(run.droneId)}/chats/${encodeURIComponent(chatRef)}`,
+        );
+      } catch (error: any) {
+        // Already gone with its container, or deleted by hand.
+        if (Number(error?.status) !== 404) throw error;
+      }
+    }
+    await this.deps.store.deleteRun(run.id);
   }
 
   /** Deletes agent containers whose request completed while the Hub was not watching. */

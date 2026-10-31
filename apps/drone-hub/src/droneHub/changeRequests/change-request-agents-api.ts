@@ -40,6 +40,24 @@ export function listChangeRequestAgentRuns(requestNumber: number): Promise<Chang
   ).then((payload) => payload.runs);
 }
 
+/** Deletes the request's agent container and every agent chat in it; the next start makes a new one. */
+export async function deleteChangeRequestAgentContainer(requestNumber: number): Promise<void> {
+  await requestJson(`/api/change-requests/${requestNumber}/agent-container`, { method: 'DELETE' });
+}
+
+/** Deletes one agent's chat and drops it from the request's list. */
+export async function deleteChangeRequestAgentRun(requestNumber: number, runId: string): Promise<void> {
+  await requestJson(`/api/change-requests/${requestNumber}/agent-runs/${encodeURIComponent(runId)}`, { method: 'DELETE' });
+}
+
+/** Agent runs of several requests, by request number; requests without runs are left out. */
+export function listChangeRequestAgentRunsFor(requestNumbers: readonly number[]): Promise<Record<number, ChangeRequestAgentRun[]>> {
+  if (requestNumbers.length === 0) return Promise.resolve({});
+  return requestJson<{ ok: true; runs: Record<number, ChangeRequestAgentRun[]> }>(
+    `/api/change-request-agent-runs?requests=${requestNumbers.join(',')}`,
+  ).then((payload) => payload.runs);
+}
+
 export function startChangeRequestAgent(requestNumber: number, agentId: string): Promise<ChangeRequestAgentRun> {
   return requestJson<{ ok: true; run: ChangeRequestAgentRun }>(`/api/change-requests/${requestNumber}/agent-runs`, {
     method: 'POST',

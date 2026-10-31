@@ -182,6 +182,21 @@ export class ChangeRequestAgentStore {
     );
   }
 
+  /** Runs of several requests at once, for the request list. */
+  listRunsForRequests(requestNumbers: readonly number[]): ChangeRequestAgentRun[] {
+    if (requestNumbers.length === 0) return [];
+    return this.database.read((connection) =>
+      (
+        connection
+          .prepare(
+            `SELECT * FROM change_request_agent_runs WHERE request_number IN (${requestNumbers.map(() => '?').join(', ')})
+             ORDER BY created_at, id`,
+          )
+          .all(...requestNumbers) as RunRow[]
+      ).map(runFromRow),
+    );
+  }
+
   getRun(id: string): ChangeRequestAgentRun | null {
     return this.database.read((connection) => {
       const row = connection.prepare('SELECT * FROM change_request_agent_runs WHERE id = ?').get(id) as
@@ -243,6 +258,12 @@ export class ChangeRequestAgentStore {
         )
         .run(...entries.map((key) => patch[key] ?? null), this.now(), id).changes > 0,
     );
+  }
+
+  async deleteRun(id: string): Promise<void> {
+    await this.database.writeTransaction('change request agent run delete', (connection) => {
+      connection.prepare('DELETE FROM change_request_agent_runs WHERE id = ?').run(id);
+    });
   }
 
   /** Marks every live run of a request ended; its drone is gone or going. */

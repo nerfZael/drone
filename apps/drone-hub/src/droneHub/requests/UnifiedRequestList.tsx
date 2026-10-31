@@ -93,6 +93,11 @@ export function UnifiedRequestList({
     selectableNumbers.length > 0 && selectedVisibleCount === selectableNumbers.length;
   const someVisibleSelected = selectedVisibleCount > 0 && !allVisibleSelected;
 
+  // Filtered to one state, every row's state icon would say the same thing.
+  const showStateIcons = activeFilter === 'all' || items.some((item) => item.state !== items[0]?.state);
+  // Checkboxes show on hover; once something is selected they stay, so selecting more is one click each.
+  const selecting = selectedNumbers.size > 0;
+
   const toggleAll = (checked: boolean) => {
     const next = new Set(selectedNumbers);
     for (const number of selectableNumbers) {
@@ -184,35 +189,58 @@ export function UnifiedRequestList({
             }}
             title={`Open #${item.number}: ${item.title}`}
             className={cn(
-              'group flex cursor-pointer items-start gap-2.5 border-b border-[var(--border-subtle)] px-3 py-3 transition-colors hover:bg-[var(--hover)] focus-visible:bg-[var(--hover)] focus-visible:outline-none',
+              'group flex cursor-pointer items-start gap-2.5 border-b border-[var(--border-subtle)] px-3 py-2.5 transition-colors hover:bg-[var(--hover)] focus-visible:bg-[var(--hover)] focus-visible:outline-none',
               selectedNumbers.has(item.number) && 'bg-[var(--accent-subtle)] hover:bg-[var(--accent-subtle)]',
             )}
           >
-            <span onClick={(event) => event.stopPropagation()} className="mt-0.5 flex">
-              <SelectionCheckbox
-                checked={selectedNumbers.has(item.number)}
-                disabled={item.selectionDisabled}
-                label={`Select request #${item.number}`}
-                onChange={(checked) => toggleOne(item.number, checked)}
-              />
+            {/* One slot: the state icon, which the checkbox takes over on hover or while selecting. */}
+            <span onClick={(event) => event.stopPropagation()} className="relative mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
+              {showStateIcons && !selecting ? (
+                <span className="flex transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
+                  <RequestStateIcon state={item.state} label={item.stateLabel ?? requestStateLabel(item.state)} />
+                </span>
+              ) : null}
+              <span
+                className={cn(
+                  'absolute inset-0 flex items-center justify-center transition-opacity',
+                  !selecting && 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100',
+                )}
+              >
+                <SelectionCheckbox
+                  checked={selectedNumbers.has(item.number)}
+                  disabled={item.selectionDisabled}
+                  label={`Select request #${item.number}`}
+                  onChange={(checked) => toggleOne(item.number, checked)}
+                />
+              </span>
             </span>
-            <RequestStateIcon state={item.state} label={item.stateLabel ?? requestStateLabel(item.state)} />
             <div className="min-w-0 flex-1">
               <div className="flex min-w-0 items-baseline gap-2">
-                <span className="min-w-0 truncate text-[14px] font-[var(--weight-semibold)] leading-snug text-[var(--fg)] group-hover:text-[var(--accent)]">
+                <span className="min-w-0 truncate text-[14px] font-[var(--weight-semibold)] leading-snug text-[var(--fg)]">
                   <InlineMarkdown text={item.title} />
                 </span>
-                <span className="shrink-0 font-mono text-9 tabular-nums text-[var(--muted-dim)]">#{item.number}</span>
+                <span className="shrink-0 font-mono text-10 tabular-nums text-[var(--muted-dim)]">#{item.number}</span>
               </div>
-              <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-10 text-[var(--muted)]">
+              {/* Everything about the request on one line under its title: who, where, how big, how recent. */}
+              <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-10 text-[var(--muted)]">
                 {item.stateLabel && item.stateLabel !== requestStateLabel(item.state) ? (
                   <span className={requestStateTextClass(item.state)}>{item.stateLabel}</span>
                 ) : null}
                 {item.metadata}
+                {item.lineStats ? <RequestLineStats stats={item.lineStats} /> : null}
+                {item.updatedAt ? (
+                  <time
+                    dateTime={item.updatedAt}
+                    title={`Updated ${exactRequestTime(item.updatedAt)}`}
+                    className="whitespace-nowrap tabular-nums text-[var(--muted-dim)]"
+                  >
+                    {relativeRequestTime(item.updatedAt)}
+                  </time>
+                ) : null}
               </div>
             </div>
-            <div className="flex shrink-0 flex-col items-end gap-1.5">
-              <div className="flex min-h-5 items-center justify-end gap-1.5">
+            {item.signals || item.externalHref ? (
+              <div className="flex min-h-5 max-w-[45%] shrink-0 flex-wrap items-center justify-end gap-1.5">
                 {item.signals}
                 {item.externalHref ? (
                   <a
@@ -228,19 +256,7 @@ export function UnifiedRequestList({
                   </a>
                 ) : null}
               </div>
-              <div className="flex items-center gap-2 text-9">
-                {item.lineStats ? <RequestLineStats stats={item.lineStats} /> : null}
-                {item.updatedAt ? (
-                  <time
-                    dateTime={item.updatedAt}
-                    title={`Updated ${exactRequestTime(item.updatedAt)}`}
-                    className="whitespace-nowrap tabular-nums text-[var(--muted-dim)]"
-                  >
-                    {relativeRequestTime(item.updatedAt)}
-                  </time>
-                ) : null}
-              </div>
-            </div>
+            ) : null}
           </div>
         ))}
         {items.length === 0 ? (
@@ -316,7 +332,7 @@ function RequestLineStats({
   const netLabel = agentRunNetLineChangeLabel(additions - deletions);
   return (
     <span
-      className="inline-flex items-center gap-1.5 font-mono tabular-nums"
+      className="inline-flex items-center gap-1.5 whitespace-nowrap font-mono tabular-nums"
       aria-label={`${files} files changed, ${additions} additions, ${modifications} modifications, ${deletions} deletions, ${netLabel} net lines`}
       title={`~${modifications} modified · ${netLabel} net`}
     >
@@ -331,7 +347,7 @@ function RequestLineStats({
 function RequestStateIcon({ state, label }: { state: UnifiedRequestState; label: string }) {
   const color = state === 'merged' ? 'var(--accent)' : state === 'closed' ? 'var(--red)' : state === 'draft' ? 'var(--muted)' : 'var(--green)';
   return (
-    <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center" style={{ color }} title={label} role="img" aria-label={label}>
+    <span className="flex h-4 w-4 shrink-0 items-center justify-center" style={{ color }} title={label} role="img" aria-label={label}>
       {state === 'merged' ? (
         <MergeIcon />
       ) : state === 'closed' ? (

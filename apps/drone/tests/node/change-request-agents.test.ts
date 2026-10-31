@@ -80,6 +80,14 @@ function harness() {
         setTimeout(() => drones.set(id, { ...drones.get(id)!, state: 'real' }), 5);
         return { ok: true };
       }
+      if (method === 'DELETE' && pathname.includes('/chats/')) {
+        const [, , , id, , chatRef] = pathname.split('/');
+        const droneChats = chats.get(decodeURIComponent(id!))!;
+        for (const [name, entry] of droneChats) {
+          if (entry.id === decodeURIComponent(chatRef!) || name === decodeURIComponent(chatRef!)) droneChats.delete(name);
+        }
+        return { ok: true };
+      }
       if (method === 'DELETE') {
         const id = decodeURIComponent(pathname.split('/')[3]!.split('?')[0]!);
         deleted.push(id);
@@ -228,6 +236,10 @@ test('a completed request deletes its container and ends its runs; the sweep cat
     const drone7 = droneFor(7);
     const drone8 = droneFor(8);
 
+    const byRequest = await h.service.listRunsForRequests([7, 8, 9]);
+    assert.deepEqual(Object.keys(byRequest).sort(), ['7', '8']);
+    assert.equal(byRequest[8]![0]!.status, 'running');
+
     await h.service.requestCompleted(7);
     assert.deepEqual(h.deleted, [drone7]);
     assert.equal((await h.service.listRuns(7))[0]!.status, 'ended');
@@ -257,6 +269,52 @@ test('a request closed while its agent is starting still loses its container, an
     assert.equal(h.prompts.length, 0);
     assert.equal(h.drones.size, 0);
     assert.equal(new Set(h.deleted).size, 1);
+  } finally {
+    h.close();
+  }
+});
+
+test('deleting a request\'s agent container ends its runs, and the next start makes a new one', async () => {
+  const h = harness();
+  try {
+    const agent = await h.service.createDefinition({ name: 'Reviewer', initialMessage: 'Review' });
+    const starting = await h.service.start(7, agent.id);
+    await assert.rejects(h.service.deleteContainer(7), /still starting/);
+    await settled(h.service);
+    const first = h.store.getRun(starting.id)!.droneId!;
+
+    assert.deepEqual(await h.service.deleteContainer(7), { deleted: 1 });
+    assert.deepEqual(h.deleted, [first]);
+    assert.equal(h.store.getRun(starting.id)!.status, 'ended');
+
+    const again = await h.service.start(7, agent.id);
+    await settled(h.service);
+    const second = h.store.getRun(again.id)!;
+    assert.equal(second.status, 'running');
+    assert.notEqual(second.droneId, first);
+    assert.equal(h.created.length, 2);
+  } finally {
+    h.close();
+  }
+});
+
+test('deleting one agent removes its chat and its row; the container and the other agents stay', async () => {
+  const h = harness();
+  try {
+    const agent = await h.service.createDefinition({ name: 'Reviewer', initialMessage: 'Review' });
+    const first = await h.service.start(7, agent.id);
+    const second = await h.service.start(7, agent.id);
+    await assert.rejects(h.service.deleteRun(7, first.id), /still starting/);
+    await settled(h.service);
+    const droneId = h.store.getRun(first.id)!.droneId!;
+    assert.deepEqual([...h.chats.get(droneId)!.keys()].sort(), ['Reviewer', 'Reviewer 2', 'default']);
+
+    await assert.rejects(h.service.deleteRun(8, first.id), /Unknown change request agent run/);
+    await h.service.deleteRun(7, first.id);
+    assert.deepEqual((await h.service.listRuns(7)).map((run) => run.id), [second.id]);
+    assert.ok(!h.chats.get(droneId)!.has(h.store.getRun(second.id)!.chatName === 'Reviewer' ? 'Reviewer 2' : 'Reviewer'));
+    assert.equal(h.chats.get(droneId)!.size, 2);
+    assert.deepEqual(h.deleted, []);
   } finally {
     h.close();
   }

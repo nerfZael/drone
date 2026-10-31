@@ -3,6 +3,7 @@ import { dispatchUiPreferencesSnapshot } from './ui-preferences-sync-event';
 import { isUngroupedGroupName } from '../../domain';
 import type { DroneSummary, GroupSummary, RepoSummary } from '../types';
 import { isHiddenDrone } from '../workflows/workflow-drone-visibility';
+import { publishChangeRequestAgentActivity } from '../changeRequests/agent-chat-activity';
 import { compareDronesByNewestFirst } from './helpers';
 import { fetchJson, usePoll } from './hooks';
 import { subscribeDesktopEvents } from './desktop-events';
@@ -474,6 +475,7 @@ export function useDroneHubRegistryData({
     publishChatIds(renamed);
     return renamed;
   }, [optimisticChatRenames, optimisticallyDeletedDrones, polledDrones]);
+  React.useEffect(() => publishChangeRequestAgentActivity(allDrones), [allDrones]);
   const drones = React.useMemo(
     () => allDrones.filter((drone) => !isHiddenDrone(drone)),
     [allDrones],

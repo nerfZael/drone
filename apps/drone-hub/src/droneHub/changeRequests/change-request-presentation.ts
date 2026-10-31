@@ -59,6 +59,19 @@ export function checkoutShortLabel(
   return folder === 'repo' ? drone : `${drone}:${folder}`;
 }
 
+/** A checkout in words, for list rows: "the host checkout", "host worktree cr-test", "author2 worktree fix". */
+export function checkoutPlainLabel(
+  checkout: ChangeRequestCheckoutRef,
+  repoRoot?: string,
+  droneNames?: Readonly<Record<string, string>>,
+): string {
+  const parts = checkout.path.split('/').filter(Boolean);
+  const folder = parts[parts.length - 1] ?? checkout.path;
+  if (checkout.runtime === 'host') return checkout.path === repoRoot ? 'the host checkout' : `host worktree ${folder}`;
+  const drone = droneNames?.[checkout.droneId] || checkout.droneId;
+  return folder === 'repo' ? drone : `${drone} worktree ${folder}`;
+}
+
 /** The request's own drone by name, for checkout labels. */
 export function requestDroneNames(request: Pick<ChangeRequestView, 'droneId' | 'droneName'>): Record<string, string> {
   return request.droneId && request.droneName ? { [request.droneId]: request.droneName } : {};
