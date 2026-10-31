@@ -3,12 +3,15 @@ import path from 'node:path';
 import { droneRootPath } from '../host/paths';
 import { hubChangeEvents } from './hub-change-events';
 import { listChatIdentitiesFromStore, type ChatIdentityStoreListResult } from './transcript-store';
+import { readArchiveSettings } from './archive/archive-recorder';
+import { getArchiveStore } from './archive/archive-store';
 
 /**
  * Every agent chat has a home: a folder of its own on this device, made the first time the chat's workspaces are read
  * and granted to it beside its drone's workspace, so the user never has to create one. The folder belongs to the chat,
- * keyed by the chat's stable id (renames keep it): it stays while the chat is trashed and is deleted, with everything
- * in it, once the chat is gone for good: deleted, purged from the trash, or deleted with its drone.
+ * keyed by the chat's stable id (renames keep it): it stays while the chat is trashed and, once the chat is gone for
+ * good (deleted, purged from the trash, or deleted with its drone), moves into the archive with everything in it, or is
+ * deleted when Settings → Archive says not to keep homes.
  */
 export const CHAT_HOME_WORKSPACE_PREFIX = 'chat-home-';
 
@@ -45,6 +48,8 @@ export class ChatHomes {
   constructor(
     private readonly directory: () => string = chatHomesDirectory,
     private readonly chats: () => ChatIdentityStoreListResult = listChatIdentitiesFromStore,
+    /** Takes a deleted chat's home into the archive; false leaves it to be deleted. */
+    private readonly archiveHome: (chatId: string, root: string) => Promise<boolean> = defaultArchiveHome,
   ) {}
 
   /** Makes the chat's home if it has none; `created` says this call made it. */
@@ -76,8 +81,9 @@ export class ChatHomes {
   }
 
   /**
-   * Deletes the homes of chats that no longer exist, files and all. Folders are listed before chats are read, so a
-   * home made meanwhile (only ever for a chat that exists) is never mistaken for an orphan. Returns the deleted ids.
+   * Archives or deletes the homes of chats that no longer exist. Folders are listed before chats are read, so a home
+   * made meanwhile (only ever for a chat that exists) is never mistaken for an orphan. Returns the ids of the homes
+   * that left.
    */
   sweep(): Promise<string[]> {
     if (this.sweeping) {
@@ -98,7 +104,14 @@ export class ChatHomes {
           const existing = new Set(result.chats.map((chat) => chat.chatId));
           for (const chatId of folders) {
             if (existing.has(chatId)) continue;
-            await fs.rm(chatHomeRoot(chatId, this.directory()), { recursive: true, force: true });
+            const root = chatHomeRoot(chatId, this.directory());
+            let archived = false;
+            try {
+              archived = await this.archiveHome(chatId, root);
+            } catch (error) {
+              console.warn('[chat-homes] could not archive a deleted chat home', chatId, error);
+            }
+            if (!archived) await fs.rm(root, { recursive: true, force: true });
             deleted.push(chatId);
           }
         } while (this.sweepAgain);
@@ -154,4 +167,8 @@ let shared: ChatHomes | null = null;
 export function chatHomes(): ChatHomes {
   shared ??= new ChatHomes();
   return shared;
+}
+
+async function defaultArchiveHome(chatId: string, root: string): Promise<boolean> {
+  return readArchiveSettings().keepChatHomes && (await getArchiveStore().archiveHome(chatId, root));
 }

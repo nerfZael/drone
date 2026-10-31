@@ -118,7 +118,7 @@ test('an archive-era database keeps its trashed drones, chats, tombstones and de
   );
   assert.deepEqual(
     requireHubDatabase().read((connection) => connection.prepare(`
-      SELECT name FROM sqlite_master WHERE name LIKE '%archive%'
+      SELECT name FROM sqlite_master WHERE name LIKE '%archive%' AND name != 'archive_outbox'
     `).all()),
     [],
   );

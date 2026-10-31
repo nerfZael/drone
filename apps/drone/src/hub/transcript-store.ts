@@ -1,6 +1,8 @@
 import { repairDuplicateChatIdentities } from './chat-identity-migration';
 import crypto from 'node:crypto';
 import { syncNativeChatSearch } from './chat-read/syncNativeChatSearch';
+import { nativeMessagesToTurns } from './archive/archive-turns';
+import { readNativeHistoryChanges } from './native-chat-messages';
 import {
   normalizeProviderMessageCheckpoint,
   type ProviderMessageCheckpoint,
@@ -770,6 +772,21 @@ export const CHAT_STORE_MIGRATIONS: readonly HubDatabaseMigration[] = [
       `);
     },
   },
+  {
+    version: 17,
+    name: 'queue deleted chats and drones for the archive',
+    migrate(connection) {
+      // Written in the same transaction as the deletion, then moved into the archive database; see hub/archive.
+      connection.exec(`
+        CREATE TABLE archive_outbox (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          kind TEXT NOT NULL CHECK (kind IN ('chat', 'drone')),
+          payload_json TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 function createActiveChatMessageSearch(connection: HubDatabaseConnection, includeNative = false): void {
@@ -1358,6 +1375,100 @@ function appendChatEvent(
   });
 }
 
+export type ArchiveOutboxDrone = {
+  droneId: string;
+  name: string | null;
+  repoPath: string | null;
+  group: string | null;
+  runtime: string | null;
+  createdAt: string | null;
+};
+
+export type ArchiveOutboxEntry =
+  | {
+      id: number;
+      kind: 'chat';
+      droneId: string;
+      chatName: string;
+      chat: any;
+      drone: ArchiveOutboxDrone | null;
+      reason: 'deleted' | 'trash' | 'drone-deleted';
+      deletedAt: string;
+    }
+  | { id: number; kind: 'drone'; drone: ArchiveOutboxDrone; deletedAt: string };
+
+const ARCHIVE_DRONE_TABLES = ['hub_canonical_drones', 'hub_canonical_trashed_drones', 'hub_canonical_pending_drones'];
+
+/** Who a drone was, without its secrets (tokens, ports) or runtime state. */
+function archiveDroneWithConnection(connection: HubDatabaseConnection, droneId: string): ArchiveOutboxDrone | null {
+  for (const table of ARCHIVE_DRONE_TABLES) {
+    if (!connection.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table)) continue;
+    const row = connection.prepare(`SELECT lifecycle_json FROM ${table} WHERE drone_id = ?`).get(droneId) as
+      | { lifecycle_json: string }
+      | undefined;
+    if (!row) continue;
+    const lifecycle = parseJson(row.lifecycle_json) ?? {};
+    const text = (value: unknown) => (typeof value === 'string' && value.trim() ? value.trim() : null);
+    return {
+      droneId,
+      name: text(lifecycle.name),
+      repoPath: text(lifecycle.repoPath),
+      group: text(lifecycle.group),
+      runtime: text(lifecycle.runtime),
+      createdAt: text(lifecycle.createdAt),
+    };
+  }
+  return null;
+}
+
+function hasArchiveOutbox(connection: HubDatabaseConnection): boolean {
+  return Boolean(connection.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'archive_outbox'").get());
+}
+
+/**
+ * Queues a chat that is about to be deleted for good, so the archive keeps its transcript. Chats with nothing said in
+ * them are not worth keeping.
+ */
+function queueChatForArchiveWithConnection(
+  connection: HubDatabaseConnection,
+  opts: { droneId: string; chatName: string; chat: any; reason: 'deleted' | 'trash' | 'drone-deleted'; deletedAt: string },
+): void {
+  if (!opts.chat || !hasArchiveOutbox(connection)) return;
+  const { pendingPrompts: _pendingPrompts, ...chat } = opts.chat;
+  // Native chats keep their history in the assistant's own database, which goes away with the chat. A chat without an
+  // agent of its own may be native through its drone's default, so any chat without turns is looked up there too.
+  const maybeNative = chat.agent?.kind === 'native' || !(Array.isArray(chat.turns) && chat.turns.length);
+  if (maybeNative && typeof chat.id === 'string' && chat.id.trim()) {
+    try {
+      const turns = nativeMessagesToTurns(readNativeHistoryChanges(chat.id.trim()).rows);
+      if (turns.length) chat.turns = turns;
+    } catch (error) {
+      console.warn('[archive] could not read a deleted native chat', chat.id, error);
+    }
+  }
+  if (!(Array.isArray(chat.turns) && chat.turns.length)) return;
+  connection.prepare('INSERT INTO archive_outbox (kind, payload_json, created_at) VALUES (?, ?, ?)').run(
+    'chat',
+    JSON.stringify({
+      droneId: opts.droneId,
+      chatName: opts.chatName,
+      chat,
+      drone: archiveDroneWithConnection(connection, opts.droneId),
+      reason: opts.reason,
+      deletedAt: opts.deletedAt,
+    }),
+    opts.deletedAt,
+  );
+}
+
+function queueDroneForArchiveWithConnection(connection: HubDatabaseConnection, droneId: string, deletedAt: string): void {
+  if (!hasArchiveOutbox(connection)) return;
+  const drone = archiveDroneWithConnection(connection, droneId);
+  if (!drone) return;
+  connection.prepare('INSERT INTO archive_outbox (kind, payload_json, created_at) VALUES (?, ?, ?)')
+    .run('drone', JSON.stringify({ drone, deletedAt }), deletedAt);
+}
+
 function deleteChatWithConnection(
   connection: HubDatabaseConnection,
   opts: { droneId: string; chatName: string },
@@ -1634,6 +1745,13 @@ export class ChatTranscriptRepository {
         throw new Error('cannot delete the last default chat');
       }
       cancelResourceSubscriptionsForChatWithConnection(connection, current.id);
+      queueChatForArchiveWithConnection(connection, {
+        droneId: opts.droneId,
+        chatName: opts.chatName,
+        chat: current,
+        reason: 'deleted',
+        deletedAt: new Date().toISOString(),
+      });
       deleteChatWithConnection(connection, opts);
       if (this.listChatsWithConnection(connection, opts.droneId).chats.length === 0 && opts.fallbackChat) {
         this.writeChatWithConnection(connection, opts.droneId, opts.fallbackChat.chatName, opts.fallbackChat.chatEntry);
@@ -1790,6 +1908,13 @@ export class ChatTranscriptRepository {
       const record = trashedChatRecord(this.trashedChatRow(connection, opts.droneId, opts.trashedChatName) ?? undefined);
       if (!record) return { available: true, deleted: false, trashedChat: null };
       cancelResourceSubscriptionsForChatWithConnection(connection, record.chat?.id);
+      queueChatForArchiveWithConnection(connection, {
+        droneId: opts.droneId,
+        chatName: opts.trashedChatName,
+        chat: record.chat,
+        reason: 'trash',
+        deletedAt: new Date().toISOString(),
+      });
       connection.prepare('DELETE FROM canonical_trashed_chats WHERE drone_id = ? AND chat_name = ?')
         .run(opts.droneId, opts.trashedChatName);
       connection.prepare(`INSERT OR REPLACE INTO canonical_trashed_chat_tombstones (
@@ -1996,10 +2121,36 @@ export class ChatTranscriptRepository {
     });
   }
 
-  async deleteChat(opts: { droneId: string; chatName: string }): Promise<boolean> {
-    return await this.database.writeTransaction('delete canonical chat', (connection) =>
-      deleteChatWithConnection(connection, opts),
-    );
+  async deleteChat(opts: { droneId: string; chatName: string; archive?: boolean }): Promise<boolean> {
+    return await this.database.writeTransaction('delete canonical chat', (connection) => {
+      if (opts.archive !== false) {
+        queueChatForArchiveWithConnection(connection, {
+          droneId: opts.droneId,
+          chatName: opts.chatName,
+          chat: this.projectChatWithConnection(connection, opts.droneId, opts.chatName),
+          reason: 'deleted',
+          deletedAt: new Date().toISOString(),
+        });
+      }
+      return deleteChatWithConnection(connection, opts);
+    });
+  }
+
+  listArchiveOutbox(limit: number, afterId = 0): ArchiveOutboxEntry[] {
+    return this.database.read((connection) => {
+      if (!hasArchiveOutbox(connection)) return [];
+      const rows = connection.prepare('SELECT id, kind, payload_json FROM archive_outbox WHERE id > ? ORDER BY id LIMIT ?')
+        .all(afterId, limit) as Array<{ id: number; kind: 'chat' | 'drone'; payload_json: string }>;
+      return rows.map((row) => ({ id: row.id, kind: row.kind, ...(parseJson(row.payload_json) ?? {}) }));
+    });
+  }
+
+  async removeArchiveOutboxEntries(ids: number[]): Promise<void> {
+    if (!ids.length) return;
+    await this.database.writeTransaction('remove archived outbox entries', (connection) => {
+      const remove = connection.prepare('DELETE FROM archive_outbox WHERE id = ?');
+      for (const id of ids) remove.run(id);
+    });
   }
 
   async deleteChatAndSubscriptions(opts: { droneId: string; chatName: string }): Promise<boolean> {
@@ -2009,6 +2160,13 @@ export class ChatTranscriptRepository {
         const chat = this.projectChatWithConnection(connection, opts.droneId, opts.chatName);
         if (!chat) return false;
         cancelResourceSubscriptionsForChatWithConnection(connection, chat.id);
+        queueChatForArchiveWithConnection(connection, {
+          droneId: opts.droneId,
+          chatName: opts.chatName,
+          chat,
+          reason: 'deleted',
+          deletedAt: new Date().toISOString(),
+        });
         return deleteChatWithConnection(connection, opts);
       },
     );
@@ -2068,6 +2226,33 @@ export class ChatTranscriptRepository {
         .map((row) => String(row.chat_id ?? '').trim())
         .filter(Boolean);
       cancelResourceSubscriptionsForDroneWithConnection(connection, opts.droneId, chatIds);
+
+      const deletedAt = new Date().toISOString();
+      if (!alreadyDeleted) {
+        const activeChatNames = connection.prepare('SELECT chat_name FROM canonical_chats WHERE drone_id = ?')
+          .all(opts.droneId) as Array<{ chat_name: string }>;
+        for (const { chat_name: chatName } of activeChatNames) {
+          queueChatForArchiveWithConnection(connection, {
+            droneId: opts.droneId,
+            chatName,
+            chat: this.projectChatWithConnection(connection, opts.droneId, chatName),
+            reason: 'drone-deleted',
+            deletedAt,
+          });
+        }
+        const trashedChatNames = connection.prepare('SELECT chat_name FROM canonical_trashed_chats WHERE drone_id = ?')
+          .all(opts.droneId) as Array<{ chat_name: string }>;
+        for (const { chat_name: chatName } of trashedChatNames) {
+          queueChatForArchiveWithConnection(connection, {
+            droneId: opts.droneId,
+            chatName,
+            chat: trashedChatRecord(this.trashedChatRow(connection, opts.droneId, chatName) ?? undefined)?.chat,
+            reason: 'drone-deleted',
+            deletedAt,
+          });
+        }
+        queueDroneForArchiveWithConnection(connection, opts.droneId, deletedAt);
+      }
 
       connection.prepare(`INSERT OR IGNORE INTO canonical_drone_chat_tombstones (
         drone_id, deleted_at, reason
@@ -3485,7 +3670,17 @@ async function renameChatInStoreUnlocked(opts: { droneId: string; chatName: stri
   return true;
 }
 
-export async function deleteChatFromStore(opts: { droneId: string; chatName: string }): Promise<boolean> {
+/** Chats and drones deleted for good that the archive has not taken in yet, oldest first. */
+export function listArchiveOutboxFromStore(limit = 20, afterId = 0): ArchiveOutboxEntry[] {
+  return repository()?.listArchiveOutbox(limit, afterId) ?? [];
+}
+
+export async function removeArchiveOutboxEntriesFromStore(ids: number[]): Promise<void> {
+  await repository()?.removeArchiveOutboxEntries(ids);
+}
+
+/** `archive: false` is for chats that never really existed, like one whose creation is being rolled back. */
+export async function deleteChatFromStore(opts: { droneId: string; chatName: string; archive?: boolean }): Promise<boolean> {
   const store = repository();
   if (store) {
     const deleted = await store.deleteChat(opts);

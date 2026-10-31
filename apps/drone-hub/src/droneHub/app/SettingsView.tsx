@@ -18,6 +18,7 @@ import { SyncSettingsTab } from './SyncSettingsTab';
 import { SystemLogsSettingsTab } from './SystemLogsSettingsTab';
 import { TrashBehaviorSettingsTab } from './TrashBehaviorSettingsTab';
 import { TrashSettingsTab } from './TrashSettingsTab';
+import { ArchiveSettingsTab } from './ArchiveSettingsTab';
 import { WorkspacesSettingsTab } from '../workspaces/WorkspacesSettingsTab';
 import { ChangeRequestAgentsSettingsTab } from '../changeRequests/ChangeRequestAgentsSettingsTab';
 import { NextActionsSettingsTab } from './NextActionsSettingsTab';
@@ -296,6 +297,7 @@ export function SettingsView({
         </>
       );
     }
+    if (activeTab === 'archive') return <ArchiveSettingsTab />;
     if (activeTab === 'shortcuts') return <ShortcutSettingsSection />;
     if (activeTab === 'skills') return <SkillLibrarySection skillLibrary={skillLibrary} />;
     if (activeTab === 'mcp') return <McpServersSection mcp={mcpServers} />;

@@ -284,6 +284,24 @@ const ASSISTANT_TOOL_SUMMARY_DEFINITIONS: AssistantToolSummary[] = [
     description: 'Keyword-search visible messages across active Drone Hub chats.',
   },
   {
+    name: 'search_archive',
+    label: 'Search the archive',
+    category: 'chats',
+    description: 'Search or list chats deleted for good, which the archive keeps read-only with their transcripts.',
+  },
+  {
+    name: 'read_archived_chat',
+    label: 'Read an archived chat',
+    category: 'chats',
+    description: 'Read turns of an archived chat, oldest first, a window at a time.',
+  },
+  {
+    name: 'read_archived_chat_home',
+    label: "Read an archived chat's home",
+    category: 'chats',
+    description: 'List or read files in the home folder an archived chat left behind.',
+  },
+  {
     name: 'subscribe_to_resource_events',
     label: 'Subscribe to resource events',
     category: 'chats',
@@ -682,6 +700,9 @@ const DRONE_HUB_MCP_TOOL_NAMES = new Set([
   'cancel_resource_subscription',
   'read_chat',
   'search_chat_messages',
+  'search_archive',
+  'read_archived_chat',
+  'read_archived_chat_home',
   ...WORKFLOW_MCP_TOOL_NAMES,
 ]);
 export const ASSISTANT_TOOL_SUMMARIES: AssistantToolSummary[] =

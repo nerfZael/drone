@@ -74,7 +74,7 @@ export type DroneChatCreationDependencies = {
     implicitDefaultEntry?: unknown;
     createEntry: (source: any | null) => unknown;
   }) => Promise<{ chat: any; chats: string[] }>;
-  deleteChatFromStore: (input: { droneId: string; chatName: string }) => Promise<boolean>;
+  deleteChatFromStore: (input: { droneId: string; chatName: string; archive?: boolean }) => Promise<boolean>;
   getChatEntry: (input: { droneId: string; chatName: string }) => Promise<{ chat: any }>;
   importDroneChatsFromRegistry: (input: { droneId: string; chats: any }) => Promise<unknown>;
   inferChatAgent: (chat: any, drone: any) => { kind: string; id?: string };
@@ -335,7 +335,7 @@ export function createDroneChatCreator(deps: DroneChatCreationDependencies) {
     } catch (error) {
       if (wasCreated) {
         await deps
-          .deleteChatFromStore({ droneId: input.droneId, chatName: input.chatName })
+          .deleteChatFromStore({ droneId: input.droneId, chatName: input.chatName, archive: false })
           .catch(() => false);
         await deps.projectCanonicalChatsToRegistry(input.droneId).catch(() => undefined);
       }

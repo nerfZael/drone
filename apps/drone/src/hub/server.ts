@@ -3,6 +3,10 @@ import { resolveChatIdInPath } from './chat-path-ref';
 import { COMPANION_HOME_TARGET_ID, ensureCompanionHome } from './companion/companion-attachments';
 import { ChatReadService } from './chat-read/ChatReadService';
 import { registerChatReadRoutes } from './routes/chat-read-routes';
+import { registerArchiveRoutes } from './routes/archive-routes';
+import { ArchiveRecorder } from './archive/archive-recorder';
+import { ArchiveBackfill } from './archive/archive-backfill';
+import { getArchiveStore } from './archive/archive-store';
 import { captureLegacyTerminalSnapshot } from './terminal-legacy-snapshot';
 import { readChatIdleStatus } from './chat-idle-status';
 import { getChatQuestionRequestService } from './chat-question-requests';
@@ -5856,6 +5860,22 @@ async function startDroneHubApiServerWithLifecycle(
   registerBackgroundResource('chat home sweeps', async () => {
     stopChatHomeRemovals();
     stopChatHomeSweeps();
+  });
+  // Chats and drones deleted for good move into the archive; the first start also recovers older ones from backups.
+  const stopArchiveRecorder = new ArchiveRecorder().start();
+  const archiveBackfill = new ArchiveBackfill(getArchiveStore, { inWorker: true });
+  registerArchiveRoutes(apiRouter, { archive: getArchiveStore, backfill: archiveBackfill });
+  const firstBackfill = setTimeout(() => {
+    try {
+      if (archiveBackfill.status().state === 'idle') void archiveBackfill.start();
+    } catch (error) {
+      console.warn('[archive] could not start the backfill', error);
+    }
+  }, 60_000);
+  firstBackfill.unref?.();
+  registerBackgroundResource('archive', async () => {
+    stopArchiveRecorder();
+    clearTimeout(firstBackfill);
   });
   // Worktrees of a drone's repository: the Changes explorer can show one, and agent chats report the one they work in.
   registerRepoWorktreeRoutes(apiRouter, {

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { preferredChatName } from './preferred-chat';
 import { chatReadMaxChars } from './chat-read/chat-read-limits';
-import { pendingChatSummary } from './chat-read/helpers/chat-read-presentation';
+import { boundedTranscriptTurn, pendingChatSummary } from './chat-read/helpers/chat-read-presentation';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -1990,6 +1990,174 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
         limit: search.limit,
         offset: search.offset,
       });
+    },
+  );
+
+  /** Whether this caller may read an archived chat from the given drone; null when it may read them all. */
+  const archiveDroneFilter = (): ((droneId: string) => boolean) | null => {
+    const allowedIds = context.allowedDroneIds ? new Set(context.allowedDroneIds.map((id) => cleanString(id))) : null;
+    const principal = chatPrincipal(context);
+    const selected = principal?.accessScope.readMode === 'selected' ? principal : null;
+    if (!allowedIds && !selected) return null;
+    return (droneId) =>
+      (!allowedIds || allowedIds.has(droneId)) &&
+      (!selected || mcpChatAccessAllowsDrone(selected.accessScope, 'read', droneId, selected.selectedDroneRefs));
+  };
+  const readableArchivedChat = async (archiveId: number) => {
+    const response = await requestJson(`/api/archive/chats/${encodeURIComponent(String(archiveId))}?limit=1`, { method: 'GET' });
+    const allowed = archiveDroneFilter();
+    if (allowed && !allowed(cleanString(response?.chat?.droneId))) {
+      throw new Error(`archived chat ${archiveId} is from a drone this chat cannot read`);
+    }
+    return response;
+  };
+
+  server.registerTool(
+    'search_archive',
+    {
+      title: 'Search the archive',
+      description:
+        'Search or list the archive: chats deleted for good (directly, from the trash, or with their drone), kept read-only with their transcripts. Without a query, lists newest deletions first. With a query, chats whose name, drone or repository match come first, then chats whose prompts or replies match, each with up to 3 matching turns (matched words in «guillemets»). Read one with read_archived_chat. Archived chats cannot be restored or messaged.',
+      inputSchema: {
+        query: z.string().max(500).optional(),
+        drone: z.string().max(200).optional().describe('Only chats from this drone id or name; the drone may be deleted.'),
+        limit: z.number().optional(),
+        offset: z.number().optional(),
+      },
+    },
+    async (args) => {
+      const limit = cleanPositiveInt(args.limit, 20, 50);
+      const offset = Math.max(0, Math.floor(Number(args.offset) || 0));
+      const allowed = archiveDroneFilter();
+      const page = async (pageLimit: number, pageOffset: number) => {
+        const query = new URLSearchParams({ limit: String(pageLimit), offset: String(pageOffset) });
+        if (cleanString(args.query)) query.set('q', cleanString(args.query));
+        if (cleanString(args.drone)) query.set('drone', cleanString(args.drone));
+        return await requestJson(`/api/archive/chats?${query.toString()}`, { method: 'GET' });
+      };
+      let chats: any[];
+      let total: number;
+      if (!allowed) {
+        const response = await page(limit, offset);
+        chats = Array.isArray(response?.chats) ? response.chats : [];
+        total = Number(response?.total ?? chats.length);
+      } else {
+        const readable: any[] = [];
+        for (let pageOffset = 0; pageOffset < 5_000; pageOffset += 200) {
+          const response = await page(200, pageOffset);
+          const batch = Array.isArray(response?.chats) ? response.chats : [];
+          readable.push(...batch.filter((chat: any) => allowed(cleanString(chat?.droneId))));
+          if (batch.length < 200) break;
+        }
+        chats = readable.slice(offset, offset + limit);
+        total = readable.length;
+      }
+      return toolResult({
+        ok: true,
+        count: chats.length,
+        total,
+        limit,
+        offset,
+        chats: chats.map((chat: any) => ({
+          archiveId: chat.id,
+          chat: chat.chatName,
+          chatId: chat.chatId,
+          drone: chat.droneName ?? chat.droneId,
+          droneId: chat.droneId,
+          repoPath: chat.repoPath,
+          agent: chat.agentKind,
+          model: chat.model,
+          createdAt: chat.createdAt,
+          lastActivityAt: chat.lastActivityAt,
+          deletedAt: chat.deletedAt,
+          ...(chat.deletedAt ? {} : { lastSeenAt: chat.lastSeenAt }),
+          turnCount: chat.turnCount,
+          hasHome: Boolean(chat.home),
+          ...(Array.isArray(chat.matches)
+            ? {
+                matches: chat.matches.map((match: any) => ({
+                  turn: match.turn,
+                  snippet: String(match.snippet ?? '').replace(/\u0002/g, '«').replace(/\u0003/g, '»'),
+                })),
+              }
+            : {}),
+        })),
+      });
+    },
+  );
+
+  server.registerTool(
+    'read_archived_chat',
+    {
+      title: 'Read an archived chat',
+      description:
+        'Read turns of an archived chat by its archiveId from search_archive. Turns are numbered from 0, oldest first; offset picks where to start (default: the last `limit` turns) and limit is at most 20. Text fields default to 4000 chars; maxCharsPerField goes up to 40000 with limit=1. Tool traces are omitted unless includeActivity=true.',
+      inputSchema: {
+        archiveId: z.number(),
+        offset: z.number().optional(),
+        limit: z.number().optional(),
+        maxCharsPerField: z.number().optional(),
+        includeActivity: z.boolean().optional(),
+      },
+    },
+    async (args) => {
+      const limit = cleanPositiveInt(args.limit, 10, 20);
+      const maxCharsPerField = chatReadMaxChars(args.maxCharsPerField, limit);
+      const head = await readableArchivedChat(args.archiveId);
+      const turnCount = Number(head?.chat?.turnCount ?? 0);
+      const offset = args.offset === undefined
+        ? Math.max(0, turnCount - limit)
+        : Math.max(0, Math.min(turnCount, Math.floor(Number(args.offset) || 0)));
+      const response = await requestJson(
+        `/api/archive/chats/${encodeURIComponent(String(args.archiveId))}?offset=${offset}&limit=${limit}`,
+        { method: 'GET' },
+      );
+      const chat = response?.chat ?? {};
+      const turns = (Array.isArray(response?.turns) ? response.turns : []).map((turn: any, index: number) => ({
+        index: offset + index,
+        ...boundedTranscriptTurn(turn, maxCharsPerField, args.includeActivity === true),
+      }));
+      return toolResult({
+        ok: true,
+        archiveId: chat.id,
+        chat: chat.chatName,
+        chatId: chat.chatId,
+        drone: chat.droneName ?? chat.droneId,
+        droneId: chat.droneId,
+        repoPath: chat.repoPath,
+        agent: chat.agentKind,
+        model: chat.model,
+        createdAt: chat.createdAt,
+        deletedAt: chat.deletedAt,
+        turnCount,
+        offset,
+        hasOlder: offset > 0,
+        hasNewer: offset + turns.length < turnCount,
+        home: chat.home ?? null,
+        turns,
+      });
+    },
+  );
+
+  server.registerTool(
+    'read_archived_chat_home',
+    {
+      title: "Read an archived chat's home",
+      description:
+        "List a folder, or read a file (up to 512 KB of text), in the home folder an archived chat left behind. path is relative to the home; omit it for the top. Only chats whose search_archive entry has hasHome=true kept one.",
+      inputSchema: {
+        archiveId: z.number(),
+        path: z.string().max(4096).optional(),
+      },
+    },
+    async (args) => {
+      await readableArchivedChat(args.archiveId);
+      const query = new URLSearchParams({ path: cleanString(args.path) });
+      const response = await requestJson(
+        `/api/archive/chats/${encodeURIComponent(String(args.archiveId))}/home?${query.toString()}`,
+        { method: 'GET' },
+      );
+      return toolResult(response);
     },
   );
 
@@ -4230,6 +4398,9 @@ const READ_ONLY_MCP_TOOLS = new Set([
   'list_repos',
   'list_agent_models',
   'search_chat_messages',
+  'search_archive',
+  'read_archived_chat',
+  'read_archived_chat_home',
   'list_groups',
   'list_whiteboards',
   'read_whiteboard',

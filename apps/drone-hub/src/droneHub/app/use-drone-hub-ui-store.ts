@@ -1640,6 +1640,7 @@ export const useDroneHubUiStore = create<DroneHubUiState>()(
             persisted.settingsActiveTab === 'backups' ||
             persisted.settingsActiveTab === 'profiles' ||
             persisted.settingsActiveTab === 'trash' ||
+            persisted.settingsActiveTab === 'archive' ||
             persisted.settingsActiveTab === 'shortcuts' ||
             persisted.settingsActiveTab === 'skills' ||
             persisted.settingsActiveTab === 'mcp' ||
@@ -1647,10 +1648,7 @@ export const useDroneHubUiStore = create<DroneHubUiState>()(
             persisted.settingsActiveTab === 'components' ||
             persisted.settingsActiveTab === 'system'
               ? persisted.settingsActiveTab
-              : // The trash list used to be its own "archive" tab.
-                (persisted.settingsActiveTab as string | undefined) === 'archive'
-                ? 'trash'
-                : currentState.settingsActiveTab,
+              : currentState.settingsActiveTab,
           appView: normalizeAppView(persisted.appView ?? currentState.appView),
           sidebarAutoMinimize: normalizeBoolean(
             persisted.sidebarAutoMinimize ?? currentState.sidebarAutoMinimize,
