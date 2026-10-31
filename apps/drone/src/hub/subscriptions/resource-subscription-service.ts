@@ -85,6 +85,11 @@ export type SessionSubscriptionDelivery = {
 type SessionSubscriber = {
   subscriber: ResourceSubscriptionSubscriber;
   readDroneIds(): Promise<string[]>;
+  /**
+   * A workspace the session may read, as its file subscriptions watch it. Its workspaces are its own (they are not a
+   * chat's), so without this it cannot watch files.
+   */
+  resolveWorkspace?(ref: string): Promise<WorkspaceSubscriptionLocation>;
   deliver(input: SessionSubscriptionDelivery): Promise<void>;
   subscriptionsChanged?(subscriptions: ResourceSubscription[]): void;
 };
@@ -196,6 +201,19 @@ export class ResourceSubscriptionService {
     }
   }
 
+  private resolveWorkspace(
+    subscriber: ResourceSubscriptionSubscriber,
+    ref: string,
+  ): Promise<WorkspaceSubscriptionLocation> {
+    const session = this.sessionSubscribers.get(subscriber.chatId);
+    if (session) {
+      if (!session.resolveWorkspace) throw new Error('this conversation cannot watch workspace files');
+      return session.resolveWorkspace(ref);
+    }
+    if (!this.deps.resolveWorkspace) throw new Error('workspace subscriptions are not available in this Hub');
+    return this.deps.resolveWorkspace(subscriber, ref);
+  }
+
   private resolveSubscriber(chatId: string): ChatResourceLocation | null {
     return this.sessionSubscribers.get(chatId)?.subscriber ?? this.deps.repository.resolveChatResource(chatId);
   }
@@ -223,6 +241,16 @@ export class ResourceSubscriptionService {
       droneId = this.deps.repository.resolveChatResource(subscription.resourceId)?.droneId;
     } else if (subscription.resourceType === 'change_request') {
       droneId = this.resolveChangeRequest(subscription.resourceId)?.droneId ?? undefined;
+    } else if (subscription.resourceType === 'workspace') {
+      // The session still reads the workspace, at the place it was watched from.
+      const config = parseWorkspaceSubscriptionConfig(subscription.resourceConfig);
+      if (!config || !session.resolveWorkspace) return false;
+      try {
+        const current = await session.resolveWorkspace(subscription.resourceId);
+        return current.root === config.workspace.root && current.runtime === config.workspace.runtime;
+      } catch {
+        return false;
+      }
     } else {
       return true;
     }
@@ -415,9 +443,8 @@ export class ResourceSubscriptionService {
     const settleMs = normalizeSettleSeconds(input.settleSeconds);
     let workspaceConfig: WorkspaceSubscriptionConfig | null = null;
     if (resource.provider === 'drone-hub' && resource.resourceType === 'workspace') {
-      if (!this.deps.resolveWorkspace) throw new Error('workspace subscriptions are not available in this Hub');
       const paths = normalizeWorkspacePathPatterns(input.paths);
-      const workspace = await this.deps.resolveWorkspace(subscriber, resource.resourceId);
+      const workspace = await this.resolveWorkspace(subscriber, resource.resourceId);
       resource.resourceId = workspace.id;
       workspaceConfig = { workspace, paths };
     } else if (input.paths !== undefined) {

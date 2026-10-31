@@ -39,6 +39,7 @@ import {
 } from './companion-telemetry';
 
 import type { CompanionWorkspaceService } from './companion-workspaces';
+import type { WorkspaceSubscriptionLocation } from '../subscriptions/workspace-file-subscription';
 import { CompanionProposalModels } from './companion-proposal-models';
 import { CompanionSkills } from './companion-skills';
 import { CompanionAppContext } from './companion-app-context';
@@ -83,6 +84,8 @@ type RuntimeDependencies = {
   telemetry?: CompanionTelemetryService;
   workspaces?: CompanionWorkspaceService;
   resourceSubscriptions?: () => ResourceSubscriptionService | null;
+  /** A workspace Companion may read (its home or a granted one), as its file subscriptions watch it. */
+  resolveSubscriptionWorkspace?: (ref: string) => Promise<WorkspaceSubscriptionLocation>;
 };
 
 function result(data: Record<string, unknown>, text?: string) {
@@ -189,6 +192,7 @@ export class CompanionRuntime {
     const release = service.registerSessionSubscriber({
       subscriber: { chatId: `companion:${runId}`, droneId: 'companion', chatName: runId },
       readDroneIds: async () => this.deps.buildDroneSummaries(await loadDroneSummaryRegistry()).map((drone) => drone.id),
+      ...(this.deps.resolveSubscriptionWorkspace ? { resolveWorkspace: this.deps.resolveSubscriptionWorkspace } : {}),
       deliver,
       subscriptionsChanged,
     });

@@ -35,6 +35,7 @@ import {
   normalizeAgentPlan,
   parseWorkspaceLink,
   resolveWorkspaceRef,
+  type ChatWorkspaceCatalog,
   sameAgentPlan,
 } from '@drone/assistant-chat';
 
@@ -4495,6 +4496,8 @@ async function startDroneHubApiServerWithLifecycle(
     hubServices: hubApplication,
     buildDroneSummaries: buildAssistantDroneSummariesFromRegistry,
     telemetry: companionTelemetry,
+    // Defined with the subscription service below; only called once a Companion session subscribes.
+    resolveSubscriptionWorkspace: (ref) => resolveCompanionSubscriptionWorkspace(ref),
   });
   const companionMirrors = new CompanionMirrorService((event, payload, operation, deviceId) =>
     deviceMesh.broadcastCapabilityEvent('companion', event, payload, operation, deviceId ? [deviceId] : undefined));
@@ -5752,10 +5755,24 @@ async function startDroneHubApiServerWithLifecycle(
     const chat = { droneId: subscriber.droneId, chatName: subscriber.chatName };
     // Its workspaces are its assistant thread's; reading the catalog here would also make it a home it cannot use.
     if (await agentChatWorkspaces.isNative(chat)) throw new Error("DroneHub's own agent cannot watch workspace files yet.");
-    const catalog = await agentChatWorkspaces.catalog(chat);
+    return locateSubscriptionWorkspace(await agentChatWorkspaces.catalog(chat), ref, 'This chat');
+  };
+  /** A workspace Companion may read, as its file subscriptions watch it: its home, or one the user granted it. */
+  const resolveCompanionSubscriptionWorkspace = async (ref: string): Promise<WorkspaceSubscriptionLocation> => {
+    const named = parseWorkspaceLink(ref)?.workspace ?? ref;
+    const home = { id: COMPANION_HOME_TARGET_ID, name: 'Companion home' };
+    if (resolveWorkspaceRef(named, [home])) return { ...home, runtime: 'host', root: await ensureCompanionHome() };
+    return locateSubscriptionWorkspace(await companionWorkspaces.catalog(), ref, 'Companion');
+  };
+  /** Where a workspace in a reader's catalog is watched from: a folder here, or one in a container. */
+  const locateSubscriptionWorkspace = async (
+    catalog: Pick<ChatWorkspaceCatalog, 'access' | 'workspaces'>,
+    ref: string,
+    reader: string,
+  ): Promise<WorkspaceSubscriptionLocation> => {
     const named = parseWorkspaceLink(ref)?.workspace ?? ref;
     const target = resolveWorkspaceRef(named, catalog.access.targets);
-    if (!target?.read) throw new Error(`This chat cannot read a workspace "${ref}". See list_workspaces.`);
+    if (!target?.read) throw new Error(`${reader} cannot read a workspace "${ref}". See list_workspaces.`);
     const option = catalog.workspaces.find((item) => item.id === target.id);
     if (target.kind === 'remote' || !option) {
       throw new Error(`Workspace ${target.name} is not on this device; only workspaces here can be watched.`);
