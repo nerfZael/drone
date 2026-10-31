@@ -128,8 +128,10 @@ test('agent definitions are validated and kept in order', async () => {
       ['Security', 'codex'],
       ['Tests', 'claude'],
     ]);
-    const updated = await h.service.updateDefinition(first.id, { name: 'Security review', initialMessage: 'Find holes', agentId: 'claude', model: 'opus' });
+    const updated = await h.service.updateDefinition(first.id, { name: 'Security review', initialMessage: 'Find holes', agentId: 'claude', model: 'opus', reasoning: ' high ' });
     assert.equal(updated.model, 'opus');
+    assert.equal(updated.reasoning, 'high');
+    assert.equal(first.reasoning, null);
     await h.service.deleteDefinition(first.id);
     assert.deepEqual(h.service.listDefinitions().map((agent) => agent.name), ['Tests']);
     await assert.rejects(h.service.deleteDefinition(first.id), /Unknown change request agent/);
@@ -141,7 +143,7 @@ test('agent definitions are validated and kept in order', async () => {
 test('agents started at once share one hidden container; each gets its own chat, worktree and first message', async () => {
   const h = harness();
   try {
-    const security = await h.service.createDefinition({ name: 'Security', initialMessage: 'Find holes', agentId: 'codex', model: 'gpt-6-sol' });
+    const security = await h.service.createDefinition({ name: 'Security', initialMessage: 'Find holes', agentId: 'codex', model: 'gpt-6-sol', reasoning: 'medium' });
     const tests = await h.service.createDefinition({ name: 'Tests', initialMessage: 'Check tests' });
     const runs = await Promise.all([
       h.service.start(7, security.id),
@@ -165,6 +167,8 @@ test('agents started at once share one hidden container; each gets its own chat,
     const chat = h.chats.get(droneId!)!.get('Security')!;
     assert.deepEqual(chat.agent, { kind: 'builtin', id: 'codex' });
     assert.equal(chat.model, 'gpt-6-sol');
+    assert.equal(chat.reasoning, 'medium');
+    assert.equal(h.chats.get(droneId!)!.get('Tests')!.reasoning, undefined);
     assert.equal(chat.approvalPolicy, 'none');
     assert.equal(h.chats.get(droneId!)!.get('Tests')!.approvalPolicy, undefined);
     assert.equal(chat.changeRequestAgent.requestNumber, 7);

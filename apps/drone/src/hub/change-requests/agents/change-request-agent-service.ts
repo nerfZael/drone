@@ -19,6 +19,7 @@ import type { ChangeRequestAgentDefinitionInput, ChangeRequestAgentStore } from 
 const MAX_NAME_LENGTH = 80;
 const MAX_MESSAGE_LENGTH = 20_000;
 const MAX_MODEL_LENGTH = 120;
+const MAX_REASONING_LENGTH = 40;
 const DRONE_READY_TIMEOUT_MS = 15 * 60_000;
 
 export type ChangeRequestAgentServiceDependencies = {
@@ -197,6 +198,7 @@ export class ChangeRequestAgentService {
           ...this.deps.buildChatEntry({ droneEntry: drone.drone, createdAt: this.deps.now() }),
           agent: { kind: 'builtin', id: definition.agentId },
           ...(definition.model ? { model: definition.model } : {}),
+          ...(definition.reasoning ? { reasoning: definition.reasoning } : {}),
           // Agents run unattended; a Codex approval prompt would stall them until someone clicked it.
           ...(definition.agentId === 'codex' ? { approvalPolicy: 'none' } : {}),
           changeRequestAgent: { requestId: request.id, requestNumber: request.number, runId: run.id },
@@ -345,7 +347,9 @@ function definitionInput(raw: unknown): ChangeRequestAgentDefinitionInput {
   }
   const model = String(input.model ?? '').trim();
   if (model.length > MAX_MODEL_LENGTH) throw new ChangeRequestError('model is too long');
-  return { name, initialMessage, agentId, model: model || null };
+  const reasoning = String(input.reasoning ?? '').trim();
+  if (reasoning.length > MAX_REASONING_LENGTH) throw new ChangeRequestError('reasoning is too long');
+  return { name, initialMessage, agentId, model: model || null, reasoning: reasoning || null };
 }
 
 /** The agent's name, numbered when it already ran in this container: "Security review", "Security review 2". */

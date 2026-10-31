@@ -1,12 +1,16 @@
 import React from 'react';
+import { formatReasoningLabel } from '@drone/assistant-chat';
 import {
   CHANGE_REQUEST_AGENT_KINDS,
   type ChangeRequestAgentDefinition,
+  type ChangeRequestAgentKind,
 } from '@drone/hub-model/change-requests';
 
-import { UiBadge, UiButton, UiField, UiInput, UiMenuSelect, UiTextarea } from '../../ui/components';
+import { UiBadge, UiButton, UiField, UiInput, UiTextarea } from '../../ui/components';
 import { confirmDialog } from '../../ui/AppConfirmDialog';
 import { SettingsSection } from '../app/SettingsSurface';
+import { useCanvasModelPicker } from '../canvas/CanvasDraftControls';
+import { ChatComposerRuntimePicker } from '../chat/ChatComposerRuntimePicker';
 import {
   createChangeRequestAgent,
   deleteChangeRequestAgent,
@@ -17,7 +21,10 @@ import {
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-const EMPTY_AGENT: ChangeRequestAgentInput = { name: '', initialMessage: '', agentId: 'claude', model: null };
+const EMPTY_AGENT: ChangeRequestAgentInput = { name: '', initialMessage: '', agentId: 'claude', model: null, reasoning: null };
+
+/** The composer's agent keys for the agents a change request agent can be. */
+const AGENT_ENTRIES = CHANGE_REQUEST_AGENT_KINDS.map((kind) => ({ value: `builtin:${kind.id}`, label: kind.label }));
 
 export function agentKindLabel(agentId: string): string {
   return CHANGE_REQUEST_AGENT_KINDS.find((kind) => kind.id === agentId)?.label ?? agentId;
@@ -108,7 +115,10 @@ export function ChangeRequestAgentsSettingsTab() {
                   <div className="flex min-w-0 items-center gap-2">
                     <span className="truncate text-sm text-[var(--fg)]">{agent.name}</span>
                     <UiBadge tone="neutral">{agentKindLabel(agent.agentId)}</UiBadge>
-                    {agent.model ? <span className="truncate font-mono text-xs text-[var(--muted)]">{agent.model}</span> : null}
+                    <span className="truncate font-mono text-xs text-[var(--muted)]">
+                      {agent.model ?? 'Default model'}
+                      {agent.reasoning ? ` (${formatReasoningLabel(agent.reasoning)})` : ''}
+                    </span>
                   </div>
                   <p className="mt-0.5 line-clamp-2 whitespace-pre-wrap text-xs text-[var(--muted)]">{agent.initialMessage}</p>
                 </div>
@@ -144,13 +154,26 @@ function AgentForm({
   const [initialMessage, setInitialMessage] = React.useState(initial.initialMessage);
   const [agentId, setAgentId] = React.useState(initial.agentId);
   const [model, setModel] = React.useState(initial.model ?? '');
+  const [reasoning, setReasoning] = React.useState(initial.reasoning ?? '');
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
+  // The same model picker as the chat composer, from the agent's model catalog for containers.
+  const modelPicker = useCanvasModelPicker({
+    agent: { kind: 'builtin', id: agentId as ChangeRequestAgentKind },
+    agentKey: `builtin:${agentId}`,
+    model,
+    reasoning,
+    onChange: (next) => {
+      if (next.model !== undefined) setModel(next.model);
+      if (next.reasoning !== undefined) setReasoning(next.reasoning);
+    },
+    disabled: busy,
+  });
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setBusy(true);
     try {
-      await onSubmit({ name, initialMessage, agentId, model: model.trim() || null });
+      await onSubmit({ name, initialMessage, agentId, model: model.trim() || null, reasoning: reasoning.trim() || null });
     } catch (cause) {
       setError(errorText(cause));
       setBusy(false);
@@ -158,7 +181,7 @@ function AgentForm({
   };
   return (
     <form onSubmit={submit} className="grid gap-3 rounded-[var(--radius-medium)] border border-[var(--border-subtle)] p-3">
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem_12rem]">
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto]">
         <UiField label="Name" htmlFor="change-request-agent-name" required>
           <UiInput
             id="change-request-agent-name"
@@ -169,22 +192,28 @@ function AgentForm({
             disabled={busy}
           />
         </UiField>
-        <UiField label="Agent">
-          <UiMenuSelect
-            value={agentId}
-            onValueChange={setAgentId}
-            entries={CHANGE_REQUEST_AGENT_KINDS.map((kind) => ({ value: kind.id, label: kind.label }))}
-            disabled={busy}
-          />
-        </UiField>
-        <UiField label="Model" htmlFor="change-request-agent-model" description="Blank uses the agent's default.">
-          <UiInput
-            id="change-request-agent-model"
-            value={model}
-            onChange={(event) => setModel(event.target.value)}
-            placeholder="Default"
-            disabled={busy}
-          />
+        <UiField label="Agent and model">
+          <div className="flex h-9 items-center rounded-[var(--radius-medium)] border border-[var(--field-border)] bg-[var(--field-bg)]">
+            <ChatComposerRuntimePicker
+              config={{
+                agent: {
+                  value: `builtin:${agentId}`,
+                  label: agentKindLabel(agentId),
+                  entries: AGENT_ENTRIES,
+                  // Another agent has its own models: start from its default.
+                  onChange: (key) => {
+                    const next = key.replace(/^builtin:/, '');
+                    if (next === agentId) return;
+                    setAgentId(next);
+                    setModel('');
+                    setReasoning('');
+                  },
+                  disabled: busy,
+                },
+                model: modelPicker,
+              }}
+            />
+          </div>
         </UiField>
       </div>
       <UiField

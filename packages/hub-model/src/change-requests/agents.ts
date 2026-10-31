@@ -17,6 +17,8 @@ export type ChangeRequestAgentDefinition = {
   agentId: string;
   /** Null uses the agent's default model. */
   model: string | null;
+  /** Reasoning level, as the chat composer sets it; null uses the model's default. */
+  reasoning: string | null;
   createdAt: string;
   updatedAt: string;
 };

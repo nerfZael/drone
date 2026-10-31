@@ -49,6 +49,13 @@ export const CHANGE_REQUEST_AGENT_MIGRATIONS: readonly HubDatabaseMigration[] = 
       `);
     },
   },
+  {
+    version: 2,
+    name: 'change request agent reasoning',
+    migrate(connection) {
+      connection.exec('ALTER TABLE change_request_agent_definitions ADD COLUMN reasoning TEXT');
+    },
+  },
 ];
 
 type DefinitionRow = {
@@ -57,6 +64,7 @@ type DefinitionRow = {
   initial_message: string;
   agent_id: string;
   model: string | null;
+  reasoning: string | null;
   position: number;
   created_at: string;
   updated_at: string;
@@ -85,6 +93,7 @@ export type ChangeRequestAgentDefinitionInput = {
   initialMessage: string;
   agentId: string;
   model: string | null;
+  reasoning: string | null;
 };
 
 export type ChangeRequestAgentRunPatch = Partial<
@@ -133,10 +142,10 @@ export class ChangeRequestAgentStore {
       connection
         .prepare(
           `INSERT INTO change_request_agent_definitions
-             (id, name, initial_message, agent_id, model, position, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+             (id, name, initial_message, agent_id, model, reasoning, position, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(id, input.name, input.initialMessage, input.agentId, input.model, next, at, at);
+        .run(id, input.name, input.initialMessage, input.agentId, input.model, input.reasoning, next, at, at);
     });
     return this.getDefinition(id)!;
   }
@@ -149,10 +158,10 @@ export class ChangeRequestAgentStore {
       connection
         .prepare(
           `UPDATE change_request_agent_definitions
-           SET name = ?, initial_message = ?, agent_id = ?, model = ?, updated_at = ?
+           SET name = ?, initial_message = ?, agent_id = ?, model = ?, reasoning = ?, updated_at = ?
            WHERE id = ?`,
         )
-        .run(input.name, input.initialMessage, input.agentId, input.model, this.now(), id);
+        .run(input.name, input.initialMessage, input.agentId, input.model, input.reasoning, this.now(), id);
     });
     return this.getDefinition(id);
   }
@@ -257,6 +266,7 @@ function definitionFromRow(row: DefinitionRow): ChangeRequestAgentDefinition {
     initialMessage: row.initial_message,
     agentId: row.agent_id,
     model: row.model,
+    reasoning: row.reasoning ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
