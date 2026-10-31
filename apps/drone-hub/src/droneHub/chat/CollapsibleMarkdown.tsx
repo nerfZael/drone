@@ -108,6 +108,7 @@ export function CollapsibleMarkdown({
   textMentionLinks,
   onOpenTextMention,
   renderBlockCopyAction,
+  resolveImageSrc,
   maxHeightPx = 240,
   collapseAfterLines = 40,
   toggleOnMessageClick = false,
@@ -122,6 +123,8 @@ export function CollapsibleMarkdown({
   textMentionLinks?: MarkdownTextMentionLink[];
   onOpenTextMention?: (mention: MarkdownTextMentionLink) => void;
   renderBlockCopyAction?: MarkdownBlockCopyActionRenderer;
+  /** Rewrites image and video sources, such as relative paths into a repository. */
+  resolveImageSrc?: (src: string) => string | null;
   maxHeightPx?: number;
   collapseAfterLines?: number;
   /** @deprecated Collapsed previews now preserve Markdown blocks by default. */
@@ -226,6 +229,7 @@ export function CollapsibleMarkdown({
             textMentionLinks={textMentionLinks}
             onOpenTextMention={onOpenTextMention}
             renderBlockCopyAction={renderBlockCopyAction}
+            resolveImageSrc={resolveImageSrc}
           />
         </div>
       ) : (
@@ -238,6 +242,7 @@ export function CollapsibleMarkdown({
             textMentionLinks={textMentionLinks}
             onOpenTextMention={onOpenTextMention}
             renderBlockCopyAction={renderBlockCopyAction}
+            resolveImageSrc={resolveImageSrc}
           />
         </div>
       )}

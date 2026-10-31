@@ -1,5 +1,5 @@
 import React from 'react';
-import { isWorkflowChildDrone } from '../workflows/workflow-drone-visibility';
+import { isHiddenDrone } from '../workflows/workflow-drone-visibility';
 import type { StartupSeedState } from './app-types';
 import { isStartupSeedFresh } from './app-config';
 import {
@@ -300,7 +300,7 @@ export function useDroneSelectionState({
     const valid = new Set(visibleDronesFilteredByRepo.map((d) => d.id));
     for (const droneId of retainedDroneIdSet) valid.add(droneId);
     for (const drone of Object.values(droneById)) {
-      if (isWorkflowChildDrone(drone)) valid.add(drone.id);
+      if (isHiddenDrone(drone)) valid.add(drone.id);
     }
     setSelectedDroneIds((prev) => {
       // Selection actions update the active drone and the selected-id list through
@@ -335,7 +335,7 @@ export function useDroneSelectionState({
       selectedDrone &&
         (dronesFilteredByRepoIdSet.has(selectedDrone) ||
           (!activeRepoSelectionPending && retainedDroneIdSet.has(selectedDrone)) ||
-          (selectedDroneMatchesActiveRepo && isWorkflowChildDrone(selectedDroneRecord))),
+          (selectedDroneMatchesActiveRepo && isHiddenDrone(selectedDroneRecord))),
     );
     if (visibleDronesFilteredByRepo.length === 0) {
       if (selectedExistsInRepo) {

@@ -400,9 +400,11 @@ import { ChannelRepository } from './channels/channel-repository';
 import { ChannelService } from './channels/channel-service';
 import { registerChannelRoutes } from './channels/channel-routes';
 import { registerChangeRequestFeature } from './change-requests/register-change-request-feature';
+import { registerChangeRequestAgentFeature } from './change-requests/agents/register-change-request-agent-feature';
 import { getChangeRequestRepository } from './change-requests/change-request-repository';
 import { partitionWorkflowChatEntries } from './workflows/workflow-chat-metadata';
 import { workflowChildDroneMetadata } from './workflows/workflow-child-drone-metadata';
+import { changeRequestAgentDroneMetadata } from './change-requests/agents/change-request-agent-drone-metadata';
 import { registerWorkflowFeature } from './workflows/workflow-feature';
 import { DroneHubMcpHttpTransport } from './mcp-http-transport';
 import { createHubApplication } from './application/create-hub-application';
@@ -5205,6 +5207,7 @@ async function startDroneHubApiServerWithLifecycle(
     ].filter(Boolean);
     const chats = startupChats.length > 0 ? startupChats : ['default'];
     const workflowChild = workflowChildDroneMetadata(p);
+    const changeRequestAgents = changeRequestAgentDroneMetadata(p);
     return {
       id: normalizeDroneIdentity(p?.id) || null,
       name: String(p?.name ?? ''),
@@ -5222,6 +5225,7 @@ async function startDroneHubApiServerWithLifecycle(
         fleetActorConfig(p).assigned,
       ),
       ...(workflowChild ? { workflowChild } : {}),
+      ...(changeRequestAgents ? { changeRequestAgents } : {}),
       runtime,
       repoAttached,
       repoPath: repoAttached ? String(p?.repoPath ?? '') : '',
@@ -5371,6 +5375,7 @@ async function startDroneHubApiServerWithLifecycle(
     const { hostPort, statusOk, status, statusError, statusChecking } =
       cachedDroneStatusSummaryForEntry(d);
     const workflowChild = workflowChildDroneMetadata(d);
+    const changeRequestAgents = changeRequestAgentDroneMetadata(d);
 
     return {
       id: normalizeDroneIdentity(d?.id) || null,
@@ -5388,6 +5393,7 @@ async function startDroneHubApiServerWithLifecycle(
         fleetActorConfig(d).assigned,
       ),
       ...(workflowChild ? { workflowChild } : {}),
+      ...(changeRequestAgents ? { changeRequestAgents } : {}),
       runtime,
       repoAttached,
       repoPath: repoAttached ? repoPath : '',
@@ -6075,6 +6081,36 @@ async function startDroneHubApiServerWithLifecycle(
     log: hubLog,
   });
   registerBackgroundResource('change request events', changeRequestFeature.stop);
+  const changeRequestService = changeRequestFeature.service;
+  const changeRequestAgentFeature = registerChangeRequestAgentFeature(apiRouter, {
+    changeRequests: changeRequestService
+      ? {
+          record: (requestNumber) => changeRequestService.record(requestNumber),
+          prepareAgentCheckout: (input) => changeRequestService.prepareAgentCheckout(input),
+        }
+      : null,
+    subscribeToChanges: changeRequestFeature.subscribeToChanges,
+    listDrones: async () => {
+      const registry: any = readCanonicalDroneLifecycleModel() ?? await loadRegistry();
+      return [
+        ...Object.entries(registry?.drones ?? {}).map(([id, drone]) => ({ id, drone, state: 'real' as const })),
+        ...Object.entries(registry?.pending ?? {}).map(([id, drone]) => ({ id, drone, state: 'pending' as const })),
+      ];
+    },
+    resolveDrone: resolveDroneOrPendingForReadRef,
+    localApiRequest: callLocalHubApi,
+    importDroneChats: importDroneChatsFromRegistry,
+    listChats: listChatsFromStore,
+    createChat: createChatInStore,
+    buildChatEntry: buildNewChatEntry,
+    projectChats: projectCanonicalChatsToRegistry,
+    enqueuePrompt: createOrEnqueuePromptUnified,
+    notifyChatWrite: notifyCanonicalPromptQueueChatWrite,
+    notifyDroneWrite: notifyCanonicalDroneRegistryWrite,
+    now: nowIso,
+    log: hubLog,
+  });
+  registerBackgroundResource('change request agents', changeRequestAgentFeature.stop);
   registerChatReadRoutes(
     apiRouter,
     new ChatReadService(readChatSnapshot, (droneId, chatName) =>

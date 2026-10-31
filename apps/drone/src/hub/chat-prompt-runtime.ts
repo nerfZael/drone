@@ -61,6 +61,12 @@ import { claudeCheckpointValidationScript } from './claude-checkpoint-fork';
 import { openCodeCheckpointForkScript } from './opencode-checkpoint-fork';
 import { resolveCodexOpenRouterReasoning } from './codex-openrouter-catalog';
 
+/** The working directory a chat's turns use when the prompt names none. */
+function chatDefaultCwd(chat: unknown): string | null {
+  const value = (chat as any)?.defaultCwd;
+  return typeof value === 'string' && value.trim() ? value.trim() : null;
+}
+
 export function claudeSandboxEnvironmentLines(runtime: unknown): string[] {
   // Claude Code refuses bypassPermissions under root unless the caller explicitly
   // identifies the environment as a deliberate sandbox. Container drones are that
@@ -3230,7 +3236,10 @@ export function createChatPromptRuntime(deps: ChatPromptRuntimeDependencies) {
     );
     opts.mark?.('disposition');
 
-    const cwd = normalizeDroneCwdForRuntime(d, typeof opts.cwd === 'string' ? opts.cwd : null);
+    // A chat can pin where its turns run: change request agents work in their own worktree.
+    const requestedCwd =
+      typeof opts.cwd === 'string' && opts.cwd.trim() ? opts.cwd : chatDefaultCwd(chat);
+    const cwd = normalizeDroneCwdForRuntime(d, requestedCwd);
     const rawAttachments = Array.isArray(opts.attachments) ? opts.attachments : [];
     const providedAttachmentRefs = normalizeChatImageAttachmentRefs(opts.attachmentRefs);
     const attachmentsStorageRoot = chatAttachmentsStorageRootForDrone(d);
@@ -3290,7 +3299,7 @@ export function createChatPromptRuntime(deps: ChatPromptRuntimeDependencies) {
         prompt: opts.prompt,
         ...(opts.messageId ? { messageId: opts.messageId } : {}),
         ...(configuredModel ? { model: configuredModel } : {}),
-        cwd: opts.cwd ?? null,
+        cwd: requestedCwd,
         ...(attachmentsForPending.length > 0 ? { attachments: attachmentsForPending } : {}),
         ...(opts.priority ? { deliveryMode: opts.priority } : {}),
         state: defer || opts.deliveryMode === 'background' ? 'queued' : 'sending',
@@ -3337,7 +3346,7 @@ export function createChatPromptRuntime(deps: ChatPromptRuntimeDependencies) {
           prompt: opts.prompt,
           attachments: attachmentsForPending.length > 0 ? [] : rawAttachments,
           attachmentRefs: attachmentsForPending,
-          cwd: opts.cwd ?? null,
+          cwd: requestedCwd,
           waitForDaemonMs: opts.waitForDaemonMs,
           mark: opts.mark,
           deliveryMode: opts.priority,

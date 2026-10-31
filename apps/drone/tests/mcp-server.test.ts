@@ -313,7 +313,7 @@ describe('Drone Hub MCP principal authorization', () => {
         body: {
           workspaceId: 'cr-8-r2-aaaaaaaaaaaa-bbbbbbbbbbbb',
           reviewerDroneRef: 'reviewer-drone',
-          actor: { kind: 'chat', id: 'reviewer-chat', label: 'reviewer-drone/default' },
+          actor: { kind: 'chat', id: 'reviewer-chat', label: 'default · reviewer-drone' },
         },
       },
     ]);

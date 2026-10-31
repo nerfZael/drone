@@ -177,6 +177,18 @@ export function chatIdFor(droneId: string | null | undefined, chatName: string |
   return localIdsByDrone.get(id)?.[name] ?? idsByDrone.get(id)?.[name] ?? null;
 }
 
+/** Where a chat lives now, by its stable ID; null once no drone summary lists it. */
+export function chatLocationForId(chatIdRaw: string | null | undefined): { droneId: string; chatName: string } | null {
+  const chatId = String(chatIdRaw ?? '').trim();
+  if (!chatId) return null;
+  for (const byDrone of [localIdsByDrone, idsByDrone]) {
+    for (const [droneId, ids] of byDrone) {
+      for (const [chatName, id] of Object.entries(ids)) if (id === chatId) return { droneId, chatName };
+    }
+  }
+  return null;
+}
+
 /**
  * The chat's segment in a hub route: its ID once known, so the request reaches
  * this chat even if it is renamed meanwhile; its name until then.

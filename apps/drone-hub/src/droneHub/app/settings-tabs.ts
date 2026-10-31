@@ -1,4 +1,4 @@
-export type SettingsTabId = 'notifications' | 'custom-events' | 'usage' | 'general' | 'next-actions' | 'asks' | 'companion' | 'workspaces' | 'recordings' | 'devices' | 'sync' | 'backups' | 'profiles' | 'trash' | 'shortcuts' | 'skills' | 'mcp' | 'agents' | 'components' | 'system';
+export type SettingsTabId = 'notifications' | 'custom-events' | 'usage' | 'general' | 'next-actions' | 'asks' | 'companion' | 'workspaces' | 'change-requests' | 'recordings' | 'devices' | 'sync' | 'backups' | 'profiles' | 'trash' | 'shortcuts' | 'skills' | 'mcp' | 'agents' | 'components' | 'system';
 
 export const SETTINGS_TABS: Array<{
   id: SettingsTabId;
@@ -37,6 +37,12 @@ export const SETTINGS_TABS: Array<{
     label: 'Workspaces',
     title: 'Workspaces',
     description: 'Add folders on this device that agents can be given access to and the File Explorer can browse.',
+  },
+  {
+    id: 'change-requests',
+    label: 'Change requests',
+    title: 'Change requests',
+    description: 'Define agents, such as reviewers, that you can start on any change request with one click.',
   },
   {
     id: 'recordings',

@@ -1634,6 +1634,7 @@ export const useDroneHubUiStore = create<DroneHubUiState>()(
             persisted.settingsActiveTab === 'notifications' ||
             persisted.settingsActiveTab === 'companion' ||
             persisted.settingsActiveTab === 'workspaces' ||
+            persisted.settingsActiveTab === 'change-requests' ||
             persisted.settingsActiveTab === 'devices' ||
             persisted.settingsActiveTab === 'sync' ||
             persisted.settingsActiveTab === 'backups' ||

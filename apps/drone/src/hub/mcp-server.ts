@@ -33,6 +33,8 @@ import type { McpTokenIdentity } from './mcp-tokens';
 import { registerChangeRequestMcpTools } from './change-requests/change-request-mcp-tools';
 import {
   CHANGE_REQUEST_CHAT_EXECUTE_TOOL_NAMES,
+  CHANGE_REQUEST_COMMENT_TOOL_NAMES,
+  CHANGE_REQUEST_MCP_TOOL_NAMES,
   CHANGE_REQUEST_CHAT_WRITE_TOOL_NAMES,
   CHANGE_REQUEST_MANAGE_TOOL_NAMES,
   CHANGE_REQUEST_LAND_TOOL_NAME,
@@ -61,7 +63,7 @@ import { registerCurrentWorktreeTool } from './mcp-worktree-tools';
 import { registerCanvasTopicTools } from './mcp-canvas-topic-tools';
 import { CHANNEL_READ_ONLY_MCP_TOOL_NAMES, registerChannelMcpTools } from './channels/channel-mcp-tools';
 import type { WorkspaceToolDefinition } from './assistant/workspace-tool-definitions';
-import { isWorkflowChildDroneEntry } from './workflows/workflow-child-drone-metadata';
+import { isHiddenDroneEntry } from './hidden-drones';
 import { createHttpHubServices, type HubServices } from './application/hub-services';
 import {
   WORKFLOW_DRONE_DEFAULTED_TOOL_NAMES,
@@ -1158,7 +1160,7 @@ async function insertNewGroupsAtParentTop(
   const droneResponse = await requestDroneSummaries();
   const sidebarDrones = Array.isArray(droneResponse?.drones)
     ? droneResponse.drones
-        .filter((drone: any) => !isWorkflowChildDroneEntry(drone))
+        .filter((drone: any) => !isHiddenDroneEntry(drone))
         .map(droneSummary)
     : [];
   const saved = await updateUiPreferences((uiPreferences) => {
@@ -1818,7 +1820,7 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
       const limit = cleanPositiveInt(args.limit, 50, 200);
       let drones = Array.isArray(response?.drones)
         ? response.drones
-            .filter((drone: any) => !isWorkflowChildDroneEntry(drone))
+            .filter((drone: any) => !isHiddenDroneEntry(drone))
             .map(droneSummary)
         : [];
       if (repoPath !== null)
@@ -1846,7 +1848,7 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
       const response = await requestDroneSummaries();
       const droneCounts = new Map<string, number>();
       for (const raw of Array.isArray(response?.drones) ? response.drones : []) {
-        if (isWorkflowChildDroneEntry(raw)) continue;
+        if (isHiddenDroneEntry(raw)) continue;
         const repoPath = cleanString(raw?.repoPath);
         if (repoPath) droneCounts.set(repoPath, (droneCounts.get(repoPath) ?? 0) + 1);
       }
@@ -1924,7 +1926,7 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
       const response = await requestDroneSummaries();
       let drones = Array.isArray(response?.drones)
         ? response.drones
-            .filter((drone: any) => !isWorkflowChildDroneEntry(drone))
+            .filter((drone: any) => !isHiddenDroneEntry(drone))
             .map(droneSummary)
         : [];
       if (context.allowedDroneIds) {
@@ -4292,6 +4294,41 @@ function assertedDroneRefs(args: any): string[] {
   return [...new Set([...direct, ...arrays])];
 }
 
+/** Change request tools an agent started on a change request may use: every read, and comments on its own request. */
+const CHANGE_REQUEST_AGENT_READ_TOOLS = new Set<string>(CHANGE_REQUEST_PUBLIC_REVIEW_TOOL_NAMES);
+const CHANGE_REQUEST_AGENT_COMMENT_TOOLS = new Set<string>(CHANGE_REQUEST_COMMENT_TOOL_NAMES);
+
+/**
+ * Tools that message other chats or make new chats and drones. A change request's agents only
+ * report through comments, so they can't get a chat that may merge to act for them.
+ */
+const CHANGE_REQUEST_AGENT_REFUSED_TOOLS = new Set<string>([
+  'send_message',
+  'answer_questions',
+  'send_channel_message',
+  'add_channel_members',
+  'emit_custom_event',
+  'create_chat',
+  'clone_chat',
+  'create_drone',
+  'clone_drone',
+]);
+
+function authorizeChangeRequestAgentTool(name: string, requestNumber: number, tool: string, args: any): void {
+  if (CHANGE_REQUEST_AGENT_REFUSED_TOOLS.has(tool)) {
+    throw new Error(
+      `MCP principal ${name} is a change request agent: it reports through comments on change request #${requestNumber}, not ${tool}`,
+    );
+  }
+  if (!(CHANGE_REQUEST_MCP_TOOL_NAMES as readonly string[]).includes(tool)) return;
+  if (CHANGE_REQUEST_AGENT_READ_TOOLS.has(tool)) return;
+  if (CHANGE_REQUEST_AGENT_COMMENT_TOOLS.has(tool)) {
+    if (Number(args?.requestNumber) === requestNumber) return;
+    throw new Error(`MCP principal ${name} may only comment on change request #${requestNumber}`);
+  }
+  throw new Error(`MCP principal ${name} is a change request agent: it may read change requests and comment, not ${tool}`);
+}
+
 export function authorizeDroneHubMcpTool(
   context: DroneHubMcpServerContext,
   tool: string,
@@ -4310,6 +4347,9 @@ export function authorizeDroneHubMcpTool(
   }
   if (principal.kind === 'legacy' || principal.kind === 'host') return;
   if (principal.kind === 'chat') {
+    if (principal.changeRequestAgent) {
+      authorizeChangeRequestAgentTool(principal.name, principal.changeRequestAgent.requestNumber, tool, args);
+    }
     if (
       CHANGE_REQUEST_MANAGE_TOOL_NAMES.some((name) => name === tool) &&
       principal.accessScope.changeRequestCreate === false

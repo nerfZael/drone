@@ -516,6 +516,10 @@ export function createDroneProvisioningController(deps: DroneProvisioningControl
                 pendingLatest?.workflowChild && typeof pendingLatest.workflowChild === 'object'
                   ? pendingLatest.workflowChild
                   : null;
+              const changeRequestAgents =
+                pendingLatest?.changeRequestAgents && typeof pendingLatest.changeRequestAgents === 'object'
+                  ? pendingLatest.changeRequestAgents
+                  : null;
               const environment = pendingLatest?.environment ?? null;
               const d = { ...current };
               if (cloneFrom) {
@@ -537,6 +541,7 @@ export function createDroneProvisioningController(deps: DroneProvisioningControl
                 });
               }
               if (workflowChild) d.workflowChild = { ...workflowChild };
+              if (changeRequestAgents) d.changeRequestAgents = { ...changeRequestAgents };
               if (environment && typeof environment === 'object') {
                 d.environment = {
                   vars: normalizeEnvVarMap((environment as any)?.vars),

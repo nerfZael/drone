@@ -3,6 +3,10 @@ import path from 'node:path';
 
 import { guessImageMimeType, guessVideoMimeType } from '../filesystem-media';
 
+import {
+  ChangeRequestAgentCheckouts,
+  type ChangeRequestAgentCheckout,
+} from './agents/change-request-agent-checkout';
 import { ChangeRequestCapture } from './change-request-capture';
 import { ChangeRequestComments } from './change-request-comments';
 import {
@@ -144,6 +148,7 @@ export class ChangeRequestService {
   private readonly capture: ChangeRequestCapture;
   private readonly landing: ChangeRequestLandingService;
   private readonly reviewWorkspaceService: ChangeRequestReviewWorkspaceService;
+  private readonly agentCheckouts: ChangeRequestAgentCheckouts;
   private readonly comments: ChangeRequestComments;
   private readonly assessmentCache = new Map<string, { conflicted: boolean; conflictFiles: string[] }>();
   private readonly lineStatsCache = new Map<string, ChangeRequestLineStats | null>();
@@ -185,6 +190,13 @@ export class ChangeRequestService {
       destinations: this.destinations,
       storeFor: (record) => this.storeFor(record),
       buildRevision: (store, input) => this.capture.buildRevision(store, input),
+    });
+    this.agentCheckouts = new ChangeRequestAgentCheckouts({
+      runHostCommand: deps.runHostCommand,
+      checkouts: this.checkouts,
+      reviewStore: this.reviewStore,
+      destinations: this.destinations,
+      storeFor: (record) => this.storeFor(record),
     });
     this.lifecycle = deps.lifecycle ?? new ChangeRequestLifecycle({ repository: deps.repository, now: deps.now });
     this.comments = new ChangeRequestComments({
@@ -822,6 +834,30 @@ export class ChangeRequestService {
         record,
         revision: this.requiredRevision(record, input.revision),
         reviewerDroneRef: input.reviewerDroneRef,
+      }),
+    );
+  }
+
+  /** The stored request, without assessment; cheap enough to read on every agent start. */
+  record(requestNumber: unknown): ChangeRequestRecord {
+    return this.requiredRecord(requestNumber);
+  }
+
+  /** Puts the current revision's branches into an agent drone, plus a fresh worktree for one agent chat. */
+  async prepareAgentCheckout(input: {
+    requestNumber: unknown;
+    droneId: string;
+    drone: any;
+    worktreeName: string;
+  }): Promise<ChangeRequestAgentCheckout> {
+    const record = this.requiredOpenRecord(input.requestNumber);
+    return await this.withLock(record.id, () =>
+      this.agentCheckouts.prepare({
+        record,
+        revision: this.currentRevision(record),
+        droneId: input.droneId,
+        drone: input.drone,
+        worktreeName: input.worktreeName,
       }),
     );
   }

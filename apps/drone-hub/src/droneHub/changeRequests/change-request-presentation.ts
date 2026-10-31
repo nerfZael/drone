@@ -43,27 +43,50 @@ export function checkoutRefId(checkout: ChangeRequestCheckoutRef): string {
   return checkout.runtime === 'host' ? `host:${checkout.path}` : `drone:${checkout.droneId}:${checkout.path}`;
 }
 
-/** Short name of a checkout: the drone, or "host", plus the worktree folder when it isn't the main checkout. */
-export function checkoutShortLabel(checkout: ChangeRequestCheckoutRef, repoRoot?: string): string {
+/**
+ * Short name of a checkout: the drone, or "host", plus the worktree folder when it isn't the main checkout.
+ * Drones are known by id; `droneNames` gives the ones whose names the caller knows.
+ */
+export function checkoutShortLabel(
+  checkout: ChangeRequestCheckoutRef,
+  repoRoot?: string,
+  droneNames?: Readonly<Record<string, string>>,
+): string {
   const parts = checkout.path.split('/').filter(Boolean);
   const folder = parts[parts.length - 1] ?? checkout.path;
   if (checkout.runtime === 'host') return checkout.path === repoRoot ? 'host' : `host:${folder}`;
-  return folder === 'repo' ? checkout.droneId : `${checkout.droneId}:${folder}`;
+  const drone = droneNames?.[checkout.droneId] || checkout.droneId;
+  return folder === 'repo' ? drone : `${drone}:${folder}`;
 }
 
-export function locationLabel(location: ChangeRequestLocation, repoRoot?: string): string {
-  return location.kind === 'origin' ? 'origin' : checkoutShortLabel(location.checkout, repoRoot);
+/** The request's own drone by name, for checkout labels. */
+export function requestDroneNames(request: Pick<ChangeRequestView, 'droneId' | 'droneName'>): Record<string, string> {
+  return request.droneId && request.droneName ? { [request.droneId]: request.droneName } : {};
 }
 
-export function branchAtLocation(branch: string, location: ChangeRequestLocation, repoRoot?: string): string {
-  return `${branch} @ ${locationLabel(location, repoRoot)}`;
+export function locationLabel(
+  location: ChangeRequestLocation,
+  repoRoot?: string,
+  droneNames?: Readonly<Record<string, string>>,
+): string {
+  return location.kind === 'origin' ? 'origin' : checkoutShortLabel(location.checkout, repoRoot, droneNames);
+}
+
+export function branchAtLocation(
+  branch: string,
+  location: ChangeRequestLocation,
+  repoRoot?: string,
+  droneNames?: Readonly<Record<string, string>>,
+): string {
+  return `${branch} @ ${locationLabel(location, repoRoot, droneNames)}`;
 }
 
 /** "branch @ checkout → branch @ location" for list rows and headers. */
 export function changeRequestRouteLabel(request: ChangeRequestView): string {
-  const destination = branchAtLocation(request.destination.branch, request.destination.location, request.repoRoot);
+  const names = requestDroneNames(request);
+  const destination = branchAtLocation(request.destination.branch, request.destination.location, request.repoRoot, names);
   if (!request.source) return `→ ${destination}`;
-  return `${request.source.branch} @ ${checkoutShortLabel(request.source.checkout, request.repoRoot)} → ${destination}`;
+  return `${request.source.branch} @ ${checkoutShortLabel(request.source.checkout, request.repoRoot, names)} → ${destination}`;
 }
 
 export function landingSummary(landing: ChangeRequestLanding, repoRoot?: string): string {

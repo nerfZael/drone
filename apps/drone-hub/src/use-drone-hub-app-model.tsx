@@ -184,7 +184,7 @@ import { useVoiceClipboardRecorder } from './droneHub/app/use-voice-clipboard-re
 import { transcriptMessageId } from './droneHub/app/transcript-message-id';
 import { useWorkspaceNavigationActions } from './droneHub/app/use-workspace-navigation-actions';
 import { useWorkspaceActions } from './droneHub/app/use-workspace-actions';
-import { isWorkflowChildDrone } from './droneHub/workflows/workflow-drone-visibility';
+import { isHiddenDrone } from './droneHub/workflows/workflow-drone-visibility';
 import {
   loadDesktopNewDronePreferences,
   normalizeDesktopNewDronePreferences,
@@ -704,6 +704,11 @@ export function useDroneHubAppModel(): DroneHubAppModel {
   React.useEffect(() => {
     droneByIdRef.current = sidebarDisplayDroneById;
   }, [sidebarDisplayDroneById]);
+  // Selection also keeps hidden drones (workflow children, change request agents) that a link opened.
+  const selectableDroneById = React.useMemo(
+    () => ({ ...droneById, ...sidebarDisplayDroneById }),
+    [droneById, sidebarDisplayDroneById],
+  );
   React.useEffect(() => {
     setOptimisticDraftChatNamesByDrone((current) => {
       let changed = false;
@@ -1920,7 +1925,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     activeRepoPath,
     homeOpen,
     draftChat,
-    droneById: sidebarDisplayDroneById,
+    droneById: selectableDroneById,
     dronesReady: !dronesLoading && !dronesError,
     dronesFilteredByRepoIdSet,
     visibleDronesFilteredByRepo: sidebarDronesFilteredByRepo,
@@ -2071,7 +2076,8 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     [cloneDrone],
   );
 
-  const currentDrone = selectedDrone ? (sidebarDisplayDroneById[selectedDrone] ?? null) : null;
+  // Hidden drones (workflow children, change request agents) are never in the sidebar but can still be open.
+  const currentDrone = selectedDrone ? (sidebarDisplayDroneById[selectedDrone] ?? droneById[selectedDrone] ?? null) : null;
   const currentDroneId = currentDrone?.id ?? '';
   // The selected drone's File Explorer shows the workspaces added to it as roots below its own files, whichever of its
   // chats is open. Their files open in the drone's editor, beside its own.
@@ -4329,7 +4335,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
       if (
         !droneId ||
         (!sidebarSelectableDroneIdSet.has(droneId) &&
-          !isWorkflowChildDrone(droneByIdRef.current[droneId]))
+          !isHiddenDrone(droneById[droneId]))
       )
         return;
       const chatName = String(chatNameRaw ?? '').trim() || 'default';
@@ -4344,7 +4350,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
       keepFocusOnNextChatActivation();
       selectDroneChat(droneId, chatName);
     },
-    [selectDroneChat, selectedChat, selectedDrone, sidebarSelectableDroneIdSet],
+    [droneById, selectDroneChat, selectedChat, selectedDrone, sidebarSelectableDroneIdSet],
   );
   const assignCanvasDronesToOwner = React.useCallback(
     async (

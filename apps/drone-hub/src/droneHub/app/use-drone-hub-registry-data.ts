@@ -2,7 +2,7 @@ import React from 'react';
 import { dispatchUiPreferencesSnapshot } from './ui-preferences-sync-event';
 import { isUngroupedGroupName } from '../../domain';
 import type { DroneSummary, GroupSummary, RepoSummary } from '../types';
-import { isWorkflowChildDrone } from '../workflows/workflow-drone-visibility';
+import { isHiddenDrone } from '../workflows/workflow-drone-visibility';
 import { compareDronesByNewestFirst } from './helpers';
 import { fetchJson, usePoll } from './hooks';
 import { subscribeDesktopEvents } from './desktop-events';
@@ -128,6 +128,7 @@ function sameDroneSummary(left: DroneSummary, right: DroneSummary): boolean {
     sameOptionalText(left.workflowChild?.workflowId, right.workflowChild?.workflowId) &&
     sameOptionalText(left.workflowChild?.runId, right.workflowChild?.runId) &&
     sameOptionalText(left.workflowChild?.invocationId, right.workflowChild?.invocationId) &&
+    sameOptionalText(left.changeRequestAgents?.requestId, right.changeRequestAgents?.requestId) &&
     sameOptionalText(left.runtime, right.runtime) &&
     left.repoAttached === right.repoAttached &&
     left.repoPath === right.repoPath &&
@@ -474,7 +475,7 @@ export function useDroneHubRegistryData({
     return renamed;
   }, [optimisticChatRenames, optimisticallyDeletedDrones, polledDrones]);
   const drones = React.useMemo(
-    () => allDrones.filter((drone) => !isWorkflowChildDrone(drone)),
+    () => allDrones.filter((drone) => !isHiddenDrone(drone)),
     [allDrones],
   );
   const droneById = React.useMemo(() => {

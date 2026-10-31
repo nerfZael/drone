@@ -16,7 +16,7 @@ import {
   listRepositoryChangeRequests,
   listRepositoryCheckouts,
 } from './change-request-api';
-import { changeRequestRouteLabel } from './change-request-presentation';
+import { changeRequestRouteLabel, locationLabel, requestDroneNames } from './change-request-presentation';
 import {
   consumeRequestedChangeRequest,
   OPEN_CHANGE_REQUEST_EVENT,
@@ -95,40 +95,32 @@ export function DroneChangeRequestsDock({
         state: request.status,
         updatedAt: request.updatedAt,
         lineStats: request.lineStats,
-        metadata: (
-          <>
-            <span>{request.chatName}</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-mono" title={changeRequestRouteLabel(request)}>
-              {changeRequestRouteLabel(request)}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span>revision {request.revision}</span>
-          </>
-        ),
+        metadata: <ChangeRequestRowMetadata request={request} />,
         signals: (
           <>
             {request.conflicted ? (
-              <span className="text-9 text-[var(--red)]">Conflicts</span>
+              <SignalPill tone="danger">Conflicts</SignalPill>
             ) : request.stale ? (
-              <span className="text-9 text-[var(--muted-dim)]">Out of date</span>
+              <SignalPill tone="warning">Out of date</SignalPill>
             ) : null}
-            {!request.destinationExists && request.status === 'open' ? (
-              <span className="text-9 text-[var(--accent)]">New branch</span>
-            ) : null}
+            {!request.destinationExists && request.status === 'open' ? <SignalPill tone="accent">New branch</SignalPill> : null}
             {request.stackedOn !== null ? (
-              <span className="text-9 text-[var(--accent)]" title="Shows only the changes on top of that request's branch">
+              <SignalPill tone="accent" title="Shows only the changes on top of that request's branch">
                 Stacked on #{request.stackedOn}
-              </span>
+              </SignalPill>
             ) : null}
             {request.sourceAhead ? (
-              <span className="text-9 text-[var(--muted)]" title="The source branch has commits this request doesn't include yet">
+              <SignalPill tone="neutral" title="The source branch has commits this request doesn't include yet">
                 New commits
-              </span>
+              </SignalPill>
             ) : null}
-            {request.openThreadCount > 0 ? (
-              <span className="text-9 text-[var(--muted)]" title="Unresolved comment threads">
-                {request.openThreadCount} open {request.openThreadCount === 1 ? 'thread' : 'threads'}
+            {request.commentCount > 0 ? (
+              <span
+                className={`inline-flex items-center gap-1 text-9 tabular-nums ${request.openThreadCount > 0 ? 'text-[var(--fg-secondary)]' : 'text-[var(--muted-dim)]'}`}
+                title={`${request.commentCount} ${request.commentCount === 1 ? 'comment' : 'comments'}, ${request.openThreadCount} open ${request.openThreadCount === 1 ? 'thread' : 'threads'}`}
+              >
+                <CommentIcon />
+                {request.commentCount}
               </span>
             ) : null}
           </>
@@ -432,4 +424,71 @@ function NewRequestIcon() {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Who opened the request and where it goes: "author2 · feature → main". */
+function ChangeRequestRowMetadata({ request }: { request: ChangeRequestView }) {
+  const names = requestDroneNames(request);
+  const destination = locationLabel(request.destination.location, request.repoRoot, names);
+  return (
+    <>
+      <span className="truncate" title={`Created by ${request.droneName} / ${request.chatName}`}>
+        {request.droneName}
+      </span>
+      <span className="flex min-w-0 items-center gap-1" title={changeRequestRouteLabel(request)}>
+        {request.source ? (
+          <>
+            <BranchChip branch={request.source.branch} />
+            <span aria-hidden="true" className="text-[var(--muted-dim)]">→</span>
+          </>
+        ) : null}
+        <BranchChip branch={request.destination.branch} />
+        {destination !== 'origin' ? <span className="truncate text-[var(--muted-dim)]">@ {destination}</span> : null}
+      </span>
+      {request.revision > 1 ? <span className="text-[var(--muted-dim)]">revision {request.revision}</span> : null}
+    </>
+  );
+}
+
+function BranchChip({ branch }: { branch: string }) {
+  return (
+    <span className="max-w-[14rem] truncate rounded-[var(--radius-small)] bg-[var(--surface-strong)] px-1.5 py-px font-mono text-9 text-[var(--fg-secondary)]">
+      {branch}
+    </span>
+  );
+}
+
+function SignalPill({
+  tone,
+  title,
+  children,
+}: {
+  tone: 'danger' | 'warning' | 'accent' | 'neutral';
+  title?: string;
+  children: React.ReactNode;
+}) {
+  const classes = {
+    danger: 'border-[var(--red-border)] bg-[var(--red-subtle)] text-[var(--red)]',
+    warning: 'border-[var(--yellow-border)] bg-[var(--yellow-subtle)] text-[var(--yellow)]',
+    accent: 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent)]',
+    neutral: 'border-[var(--border-subtle)] bg-[var(--surface-soft)] text-[var(--muted)]',
+  }[tone];
+  return (
+    <span className={`whitespace-nowrap rounded-full border px-1.5 text-9 leading-4 ${classes}`} title={title}>
+      {children}
+    </span>
+  );
+}
+
+function CommentIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className="h-3 w-3" aria-hidden="true">
+      <path
+        d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H8l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
 }

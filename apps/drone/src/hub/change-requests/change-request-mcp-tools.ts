@@ -585,7 +585,10 @@ function changeRequestActor(context: ChangeRequestMcpContext) {
     return {
       kind: 'chat' as const,
       id: principal.chatId,
-      label: `${principal.droneId}/${principal.chatName}`,
+      // A change request's own agents go by their chat name; their drone is hidden and short-lived.
+      label: principal.changeRequestAgent
+        ? principal.chatName
+        : `${principal.chatName} · ${principal.droneName ?? principal.droneId}`,
     };
   }
   return {

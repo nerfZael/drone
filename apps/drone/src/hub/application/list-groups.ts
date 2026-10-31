@@ -1,6 +1,6 @@
 import { loadDroneSummaryRegistry } from '../drone-summary-registry';
 import { listCanonicalGroups } from '../groups-repositories';
-import { isWorkflowChildDroneEntry } from '../workflows/workflow-child-drone-metadata';
+import { isHiddenDroneEntry } from '../hidden-drones';
 import { isUngroupedGroupName } from './group-name';
 
 export type GroupSummary = {
@@ -30,7 +30,7 @@ export async function listGroups(repoPath?: string): Promise<{
   const counts = new Map<string, { drones: number; pending: number }>();
   const count = (entries: any, kind: 'drones' | 'pending') => {
     for (const drone of Object.values(entries ?? {}) as any[]) {
-      if (isWorkflowChildDroneEntry(drone)) continue;
+      if (isHiddenDroneEntry(drone)) continue;
       const group = String(drone?.group ?? '').trim();
       if (!group || isUngroupedGroupName(group)) continue;
       const droneRepoPath = String(drone?.repoPath ?? '').trim();

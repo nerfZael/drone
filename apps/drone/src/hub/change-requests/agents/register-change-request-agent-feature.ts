@@ -1,0 +1,109 @@
+import { getHubDatabase } from '../../../host/hub-database';
+import type { HubRouter } from '../../hub-router';
+import { changeRequestRouter } from '../../routes/change-request-routes';
+import { ChangeRequestError } from '../change-request-error';
+import type { ChangeRequestDomainEvent } from '../change-request-events';
+import {
+  ChangeRequestAgentService,
+  type ChangeRequestAgentServiceDependencies,
+} from './change-request-agent-service';
+import { ChangeRequestAgentStore } from './change-request-agent-store';
+
+export type RegisterChangeRequestAgentFeatureDependencies = Omit<
+  ChangeRequestAgentServiceDependencies,
+  'store' | 'changeRequests'
+> & {
+  changeRequests: ChangeRequestAgentServiceDependencies['changeRequests'] | null;
+  /** Subscribes to change request events; returns the unsubscribe. */
+  subscribeToChanges: ((observer: (event: ChangeRequestDomainEvent) => void) => () => void) | null;
+};
+
+export type RegisteredChangeRequestAgentFeature = {
+  stop: () => Promise<void>;
+};
+
+const SWEEP_DELAY_MS = 60_000;
+
+/** Settings → Change requests agents, their runs on a request, and their containers' cleanup. */
+export function registerChangeRequestAgentFeature(
+  apiRouter: HubRouter,
+  dependencies: RegisterChangeRequestAgentFeatureDependencies,
+): RegisteredChangeRequestAgentFeature {
+  const database = getHubDatabase();
+  const changeRequests = dependencies.changeRequests;
+  const service =
+    database && changeRequests
+      ? new ChangeRequestAgentService({
+          ...dependencies,
+          changeRequests,
+          store: new ChangeRequestAgentStore(database, dependencies.now),
+        })
+      : null;
+  const required = () => {
+    if (!service) {
+      throw new ChangeRequestError(
+        'Change request agents are unavailable because the Hub database is unavailable.',
+        503,
+      );
+    }
+    return service;
+  };
+  const route = changeRequestRouter(apiRouter);
+
+  route.get('/api/change-request-agents', async ({ json }) => {
+    json(200, { ok: true, agents: required().listDefinitions() });
+  });
+  route.post('/api/change-request-agents', async ({ readJson, json }) => {
+    json(201, { ok: true, agent: await required().createDefinition(await readJson()) });
+  });
+  route.patch('/api/change-request-agents/:agentId', async ({ params, readJson, json }) => {
+    json(200, { ok: true, agent: await required().updateDefinition(params.agentId, await readJson()) });
+  });
+  route.delete('/api/change-request-agents/:agentId', async ({ params, json }) => {
+    await required().deleteDefinition(params.agentId);
+    json(200, { ok: true });
+  });
+  route.get('/api/change-requests/:requestNumber/agent-runs', async ({ params, json }) => {
+    json(200, { ok: true, runs: await required().listRuns(requestNumber(params.requestNumber)) });
+  });
+  route.post('/api/change-requests/:requestNumber/agent-runs', async ({ params, readJson, json }) => {
+    const body = await readJson<Record<string, unknown>>();
+    const run = await required().start(requestNumber(params.requestNumber), String(body?.agentId ?? ''));
+    json(202, { ok: true, run });
+  });
+
+  if (!service) return { stop: async () => {} };
+
+  const unsubscribe = dependencies.subscribeToChanges?.((event) => {
+    if (event.eventType !== 'change_request.merged' && event.eventType !== 'change_request.closed') return;
+    void service.requestCompleted(event.requestNumber).catch((error: unknown) => {
+      dependencies.log('warn', 'change request agent cleanup failed', {
+        requestNumber: event.requestNumber,
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+  });
+  // After start-up settles: requests may have completed while the Hub was down.
+  const sweepTimer = setTimeout(() => {
+    void service.sweep().catch((error: unknown) => {
+      dependencies.log('warn', 'change request agent sweep failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+  }, SWEEP_DELAY_MS);
+  sweepTimer.unref?.();
+
+  return {
+    stop: async () => {
+      clearTimeout(sweepTimer);
+      unsubscribe?.();
+      await service.stop();
+    },
+  };
+}
+
+function requestNumber(value: string): number {
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number <= 0) throw new ChangeRequestError('invalid change request number');
+  return number;
+}

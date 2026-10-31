@@ -23,6 +23,8 @@ import {
 } from '../changes/DroneChangesDock';
 import { requestJson } from '../http';
 import { RequestOverview } from '../requests/RequestOverview';
+import { InlineMarkdown } from '../requests/request-text';
+import { ChangeRequestAgentsSection } from './ChangeRequestAgentsSection';
 import { ChangeRequestGithubMirrorPanel } from './ChangeRequestGithubMirrorPanel';
 import { ChangeRequestLandPanel } from './ChangeRequestLandPanel';
 import { requestOpenChangeRequest } from './change-request-navigation';
@@ -51,6 +53,7 @@ import {
   changeRequestStatusLabel,
   checkoutRefId,
   checkoutShortLabel,
+  requestDroneNames,
   landingSummary,
   revisionOriginLabel,
   relativeChangeRequestTime,
@@ -405,7 +408,7 @@ export function ChangeRequestDetail({
         >
           <span className="flex min-w-0 items-baseline gap-2">
             <span className="truncate text-[16px] font-[var(--weight-bold)] text-[var(--fg)] group-hover:text-[var(--accent)]">
-              {request.title || 'Untitled change request'}
+              {request.title ? <InlineMarkdown text={request.title} /> : 'Untitled change request'}
             </span>
             <span className="shrink-0 font-mono text-10 font-[var(--weight-normal)] text-[var(--muted-dim)]">
               #{request.number}
@@ -691,7 +694,7 @@ export function ChangeRequestDetail({
       {request.conflicted ? (
         <UiPanelStatusStrip tone="danger">
           This request conflicts with{' '}
-          {branchAtLocation(request.destination.branch, request.destination.location, request.repoRoot)}
+          {branchAtLocation(request.destination.branch, request.destination.location, request.repoRoot, requestDroneNames(request))}
           {request.conflictFiles.length ? `: ${request.conflictFiles.join(', ')}` : '.'}
         </UiPanelStatusStrip>
       ) : null}
@@ -987,13 +990,13 @@ function ChangeRequestOverview({
         {
           label: 'Source',
           value: request.source
-            ? `${request.source.branch} @ ${checkoutShortLabel(request.source.checkout, request.repoRoot)}`
+            ? `${request.source.branch} @ ${checkoutShortLabel(request.source.checkout, request.repoRoot, requestDroneNames(request))}`
             : 'None (revert)',
           mono: true,
         },
         {
           label: 'Destination',
-          value: `${branchAtLocation(request.destination.branch, request.destination.location, request.repoRoot)}${
+          value: `${branchAtLocation(request.destination.branch, request.destination.location, request.repoRoot, requestDroneNames(request))}${
             request.destination.createFrom && !request.destinationExists
               ? ` (new, from ${request.destination.createFrom})`
               : ''
@@ -1013,6 +1016,7 @@ function ChangeRequestOverview({
         { label: 'Updated', value: formatDetailTime(request.updatedAt) },
       ]}
     >
+      <ChangeRequestAgentsSection request={request} />
       <section className="mt-6">
         <h3 className="text-10 font-[var(--weight-semibold)] text-[var(--muted)]">
           Conversation

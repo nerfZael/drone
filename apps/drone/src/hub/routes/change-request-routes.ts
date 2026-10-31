@@ -411,7 +411,8 @@ export function registerChangeRequestRoutes(
   });
 }
 
-function changeRequestRouter(apiRouter: HubRouter) {
+/** Routes whose ChangeRequestErrors become JSON errors with their status and code. */
+export function changeRequestRouter(apiRouter: HubRouter) {
   const wrap =
     (handler: HubRouteHandler): HubRouteHandler =>
     async (context) => {
@@ -431,6 +432,7 @@ function changeRequestRouter(apiRouter: HubRouter) {
     get: (path: string, handler: HubRouteHandler) => apiRouter.get(path, wrap(handler)),
     patch: (path: string, handler: HubRouteHandler) => apiRouter.patch(path, wrap(handler)),
     post: (path: string, handler: HubRouteHandler) => apiRouter.post(path, wrap(handler)),
+    delete: (path: string, handler: HubRouteHandler) => apiRouter.delete(path, wrap(handler)),
   };
 }
 

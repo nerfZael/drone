@@ -1,9 +1,16 @@
 import React from 'react';
-import type { ChangeRequestComment, ChangeRequestThreadView } from '@drone/hub-model/change-requests';
+import type {
+  ChangeRequestActor,
+  ChangeRequestComment,
+  ChangeRequestThreadView,
+} from '@drone/hub-model/change-requests';
 
 import { useAppConfirmDialog } from '../../ui/AppConfirmDialog';
 import { UiToolbarButton } from '../../ui/components';
-import { MarkdownMessage } from '../chat/MarkdownMessage';
+import { chatLocationForId } from '../app/chat-identity';
+import { requestOpenDroneChat } from '../app/open-drone-chat-request';
+import { CollapsibleMarkdown } from '../chat/CollapsibleMarkdown';
+import { plainMarkdownPreview } from '../requests/request-text';
 import {
   addChangeRequestComment,
   changeRequestImageResolver,
@@ -97,17 +104,84 @@ export function CommentComposer({
         className="w-full resize-y rounded-[var(--radius-medium)] border border-[var(--field-border)] bg-[var(--field-bg)] px-2.5 py-2 text-11 text-[var(--field-fg)] focus:border-[var(--accent-muted)] focus:outline-none"
       />
       <div className="flex items-center gap-1.5">
-        <UiToolbarButton size="xsmall" tone="accent" active loading={busy} disabled={!body.trim()} onClick={() => void submit()}>
-          {submitLabel}
-        </UiToolbarButton>
+        {error ? <span className="min-w-0 truncate text-10 text-[var(--red)]">{error}</span> : null}
+        <span className="ml-auto hidden text-9 text-[var(--muted-dim)] sm:inline">Ctrl+Enter to send</span>
         {onCancel ? (
           <UiToolbarButton size="xsmall" disabled={busy} onClick={onCancel}>
             Cancel
           </UiToolbarButton>
         ) : null}
-        {error ? <span className="text-10 text-[var(--red)]">{error}</span> : null}
+        <UiToolbarButton size="xsmall" tone="accent" active loading={busy} disabled={!body.trim()} onClick={() => void submit()}>
+          {submitLabel}
+        </UiToolbarButton>
       </div>
     </div>
+  );
+}
+
+/** Thread cards are solid so a collapsed comment can fade into them. */
+const THREAD_BACKGROUND = 'color-mix(in srgb, var(--fg) 3%, var(--bg))';
+const UUID_LABEL = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\//i;
+
+/**
+ * Who wrote a comment. A chat's name opens that chat, and its drone with it, even a change
+ * request's hidden agent drone; once the chat is gone it is only a name.
+ */
+export function CommentAuthor({ author }: { author: ChangeRequestActor }) {
+  const location = author.kind === 'chat' ? chatLocationForId(author.id) : null;
+  const label = authorLabel(author, location);
+  return (
+    <span className="flex min-w-0 items-center gap-1.5">
+      {location ? (
+        <button
+          type="button"
+          className="min-w-0 truncate font-[var(--weight-semibold)] text-[var(--fg)] hover:text-[var(--accent)] hover:underline"
+          title={`Open ${label}`}
+          onClick={() => requestOpenDroneChat(location.droneId, location.chatName)}
+        >
+          {label}
+        </button>
+      ) : (
+        <span className="min-w-0 truncate font-[var(--weight-semibold)] text-[var(--fg)]" title={author.label}>
+          {label}
+        </span>
+      )}
+      {author.kind === 'chat' ? (
+        <span className="shrink-0 rounded-full border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-1.5 text-9 leading-4 text-[var(--accent)]">
+          Agent
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+/** Older comments were labelled "<drone id>/<chat>": show the chat's current name, else the name it had. */
+function authorLabel(author: ChangeRequestActor, location = author.kind === 'chat' ? chatLocationForId(author.id) : null) {
+  if (!UUID_LABEL.test(author.label)) return author.label;
+  return location?.chatName ?? author.label.replace(UUID_LABEL, '');
+}
+
+function AuthorAvatar({ author }: { author: ChangeRequestActor }) {
+  if (author.kind === 'chat') {
+    return (
+      <span
+        aria-hidden="true"
+        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent)]"
+      >
+        <svg viewBox="0 0 16 16" fill="none" className="h-3.5 w-3.5">
+          <rect x="3" y="5" width="10" height="8" rx="2" stroke="currentColor" strokeWidth="1.3" />
+          <path d="M8 2.5V5M6 9h.01M10 9h.01" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+        </svg>
+      </span>
+    );
+  }
+  return (
+    <span
+      aria-hidden="true"
+      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-strong)] text-9 font-[var(--weight-semibold)] uppercase text-[var(--fg-secondary)]"
+    >
+      {author.label.trim().charAt(0) || '?'}
+    </span>
   );
 }
 
@@ -132,58 +206,68 @@ function CommentItem({
   // The Hub UI writes as the user; only those comments are editable here.
   const own = comment.author.kind === 'user' && comment.author.id === null && !comment.deleted;
   return (
-    <div className="grid gap-1">
-      <div className="flex min-w-0 items-baseline gap-2 text-10">
-        <span className="font-[var(--weight-semibold)] text-[var(--fg-secondary)]">{comment.author.label}</span>
-        <span className="text-[var(--muted-dim)]" title={comment.createdAt}>
-          {relativeChangeRequestTime(comment.createdAt)}
-          {comment.editedAt ? ' · edited' : ''}
-        </span>
-        {own && !editing ? (
-          <span className="ml-auto flex gap-1">
-            <button type="button" className="text-[var(--muted)] hover:text-[var(--fg-secondary)]" onClick={() => setEditing(true)}>
-              Edit
-            </button>
-            <button
-              type="button"
-              className="text-[var(--muted)] hover:text-[var(--red)]"
-              onClick={async () => {
-                if (
-                  !(await confirm({
-                    title: 'Delete comment?',
-                    message: 'Delete this comment? Replies to it stay.',
-                    confirmLabel: 'Delete',
-                    destructive: true,
-                  }))
-                )
-                  return;
-                await editChangeRequestComment(requestNumber, comment.id, { deleted: true });
-                onChanged();
-              }}
-            >
-              Delete
-            </button>
+    <div className="flex min-w-0 gap-2.5">
+      <AuthorAvatar author={comment.author} />
+      <div className="grid min-w-0 flex-1 gap-1">
+        <div className="flex min-h-6 min-w-0 items-center gap-2 text-10">
+          <CommentAuthor author={comment.author} />
+          <span className="shrink-0 text-[var(--muted-dim)]" title={comment.createdAt}>
+            {relativeChangeRequestTime(comment.createdAt)}
+            {comment.editedAt ? ' · edited' : ''}
           </span>
-        ) : null}
+          {own && !editing ? (
+            <span className="ml-auto flex shrink-0 gap-2">
+              <button type="button" className="text-[var(--muted)] hover:text-[var(--fg-secondary)]" onClick={() => setEditing(true)}>
+                Edit
+              </button>
+              <button
+                type="button"
+                className="text-[var(--muted)] hover:text-[var(--red)]"
+                onClick={async () => {
+                  if (
+                    !(await confirm({
+                      title: 'Delete comment?',
+                      message: 'Delete this comment? Replies to it stay.',
+                      confirmLabel: 'Delete',
+                      destructive: true,
+                    }))
+                  )
+                    return;
+                  await editChangeRequestComment(requestNumber, comment.id, { deleted: true });
+                  onChanged();
+                }}
+              >
+                Delete
+              </button>
+            </span>
+          ) : null}
+        </div>
+        {comment.deleted ? (
+          <div className="text-11 italic text-[var(--muted)]">Comment deleted.</div>
+        ) : editing ? (
+          <CommentComposer
+            autoFocus
+            placeholder="Edit comment"
+            submitLabel="Save"
+            initialBody={comment.body}
+            onCancel={() => setEditing(false)}
+            onSubmit={async (body) => {
+              await editChangeRequestComment(requestNumber, comment.id, { body });
+              setEditing(false);
+              onChanged();
+            }}
+          />
+        ) : (
+          <CollapsibleMarkdown
+            text={comment.body}
+            className="dh-markdown text-11"
+            fadeTo={THREAD_BACKGROUND}
+            maxHeightPx={280}
+            collapseAfterLines={18}
+            resolveImageSrc={resolveImageSrc}
+          />
+        )}
       </div>
-      {comment.deleted ? (
-        <div className="text-11 italic text-[var(--muted)]">Comment deleted.</div>
-      ) : editing ? (
-        <CommentComposer
-          autoFocus
-          placeholder="Edit comment"
-          submitLabel="Save"
-          initialBody={comment.body}
-          onCancel={() => setEditing(false)}
-          onSubmit={async (body) => {
-            await editChangeRequestComment(requestNumber, comment.id, { body });
-            setEditing(false);
-            onChanged();
-          }}
-        />
-      ) : (
-        <MarkdownMessage text={comment.body} className="dh-markdown text-11" resolveImageSrc={resolveImageSrc} />
-      )}
     </div>
   );
 }
@@ -208,53 +292,55 @@ export function CommentThread({
   const [replying, setReplying] = React.useState(false);
   const location = threadLocationLabel(thread);
   const first = thread.comments[0];
+  const hasHeader = (showLocation && location) || outdated || thread.resolved || !expanded;
   return (
     <div
-      className={`grid gap-2 rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--surface-softest)] p-2.5 ${
-        thread.resolved || outdated ? 'opacity-90' : ''
-      }`}
+      className="overflow-hidden rounded-[var(--radius-large)] border border-[var(--border-subtle)]"
+      style={{ background: THREAD_BACKGROUND }}
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-10">
-        {showLocation && location ? (
-          <button
-            type="button"
-            className="min-w-0 truncate font-mono text-[var(--link)] hover:text-[var(--link-hover)]"
-            title={location}
-            onClick={() => onOpenLocation?.(thread)}
-          >
-            {location}
-          </button>
-        ) : null}
-        {outdated ? (
-          <span className="rounded-full bg-[var(--yellow-subtle)] px-1.5 py-0.5 text-9 text-[var(--yellow)]">
-            Outdated · revision {thread.revision}
-          </span>
-        ) : null}
-        {thread.resolved ? (
-          <span className="rounded-full bg-[var(--green-subtle)] px-1.5 py-0.5 text-9 text-[var(--green)]">
-            Resolved{thread.resolvedBy ? ` by ${thread.resolvedBy.label}` : ''}
-          </span>
-        ) : null}
-        {!expanded && first ? (
-          <button
-            type="button"
-            className="min-w-0 flex-1 truncate text-left text-[var(--muted)] hover:text-[var(--fg-secondary)]"
-            onClick={() => setExpanded(true)}
-          >
-            {first.author.label}: {first.deleted ? 'Comment deleted.' : first.body.split('\n')[0]}
-            {thread.comments.length > 1 ? ` (+${thread.comments.length - 1})` : ''}
-          </button>
-        ) : (
-          <span className="flex-1" />
-        )}
-        {expanded && (thread.resolved || outdated) ? (
-          <button type="button" className="text-[var(--muted)] hover:text-[var(--fg-secondary)]" onClick={() => setExpanded(false)}>
-            Collapse
-          </button>
-        ) : null}
-      </div>
+      {hasHeader ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-b border-[var(--border-subtle)] px-3 py-1.5 text-10">
+          {showLocation && location ? (
+            <button
+              type="button"
+              className="min-w-0 truncate rounded-[var(--radius-small)] bg-[var(--surface-strong)] px-1.5 py-0.5 font-mono text-9 text-[var(--link)] hover:text-[var(--link-hover)]"
+              title={location}
+              onClick={() => onOpenLocation?.(thread)}
+            >
+              {location}
+            </button>
+          ) : null}
+          {outdated ? (
+            <span className="rounded-full bg-[var(--yellow-subtle)] px-1.5 py-0.5 text-9 text-[var(--yellow)]">
+              Outdated · revision {thread.revision}
+            </span>
+          ) : null}
+          {thread.resolved ? (
+            <span className="rounded-full bg-[var(--green-subtle)] px-1.5 py-0.5 text-9 text-[var(--green)]">
+              Resolved{thread.resolvedBy ? ` by ${authorLabel(thread.resolvedBy)}` : ''}
+            </span>
+          ) : null}
+          {!expanded && first ? (
+            <button
+              type="button"
+              className="min-w-0 flex-1 truncate text-left text-[var(--muted)] hover:text-[var(--fg-secondary)]"
+              onClick={() => setExpanded(true)}
+            >
+              {authorLabel(first.author)}: {first.deleted ? 'Comment deleted.' : plainMarkdownPreview(first.body)}
+              {thread.comments.length > 1 ? ` (+${thread.comments.length - 1})` : ''}
+            </button>
+          ) : (
+            <span className="flex-1" />
+          )}
+          {expanded && (thread.resolved || outdated) ? (
+            <button type="button" className="text-[var(--muted)] hover:text-[var(--fg-secondary)]" onClick={() => setExpanded(false)}>
+              Collapse
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {expanded ? (
-        <>
+        <div className="grid gap-3 px-3 py-2.5">
           {outdated && thread.anchor.kind === 'lines' ? (
             <pre className="m-0 max-h-40 overflow-auto rounded bg-[var(--surface-inset)] px-2 py-1.5 font-mono text-10 text-[var(--muted)]">
               {thread.anchor.excerpt}
@@ -270,19 +356,21 @@ export function CommentThread({
             />
           ))}
           {replying ? (
-            <CommentComposer
-              autoFocus
-              placeholder="Reply"
-              submitLabel="Reply"
-              onCancel={() => setReplying(false)}
-              onSubmit={async (body) => {
-                await addChangeRequestComment(thread.requestNumber, { body, replyTo: thread.threadId });
-                setReplying(false);
-                onChanged();
-              }}
-            />
+            <div className="pl-8">
+              <CommentComposer
+                autoFocus
+                placeholder="Reply"
+                submitLabel="Reply"
+                onCancel={() => setReplying(false)}
+                onSubmit={async (body) => {
+                  await addChangeRequestComment(thread.requestNumber, { body, replyTo: thread.threadId });
+                  setReplying(false);
+                  onChanged();
+                }}
+              />
+            </div>
           ) : (
-            <div className="flex gap-1.5">
+            <div className="flex gap-1 pl-7">
               <UiToolbarButton size="xsmall" onClick={() => setReplying(true)}>
                 Reply
               </UiToolbarButton>
@@ -297,7 +385,7 @@ export function CommentThread({
               </UiToolbarButton>
             </div>
           )}
-        </>
+        </div>
       ) : null}
     </div>
   );

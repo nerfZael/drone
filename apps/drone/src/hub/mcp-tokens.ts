@@ -40,6 +40,10 @@ export type McpTokenIdentity =
       chatId: string;
       accessScope: McpChatAccessScope;
       selectedDroneRefs: string[];
+      /** The drone's display name, for labels people read. */
+      droneName?: string;
+      /** Set for agent chats started on a change request: they may only read and comment. */
+      changeRequestAgent?: { requestNumber: number };
     };
 
 const TOKEN_PREFIX = 'dhmcp';
@@ -448,6 +452,8 @@ function chatMcpIdentity(
     const name = normalizeOptionalString(droneName(id));
     return name && name !== id ? [id, name] : [id];
   });
+  const displayDroneName = normalizeOptionalString(droneName(droneId));
+  const changeRequestAgentNumber = Number(chat?.changeRequestAgent?.requestNumber);
   return {
     kind: 'chat',
     tokenId: `chat:${chatId}`,
@@ -457,6 +463,10 @@ function chatMcpIdentity(
     chatId,
     accessScope,
     selectedDroneRefs,
+    ...(displayDroneName ? { droneName: displayDroneName } : {}),
+    ...(Number.isSafeInteger(changeRequestAgentNumber) && changeRequestAgentNumber > 0
+      ? { changeRequestAgent: { requestNumber: changeRequestAgentNumber } }
+      : {}),
   };
 }
 

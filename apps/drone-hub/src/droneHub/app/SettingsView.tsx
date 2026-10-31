@@ -19,6 +19,7 @@ import { SystemLogsSettingsTab } from './SystemLogsSettingsTab';
 import { TrashBehaviorSettingsTab } from './TrashBehaviorSettingsTab';
 import { TrashSettingsTab } from './TrashSettingsTab';
 import { WorkspacesSettingsTab } from '../workspaces/WorkspacesSettingsTab';
+import { ChangeRequestAgentsSettingsTab } from '../changeRequests/ChangeRequestAgentsSettingsTab';
 import { NextActionsSettingsTab } from './NextActionsSettingsTab';
 import { useNextActionsSettingsDraft } from './use-next-actions-settings';
 import { ChatAsksSettingsTab } from './ChatAsksSettingsTab';
@@ -281,6 +282,7 @@ export function SettingsView({
     if (activeTab === 'next-actions') return <NextActionsSettingsTab settings={nextActions} />;
     if (activeTab === 'asks') return <ChatAsksSettingsTab settings={chatAsks} />;
     if (activeTab === 'workspaces') return <WorkspacesSettingsTab />;
+    if (activeTab === 'change-requests') return <ChangeRequestAgentsSettingsTab />;
     if (activeTab === 'recordings') return <RecordingsSettingsTab />;
     if (activeTab === 'devices') return <DeviceMeshSettingsTab requestJson={requestJson} />;
     if (activeTab === 'sync') return <SyncSettingsTab syncSets={syncSets} />;

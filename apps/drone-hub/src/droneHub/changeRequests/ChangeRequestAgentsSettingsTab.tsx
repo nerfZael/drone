@@ -1,0 +1,222 @@
+import React from 'react';
+import {
+  CHANGE_REQUEST_AGENT_KINDS,
+  type ChangeRequestAgentDefinition,
+} from '@drone/hub-model/change-requests';
+
+import { UiBadge, UiButton, UiField, UiInput, UiMenuSelect, UiTextarea } from '../../ui/components';
+import { confirmDialog } from '../../ui/AppConfirmDialog';
+import { SettingsSection } from '../app/SettingsSurface';
+import {
+  createChangeRequestAgent,
+  deleteChangeRequestAgent,
+  listChangeRequestAgents,
+  updateChangeRequestAgent,
+  type ChangeRequestAgentInput,
+} from './change-request-agents-api';
+
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const EMPTY_AGENT: ChangeRequestAgentInput = { name: '', initialMessage: '', agentId: 'claude', model: null };
+
+export function agentKindLabel(agentId: string): string {
+  return CHANGE_REQUEST_AGENT_KINDS.find((kind) => kind.id === agentId)?.label ?? agentId;
+}
+
+/** Settings → Change requests: agents you can start on any change request. */
+export function ChangeRequestAgentsSettingsTab() {
+  const [agents, setAgents] = React.useState<ChangeRequestAgentDefinition[] | null>(null);
+  const [error, setError] = React.useState('');
+  const [editingId, setEditingId] = React.useState<string | 'new' | null>(null);
+
+  const refresh = React.useCallback(async () => {
+    try {
+      setAgents(await listChangeRequestAgents());
+      setError('');
+    } catch (cause) {
+      setError(errorText(cause));
+    }
+  }, []);
+  React.useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const remove = async (agent: ChangeRequestAgentDefinition) => {
+    const confirmed = await confirmDialog({
+      title: `Delete “${agent.name}”?`,
+      message: 'It disappears from change requests. Chats it already started stay until their request completes.',
+      confirmLabel: 'Delete agent',
+      destructive: true,
+    });
+    if (!confirmed) return;
+    try {
+      await deleteChangeRequestAgent(agent.id);
+      await refresh();
+    } catch (cause) {
+      setError(errorText(cause));
+    }
+  };
+
+  return (
+    <SettingsSection
+      title="Agents"
+      description="Agents you can start on any change request from its page. All agents of one request run as chats in one container, which is not shown in the sidebar and is deleted when the request is merged or closed. Each starts in its own worktree with the request's destination, source and merged result as branches. They can read the request and comment on it, but not change, land or close it, message other chats, or create chats and drones."
+      actions={
+        editingId === null ? (
+          <UiButton size="small" variant="primary" onClick={() => setEditingId('new')}>
+            Add agent
+          </UiButton>
+        ) : null
+      }
+    >
+      {error ? <p role="alert" className="text-sm text-[var(--red)]">{error}</p> : null}
+      {editingId === 'new' ? (
+        <AgentForm
+          initial={EMPTY_AGENT}
+          submitLabel="Add agent"
+          onCancel={() => setEditingId(null)}
+          onSubmit={async (input) => {
+            await createChangeRequestAgent(input);
+            setEditingId(null);
+            await refresh();
+          }}
+        />
+      ) : null}
+      {agents === null ? (
+        <p role="status" className="text-sm text-[var(--muted)]">Loading agents…</p>
+      ) : agents.length === 0 && editingId !== 'new' ? (
+        <p className="text-sm text-[var(--muted)]">No agents yet.</p>
+      ) : (
+        <ul className="flex flex-col divide-y divide-[var(--border-subtle)]">
+          {agents.map((agent) =>
+            editingId === agent.id ? (
+              <li key={agent.id} className="py-2.5">
+                <AgentForm
+                  initial={agent}
+                  submitLabel="Save"
+                  onCancel={() => setEditingId(null)}
+                  onSubmit={async (input) => {
+                    await updateChangeRequestAgent(agent.id, input);
+                    setEditingId(null);
+                    await refresh();
+                  }}
+                />
+              </li>
+            ) : (
+              <li key={agent.id} className="flex items-start gap-3 py-2.5" data-change-request-agent={agent.id}>
+                <div className="min-w-0 flex-1">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="truncate text-sm text-[var(--fg)]">{agent.name}</span>
+                    <UiBadge tone="neutral">{agentKindLabel(agent.agentId)}</UiBadge>
+                    {agent.model ? <span className="truncate font-mono text-xs text-[var(--muted)]">{agent.model}</span> : null}
+                  </div>
+                  <p className="mt-0.5 line-clamp-2 whitespace-pre-wrap text-xs text-[var(--muted)]">{agent.initialMessage}</p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <UiButton size="small" disabled={editingId !== null} onClick={() => setEditingId(agent.id)}>
+                    Edit
+                  </UiButton>
+                  <UiButton size="small" disabled={editingId !== null} onClick={() => void remove(agent)}>
+                    Delete
+                  </UiButton>
+                </div>
+              </li>
+            ),
+          )}
+        </ul>
+      )}
+    </SettingsSection>
+  );
+}
+
+function AgentForm({
+  initial,
+  submitLabel,
+  onSubmit,
+  onCancel,
+}: {
+  initial: ChangeRequestAgentInput;
+  submitLabel: string;
+  onSubmit: (input: ChangeRequestAgentInput) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [name, setName] = React.useState(initial.name);
+  const [initialMessage, setInitialMessage] = React.useState(initial.initialMessage);
+  const [agentId, setAgentId] = React.useState(initial.agentId);
+  const [model, setModel] = React.useState(initial.model ?? '');
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState('');
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      await onSubmit({ name, initialMessage, agentId, model: model.trim() || null });
+    } catch (cause) {
+      setError(errorText(cause));
+      setBusy(false);
+    }
+  };
+  return (
+    <form onSubmit={submit} className="grid gap-3 rounded-[var(--radius-medium)] border border-[var(--border-subtle)] p-3">
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem_12rem]">
+        <UiField label="Name" htmlFor="change-request-agent-name" required>
+          <UiInput
+            id="change-request-agent-name"
+            autoFocus
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="Security review"
+            disabled={busy}
+          />
+        </UiField>
+        <UiField label="Agent">
+          <UiMenuSelect
+            value={agentId}
+            onValueChange={setAgentId}
+            entries={CHANGE_REQUEST_AGENT_KINDS.map((kind) => ({ value: kind.id, label: kind.label }))}
+            disabled={busy}
+          />
+        </UiField>
+        <UiField label="Model" htmlFor="change-request-agent-model" description="Blank uses the agent's default.">
+          <UiInput
+            id="change-request-agent-model"
+            value={model}
+            onChange={(event) => setModel(event.target.value)}
+            placeholder="Default"
+            disabled={busy}
+          />
+        </UiField>
+      </div>
+      <UiField
+        label="Initial message"
+        htmlFor="change-request-agent-message"
+        description="The agent's first message. DroneHub adds the request's number, branches and worktree after it."
+        required
+      >
+        <UiTextarea
+          id="change-request-agent-message"
+          value={initialMessage}
+          onChange={(event) => setInitialMessage(event.target.value)}
+          rows={6}
+          placeholder="Review this change request for correctness bugs. Leave a line comment for each problem you find."
+          disabled={busy}
+        />
+      </UiField>
+      {error ? <p role="alert" className="text-sm text-[var(--red)]">{error}</p> : null}
+      <div className="flex justify-end gap-1.5">
+        <UiButton type="button" size="small" onClick={onCancel} disabled={busy}>
+          Cancel
+        </UiButton>
+        <UiButton
+          type="submit"
+          size="small"
+          variant="primary"
+          loading={busy}
+          disabled={!name.trim() || !initialMessage.trim()}
+        >
+          {submitLabel}
+        </UiButton>
+      </div>
+    </form>
+  );
+}

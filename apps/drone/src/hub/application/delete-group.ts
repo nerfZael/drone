@@ -1,4 +1,4 @@
-import { isWorkflowChildDroneEntry } from '../workflows/workflow-child-drone-metadata';
+import { isHiddenDroneEntry } from '../hidden-drones';
 import { InvalidRequestError, ResourceNotFoundError } from '../domain-errors';
 import { isUngroupedGroupName } from './group-name';
 
@@ -172,7 +172,7 @@ function targetsFrom(
   dependencies: Pick<DeleteGroupDependencies, 'normalizeDroneIdentity'>,
 ): Array<{ id: string; name: string }> {
   return (Object.entries(entries ?? {}) as Array<[string, any]>)
-    .filter(([, drone]) => !isWorkflowChildDroneEntry(drone))
+    .filter(([, drone]) => !isHiddenDroneEntry(drone))
     .map(([id, drone]) => ({
       id: dependencies.normalizeDroneIdentity(id),
       name: String(drone?.name ?? '').trim(),

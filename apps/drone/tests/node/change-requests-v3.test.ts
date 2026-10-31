@@ -583,6 +583,77 @@ test('a review workspace in a container can publish fixes as a new revision', as
   }
 });
 
+test('an agent drone gets the destination, source and merged branches, and a worktree per chat', async () => {
+  const f = await fixture();
+  try {
+    const sourceHead = await featureInAlpha(f);
+    await commitFile(f.alpha, 'src/second.txt', 'second\n', 'second commit');
+    await f.service.create({ droneRef: 'alpha', title: 'Agent reviewed', actor: user });
+    // The destination moves after the request was made; the agent sees where it is now.
+    const destinationNow = await commitFile(f.host, 'docs/later.txt', 'later\n', 'later on main');
+    await git(f.host, 'push', '-q', 'origin', 'main');
+    const beta = { id: 'beta', runtime: 'container', containerName: 'beta', repo: { dest: f.beta } };
+
+    const first = await f.service.prepareAgentCheckout({
+      requestNumber: 1,
+      droneId: 'beta',
+      drone: beta,
+      worktreeName: 'security-1',
+    });
+    assert.equal(first.path, path.join(path.dirname(f.beta), 'cr-1', 'security-1'));
+    assert.equal(first.checkedOut, 'merged');
+    assert.equal(await git(f.beta, 'rev-parse', 'cr/1/destination'), destinationNow);
+    assert.equal(await git(f.beta, 'rev-parse', 'cr/1/source'), await git(f.alpha, 'rev-parse', 'HEAD'));
+    // The source keeps the author's own commits.
+    assert.equal(await git(f.beta, 'rev-parse', 'cr/1/source~1'), sourceHead);
+    // Merged = the destination with the request squashed on top: one commit, both sides' files.
+    assert.equal(await git(f.beta, 'rev-parse', 'cr/1/merged^'), destinationNow);
+    assert.equal(await git(first.path, 'rev-parse', 'HEAD'), await git(f.beta, 'rev-parse', 'cr/1/merged'));
+    assert.equal(await fs.readFile(path.join(first.path, 'src/second.txt'), 'utf8'), 'second\n');
+    assert.equal(await fs.readFile(path.join(first.path, 'docs/later.txt'), 'utf8'), 'later\n');
+    assert.equal(await git(f.beta, 'branch', '--show-current'), 'main');
+
+    const second = await f.service.prepareAgentCheckout({
+      requestNumber: 1,
+      droneId: 'beta',
+      drone: beta,
+      worktreeName: 'security-2',
+    });
+    assert.notEqual(second.path, first.path);
+    assert.equal(await git(second.path, 'rev-parse', 'HEAD'), await git(first.path, 'rev-parse', 'HEAD'));
+  } finally {
+    await f.close();
+  }
+});
+
+test('a conflicting request puts the agent on its source and drops a stale merged branch', async () => {
+  const f = await fixture();
+  try {
+    await git(f.alpha, 'checkout', '-q', '-b', 'feature', 'origin/main');
+    await commitFile(f.alpha, 'src/app.txt', 'one\nTWO from alpha\nthree\n');
+    await f.service.create({ droneRef: 'alpha', title: 'Conflicts', actor: user });
+    const beta = { id: 'beta', runtime: 'container', containerName: 'beta', repo: { dest: f.beta } };
+    await f.service.prepareAgentCheckout({ requestNumber: 1, droneId: 'beta', drone: beta, worktreeName: 'before' });
+    assert.ok(await git(f.beta, 'rev-parse', 'cr/1/merged'));
+
+    await commitFile(f.host, 'src/app.txt', 'one\nTWO from main\nthree\n');
+    await git(f.host, 'push', '-q', 'origin', 'main');
+    const conflicted = await f.service.prepareAgentCheckout({
+      requestNumber: 1,
+      droneId: 'beta',
+      drone: beta,
+      worktreeName: 'after',
+    });
+    assert.equal(conflicted.checkedOut, 'source');
+    assert.deepEqual(conflicted.conflictFiles, ['src/app.txt']);
+    assert.equal(conflicted.branches.merged, null);
+    assert.equal((await run('git', ['-C', f.beta, 'rev-parse', '--verify', '-q', 'cr/1/merged'])).code, 1);
+    assert.equal(await git(conflicted.path, 'rev-parse', 'HEAD'), await git(f.beta, 'rev-parse', 'cr/1/source'));
+  } finally {
+    await f.close();
+  }
+});
+
 test('the gate opens only when GitHub rules bind the identity DroneHub pushes with', async () => {
   const { database, close } = memoryHubDatabase();
   try {

@@ -5,6 +5,7 @@ import type { HubOutboxEvent } from '../../host/hub-outbox';
 import type { HubRouter } from '../hub-router';
 import { registerChangeRequestRoutes } from '../routes/change-request-routes';
 import type { ChangeRequestDomainEvent } from './change-request-events';
+import type { ChangeRequestService } from './change-request-service';
 import { changeRequestEventFromOutbox } from './change-request-outbox';
 import { getChangeRequestRepository } from './change-request-repository';
 import {
@@ -24,6 +25,9 @@ export type RegisterChangeRequestFeatureDependencies = Omit<
 
 export type RegisteredChangeRequestFeature = {
   handleOutboxEvent: (event: HubOutboxEvent) => Promise<boolean>;
+  /** Null when the Hub database is unavailable. */
+  service: ChangeRequestService | null;
+  subscribeToChanges: ((observer: (event: ChangeRequestDomainEvent) => void) => () => void) | null;
   stop: () => Promise<void>;
 };
 
@@ -41,6 +45,8 @@ export function registerChangeRequestFeature(
     });
     return {
       handleOutboxEvent: async () => false,
+      service: null,
+      subscribeToChanges: null,
       stop: async () => {},
     };
   }
@@ -86,18 +92,23 @@ export function registerChangeRequestFeature(
     }
     return true;
   };
+  const subscribeToChanges = (observer: (event: ChangeRequestDomainEvent) => void) => {
+    observers.add(observer);
+    return () => {
+      observers.delete(observer);
+    };
+  };
   registerChangeRequestRoutes(apiRouter, {
     service: feature.service,
     githubMirrorService: feature.githubMirrorService,
     writeSseEvent: dependencies.writeSseEvent,
     nowIso: dependencies.nowIso,
-    subscribeToChanges: (observer) => {
-      observers.add(observer);
-      return () => observers.delete(observer);
-    },
+    subscribeToChanges,
   });
   return {
     handleOutboxEvent,
+    service: feature.service,
+    subscribeToChanges,
     stop: async () => observers.clear(),
   };
 }

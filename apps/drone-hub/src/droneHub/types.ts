@@ -30,6 +30,11 @@ export type DroneSummary = {
     runId: string;
     invocationId: string;
   };
+  /** Hidden container running the agent chats of one change request. */
+  changeRequestAgents?: {
+    requestId: string;
+    requestNumber: number;
+  };
   runtime?: 'container' | 'host';
   persistVolume?: boolean;
   repoAttached?: boolean;

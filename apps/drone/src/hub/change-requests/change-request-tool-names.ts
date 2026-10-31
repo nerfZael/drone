@@ -4,6 +4,14 @@ export const CHANGE_REQUEST_MANAGE_TOOL_NAMES = [
   'revert_change_request',
 ] as const;
 
+/** Comment tools; the only writes a change request's own agent chats get. */
+export const CHANGE_REQUEST_COMMENT_TOOL_NAMES = [
+  'comment_on_change_request',
+  'resolve_change_request_thread',
+  'edit_change_request_comment',
+  'delete_change_request_comment',
+] as const;
+
 export const CHANGE_REQUEST_PUBLIC_UPDATE_TOOL_NAMES = [
   'update_change_request',
   'update_change_request_from_review',
