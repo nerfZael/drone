@@ -531,7 +531,7 @@ export function useRemoteDroneHub(targetDeviceId: string, routeAvailable: boolea
       const result = await remoteControl<any>(targetDeviceId, 'chat.create', {
         droneId: selectedDrone.id,
         name,
-        ...(selectedChat ? { copyFrom: selectedChat } : {}),
+        ...(selectedChat ? { copyFrom: selectedChat, mode: 'copy-config' } : {}),
       });
       if (targetRef.current !== targetDeviceId) return;
       const created = text(result?.chatName) || name;

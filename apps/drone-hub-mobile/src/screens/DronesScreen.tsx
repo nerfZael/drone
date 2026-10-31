@@ -2392,7 +2392,9 @@ export function DronesScreen({
       const result = await requestDroneControl(destinationId, 'chat.create', {
         droneId: drone.id,
         name: nextChat,
-        ...(sourceChat && chats.includes(sourceChat) ? { copyFrom: sourceChat } : {}),
+        ...(sourceChat && chats.includes(sourceChat)
+          ? { copyFrom: sourceChat, mode: 'copy-config' }
+          : {}),
       });
       if (
         targetIdRef.current !== destinationId ||
