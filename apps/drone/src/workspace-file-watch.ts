@@ -279,7 +279,12 @@ class WorkspaceFileWatch {
   }
 
   private async list(): Promise<Listing> {
-    const listed = await this.runtime.git(this.root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '.']);
+    // A folder the surrounding repository ignores (a data folder inside a checkout) is one git says nothing about:
+    // watched as a plain folder, or none of its files would ever be reported.
+    const rootIgnored = Boolean((await this.runtime.git(this.root, ['check-ignore', '.']))?.trim());
+    const listed = rootIgnored
+      ? null
+      : await this.runtime.git(this.root, ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--', '.']);
     if (listed !== null) {
       // --cached keeps listing tracked files deleted from disk until the deletion is staged.
       const deleted = new Set((await this.runtime.git(this.root, ['ls-files', '-z', '--deleted', '--', '.']))?.split('\0') ?? []);

@@ -94,6 +94,24 @@ test('inside a git repository leaves out what git ignores', async () => {
   }
 });
 
+test('a folder its repository ignores is watched as a plain folder', async () => {
+  const repo = tempFolder();
+  execFileSync('git', ['init', '-q', repo]);
+  writeFileSync(path.join(repo, '.gitignore'), 'data/\n');
+  const root = path.join(repo, 'data', 'home');
+  mkdirSync(path.join(root, 'notes'), { recursive: true });
+  writeFileSync(path.join(root, 'notes', 'thoughts.md'), 'one');
+  const watch = watchFolder(root);
+  try {
+    await watch.waitLive();
+    writeFileSync(path.join(root, 'notes', 'thoughts.md'), 'two');
+    await watch.waitFor('notes/thoughts.md');
+  } finally {
+    watch.stop();
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
 test('reports a removed folder\'s files once, and files written into a new empty folder later', async () => {
   const root = tempFolder();
   execFileSync('git', ['init', '-q', root]);
