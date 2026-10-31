@@ -31,7 +31,11 @@ export async function transcribeRecordingChunk(file: string, source: RecordingSo
   return (result.segments ?? []).map(segment => ({ ...segment, start: segment.start + offset, end: segment.end + offset, source, speakerId: source === 'microphone' ? 'you' : 'system' }));
 }
 
-export async function diarizeRecording(file: string, apiKey: string): Promise<Array<{ start: number; end: number; text: string; speaker: string }>> {
+/**
+ * Labels speakers in one part of the desktop track. Each reference is a short clip of a voice
+ * from an earlier part; the model labels matching speech with its name instead of a new letter.
+ */
+export async function diarizeRecording(file: string, apiKey: string, references: ReadonlyArray<{ name: string; clip: string }> = []): Promise<Array<{ start: number; end: number; text: string; speaker: string }>> {
   const stat = await fs.stat(file);
   if (stat.size > 24_000_000) throw new Error('The diarization upload exceeds 24 MB. Original audio is retained for retry.');
   const form = new FormData();
@@ -39,6 +43,10 @@ export async function diarizeRecording(file: string, apiKey: string): Promise<Ar
   form.append('model', 'gpt-4o-transcribe-diarize');
   form.append('response_format', 'diarized_json');
   form.append('chunking_strategy', 'auto');
+  for (const reference of references) {
+    form.append('known_speaker_names[]', reference.name);
+    form.append('known_speaker_references[]', reference.clip);
+  }
   const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
     method: 'POST', headers: { authorization: `Bearer ${apiKey}` }, body: form, signal: AbortSignal.timeout(15 * 60_000),
   });
@@ -117,9 +125,9 @@ function matchingRuns(a: string[], b: string[], aLo = 0, aHi = a.length, bLo = 0
  * Relative to the floor, a quiet room with a fan reads as silent while normal speech does not;
  * loud steady sound (music, a tone) always counts, since it cannot be told apart by level.
  */
-export async function speechFrames(file: string): Promise<boolean[]> {
+export async function speechFrames(file: string, range?: { start: number; duration: number }): Promise<boolean[]> {
   const pcm = await new Promise<Buffer>((resolve, reject) => {
-    const child = spawn('ffmpeg', ['-nostdin', '-v', 'error', '-i', file, '-f', 's16le', '-ac', '1', '-ar', '16000', '-'], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn('ffmpeg', ['-nostdin', '-v', 'error', ...range ? ['-ss', String(range.start), '-t', String(range.duration)] : [], '-i', file, '-f', 's16le', '-ac', '1', '-ar', '16000', '-'], { stdio: ['ignore', 'pipe', 'pipe'] });
     const chunks: Buffer[] = [];
     let errors = '';
     child.stdout.on('data', chunk => chunks.push(chunk));

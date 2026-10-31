@@ -63,36 +63,71 @@ export class RecordingProcessor {
     const tracks: Array<[Track, Chunk[]]> = [['microphone', microphone], ['system', system]];
     if (cancelled.length) tracks.push(['echo-cancelled', cancelled]);
     for (const [track, chunks] of tracks) await this.combine(directory, track, chunks);
-    const duration = await audioDuration(await this.store.file(directory, 'system.flac'));
+    const systemFile = await this.store.file(directory, 'system.flac');
+    const duration = await audioDuration(systemFile);
     recording.durationSeconds = Math.max(duration, microphone.at(-1)!.end);
     const systemSegments: RecordingSegment[] = [];
     let speakerNumber = 0;
-    // A 32 kb/s, 90-minute MP3 stays under 24 MB. Normal meetings use one request, so
-    // anonymous speaker IDs are consistent across the whole system track.
-    const partSeconds = 90 * 60;
-    if (duration > partSeconds) recording.warnings = [...new Set([...recording.warnings,
-      'This recording exceeds 90 minutes. Speaker numbers are assigned separately in each 90-minute part; the same person may receive another number.'])];
-    for (let offset = 0, part = 0; offset < duration; offset += partSeconds, part++) {
-      const mp3 = path.join(directory, 'processing', `system-${part}.mp3`);
-      await fs.rm(mp3, { force: true });
-      await runAudioCommand(['-nostdin', '-v', 'error', '-n', '-ss', String(offset), '-i', path.join(directory, 'system.flac'), '-t', String(partSeconds), '-ar', '16000', '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '32k', mp3]);
+    // Voice samples carry speaker numbers from one part into the next.
+    const voices = new Map<string, { seconds: number; clip?: { start: number; end: number } }>();
+    let part = 0;
+    for (let offset = 0; offset < duration; part++) {
+      const end = await partEnd(systemFile, offset, duration);
+      // The model accepts four samples; the people who have spoken most are likeliest to return.
+      const samples = [...voices].flatMap(([name, voice]) => voice.clip ? [{ name, seconds: voice.seconds, ...voice.clip }] : [])
+        .sort((a, b) => b.seconds - a.seconds).slice(0, 4).map(({ name, start, end }) => ({ name, start, end }));
       const cache = path.join(directory, 'processing', `diarized-${part}.json`);
       let diarized;
-      try { diarized = parseDiarizedSegments(JSON.parse(await fs.readFile(await this.store.file(directory, path.relative(directory, cache)), 'utf8'))); }
-      catch (error: any) {
+      try {
+        const cached = JSON.parse(await fs.readFile(await this.store.file(directory, path.relative(directory, cache)), 'utf8'));
+        // Labels from other cut points or samples (older code, an earlier part redone) are stale.
+        if (!(Math.abs(cached?.start - offset) <= 0.01 && Math.abs(cached?.end - end) <= 0.01) || JSON.stringify(cached.samples) !== JSON.stringify(samples)) {
+          throw new SyntaxError('Stale speaker labels.');
+        }
+        diarized = parseDiarizedSegments(cached.segments);
+      } catch (error: any) {
         if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error;
-        try { diarized = await diarizeRecording(mp3, keys.system); }
-        catch (cause) { throw new Error(`Desktop speaker labeling failed for part ${part + 1}: ${errorMessage(cause)}${retryAdvice(cause)}`, { cause }); }
-        await writeRecordingFile(cache, JSON.stringify(diarized));
+        const mp3 = path.join(directory, 'processing', `system-${part}.mp3`);
+        await fs.rm(mp3, { force: true });
+        await runAudioCommand(['-nostdin', '-v', 'error', '-n', '-ss', String(offset), '-i', systemFile, '-t', String(end - offset), '-ar', '16000', '-ac', '1', '-c:a', 'libmp3lame', '-b:a', '32k', mp3]);
+        const references = [];
+        for (const sample of samples) {
+          const wav = path.join(directory, 'processing', `voice-${sample.name}.wav`);
+          await fs.rm(wav, { force: true });
+          await runAudioCommand(['-nostdin', '-v', 'error', '-n', '-ss', String(sample.start), '-i', systemFile, '-t', String(sample.end - sample.start), '-ar', '16000', '-ac', '1', '-c:a', 'pcm_s16le', wav]);
+          references.push({ name: sample.name, clip: `data:audio/wav;base64,${(await fs.readFile(wav)).toString('base64')}` });
+        }
+        try { diarized = await diarizeRecording(mp3, keys.system, references); }
+        catch (cause) { throw new Error(`Desktop speaker labeling failed for part ${part + 1} (${formatTime(offset)}–${formatTime(end)}): ${errorMessage(cause)}${retryAdvice(cause)}`, { cause }); }
+        await writeRecordingFile(cache, JSON.stringify({ start: offset, end, samples, segments: diarized }));
       }
+      const sent = new Set(samples.map(sample => sample.name));
       const speakers = new Map<string, string>();
       for (const segment of diarized) {
-        if (!speakers.has(segment.speaker)) speakers.set(segment.speaker, `speaker-${++speakerNumber}`);
-        systemSegments.push({ start: segment.start + offset, end: segment.end + offset, text: segment.text, source: 'system', speakerId: speakers.get(segment.speaker)! });
+        // Speech matched to a sample comes back under that sample's name; anything else is new.
+        if (!speakers.has(segment.speaker)) speakers.set(segment.speaker, sent.has(segment.speaker) ? segment.speaker : `speaker-${++speakerNumber}`);
       }
+      const segments = diarized.map(segment => ({ start: segment.start + offset, end: segment.end + offset, text: segment.text, source: 'system' as const, speakerId: speakers.get(segment.speaker)! }));
+      // Keep each voice's first sample, so retries rebuild the same references from the caches.
+      const sampled = new Set([...voices].filter(([, voice]) => voice.clip).map(([name]) => name));
+      for (const segment of segments) {
+        const voice = voices.get(segment.speakerId) ?? { seconds: 0 };
+        voice.seconds += segment.end - segment.start;
+        voices.set(segment.speakerId, voice);
+        // A sample is 2–10 s of one voice: trim the edges, where labels are least exact, and
+        // skip lines that overlap anyone else.
+        const clip = { start: segment.start + 0.3, end: Math.min(segment.end - 0.3, segment.start + 8.3) };
+        if (sampled.has(segment.speakerId) || clip.end - clip.start < 3 || (voice.clip && clip.end - clip.start <= voice.clip.end - voice.clip.start)) continue;
+        if (!segments.some(other => other.speakerId !== segment.speakerId && other.start < segment.end && other.end > segment.start)) voice.clip = clip;
+      }
+      systemSegments.push(...segments);
       recording.segments = mergeRecordingSegments(micSegments, systemSegments, useCancelled);
       await this.store.save(recording);
+      offset = end;
     }
+    recording.warnings = recording.warnings.filter(warning => !warning.startsWith('This recording exceeds 90 minutes.') && !warning.startsWith('Speakers were labeled in'));
+    if (part > 1) recording.warnings.push(`Speakers were labeled in ${part} parts and matched across parts by voice. ${speakerNumber > 4
+      ? 'Only four voices can be matched, so with more people the same person may receive another number.' : 'Occasionally the same person may still receive another number.'}`);
     recording.status = 'complete';
     recording.error = null;
     recording.previewSegments = [];
@@ -217,6 +252,25 @@ export class RecordingProcessor {
     await runAudioCommand(['-nostdin', '-v', 'error', '-n', '-f', 'concat', '-safe', '0', '-i', list, '-c:a', 'flac', partial]);
     await fs.rename(partial, output);
   }
+}
+
+/**
+ * The diarization model takes at most 1400 s per request. A part ends in the longest quiet
+ * stretch between 18 and 23 minutes, so no sentence is cut in two.
+ */
+async function partEnd(file: string, offset: number, duration: number): Promise<number> {
+  const limit = 23 * 60;
+  if (duration - offset <= limit) return duration;
+  const from = offset + 18 * 60;
+  // Leave the last part at least a minute rather than a sliver.
+  const frames = await speechFrames(file, { start: from, duration: Math.min(limit, duration - offset - 60) - 18 * 60 });
+  let best = { length: 0, at: frames.length }, run = 0;
+  for (let i = 0; i <= frames.length; i++) {
+    if (i < frames.length && !frames[i]) { run++; continue; }
+    if (run > best.length) best = { length: run, at: i - run / 2 };
+    run = 0;
+  }
+  return from + best.at / 50;
 }
 
 function formatTime(seconds: number): string {

@@ -134,13 +134,57 @@ describe('two-track processing with real FFmpeg and mocked providers', () => {
       return Response.json({ segments: [] });
     }) as typeof fetch;
     const processor = new RecordingProcessor(store, async () => ({ microphone: 'test', system: 'test' }));
-    await expect(processor.process(recording)).rejects.toThrow('Desktop speaker labeling failed for part 1: OpenAI transcription failed (HTTP 429): try later [request ID: openai-456]');
+    await expect(processor.process(recording)).rejects.toThrow('Desktop speaker labeling failed for part 1 (0:00–0:01): OpenAI transcription failed (HTTP 429): try later [request ID: openai-456]');
     expect((await fs.stat(path.join(await store.directory(recording.id), 'microphone.flac'))).size).toBeGreaterThan(0);
     fail = false;
     await processor.process(recording);
     expect(microphoneRequests).toBe(1);
     expect((await store.read(recording.id)).audioFiles).toEqual(['microphone.flac', 'system.flac']);
   });
+});
+
+describe('long desktop tracks', () => {
+  test('splits speaker labeling at a quiet moment under the model limit and carries voices across parts', async () => {
+    const { recording, directory } = await store.create({ keepAudio: true });
+    // Desktop: steady sound with a two-second gap at 19:30, 41:40 in all. Microphone: silence.
+    await ffmpeg(['-f', 'lavfi', '-i', 'sine=frequency=440:duration=1170', '-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono:d=2', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1328',
+      '-filter_complex', '[0][1][2]concat=n=3:v=0:a=1', '-ar', '16000', '-ac', '1', '-c:a', 'flac', path.join(directory, 'system/000000.flac')]);
+    await ffmpeg(['-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-t', '1', '-c:a', 'flac', path.join(directory, 'microphone/000000.flac')]);
+    await fs.writeFile(path.join(directory, 'system.csv'), '000000.flac,0.000000,2500.000000\n');
+    await fs.writeFile(path.join(directory, 'microphone.csv'), '000000.flac,0.000000,1.000000\n');
+    const parts: Array<{ seconds: number; names: unknown[]; references: unknown[] }> = [];
+    let failSecondPart = true;
+    globalThis.fetch = (async (_url, init) => {
+      const form = init!.body as FormData;
+      const upload = path.join(root, `upload-${parts.length}.mp3`);
+      await fs.writeFile(upload, new Uint8Array(await (form.get('file') as Blob).arrayBuffer()));
+      const probe = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', upload], { encoding: 'utf8' });
+      parts.push({ seconds: Number(probe.stdout.trim()), names: form.getAll('known_speaker_names[]'), references: form.getAll('known_speaker_references[]') });
+      if (parts.length === 2 && failSecondPart) return Response.json({ error: { message: 'busy' } }, { status: 503 });
+      return Response.json({ segments: parts.length === 1
+        ? [{ start: 10, end: 16, text: 'hello', speaker: 'A' }, { start: 20, end: 22, text: 'short', speaker: 'B' }]
+        : [{ start: 5, end: 8, text: 'again', speaker: 'speaker-1' }, { start: 9, end: 10, text: 'new', speaker: 'A' }] });
+    }) as typeof fetch;
+    const processor = new RecordingProcessor(store, async () => ({ microphone: 'test', system: 'test' }));
+    await expect(processor.process(recording)).rejects.toThrow('Desktop speaker labeling failed for part 2 (19:31–41:40)');
+    failSecondPart = false;
+    // The retry reuses part 1 and sends part 2 again with the same sample.
+    await processor.process(recording);
+    expect(parts).toHaveLength(3);
+    expect(parts[2]!.names).toEqual(parts[1]!.names);
+    expect(parts[2]!.references).toEqual(parts[1]!.references);
+    parts.splice(1, 1);
+    expect(parts[0]!.seconds).toBeCloseTo(1171, 0);
+    expect(parts.every(part => part.seconds < 1400)).toBe(true);
+    expect(parts[0]!.names).toEqual([]);
+    // Only the speaker with a clean line of three seconds or more has a sample.
+    expect(parts[1]!.names).toEqual(['speaker-1']);
+    expect(String(parts[1]!.references[0])).toStartWith('data:audio/wav;base64,');
+    const result = await store.read(recording.id);
+    expect(result.segments.map(segment => [segment.text, segment.speakerId, Math.round(segment.start)])).toEqual([
+      ['hello', 'speaker-1', 10], ['short', 'speaker-2', 20], ['again', 'speaker-1', 1176], ['new', 'speaker-3', 1180]]);
+    expect(result.warnings.some(warning => warning.startsWith('Speakers were labeled in 2 parts'))).toBe(true);
+  }, 60_000);
 });
 
 describe('speaker echo and silence', () => {
