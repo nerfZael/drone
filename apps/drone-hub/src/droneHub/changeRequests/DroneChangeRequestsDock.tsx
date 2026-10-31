@@ -18,6 +18,7 @@ import {
 } from './change-request-api';
 import { changeRequestRouteLabel, locationLabel, requestDroneNames } from './change-request-presentation';
 import {
+  announceChangeRequestsChanged,
   consumeRequestedChangeRequest,
   OPEN_CHANGE_REQUEST_EVENT,
   type OpenChangeRequestDetail,
@@ -137,6 +138,7 @@ export function DroneChangeRequestsDock({
       try {
         const loaded = await listRepositoryChangeRequests(droneId);
         setRequests(loaded);
+        announceChangeRequestsChanged(droneId);
         const queuedRequestNumber = consumeRequestedChangeRequest(droneId);
         const requestedNumber = requestedNumberRef.current ?? queuedRequestNumber;
         const requested = loaded.find((request) => request.number === requestedNumber);

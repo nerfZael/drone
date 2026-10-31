@@ -28,3 +28,11 @@ export function consumeRequestedChangeRequest(droneIdRaw: string): number | null
   pendingRequestByDrone.delete(droneId);
   return requestNumber;
 }
+
+/** A drone's change request list changed (created, landed, closed…); its header count refreshes. */
+export const CHANGE_REQUESTS_CHANGED_EVENT = 'droneHub:changeRequests:changed';
+
+export function announceChangeRequestsChanged(droneId: string): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent<{ droneId: string }>(CHANGE_REQUESTS_CHANGED_EVENT, { detail: { droneId } }));
+}

@@ -169,6 +169,8 @@ export type ChangeRequestUpdate =
 
 export interface ChangeRequestRepository {
   /** The stable id of a repository, created on first use. */
+  /** The repository's id if it was ever registered; never registers it. */
+  knownRepositoryId(repoRoot: string): string | null;
   repositoryId(repoRoot: string): Promise<string>;
   insert(input: ChangeRequestInsert, revision: ChangeRequestRevisionInsert): Promise<ChangeRequestRecord>;
   get(id: string): ChangeRequestRecord | null;
@@ -708,6 +710,17 @@ export class SqliteChangeRequestRepository implements ChangeRequestRepository {
     database.read((connection) =>
       applyHubDatabaseMigrations(connection, CHANGE_REQUEST_MIGRATIONS, 'change-requests'),
     );
+  }
+
+  /** The repository's id if it was ever registered; never registers it. */
+  knownRepositoryId(repoRoot: string): string | null {
+    const row = this.database.read(
+      (connection) =>
+        connection.prepare('SELECT id FROM change_request_repositories WHERE path = ?').get(repoRoot) as
+          | { id: string }
+          | undefined,
+    );
+    return row?.id ?? null;
   }
 
   async repositoryId(repoRoot: string): Promise<string> {

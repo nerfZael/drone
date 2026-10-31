@@ -191,6 +191,27 @@ test('listing a drone\'s requests resolves it without its chats; creating one re
   }
 });
 
+test('the header count is the repository\'s open requests, and counting never registers a repository', async () => {
+  const f = await fixture();
+  try {
+    const repositories = () =>
+      f.database.read((connection) => connection.prepare('SELECT COUNT(*) AS n FROM change_request_repositories').get() as { n: number }).n;
+    assert.equal(await f.service.countForDrone('alpha', 'open'), 0);
+    assert.equal(repositories(), 0);
+
+    await featureInAlpha(f);
+    const first = await f.service.create({ droneRef: 'alpha', title: 'First', actor: user });
+    await featureInAlpha(f, 'second', 'src/second.txt');
+    await f.service.create({ droneRef: 'alpha', title: 'Second', actor: user });
+    assert.equal(await f.service.countForDrone('alpha', 'open'), 2);
+    await f.service.close(first.number);
+    assert.equal(await f.service.countForDrone('alpha', 'open'), 1);
+    assert.equal(await f.service.countForDrone('alpha', 'closed'), 1);
+  } finally {
+    await f.close();
+  }
+});
+
 async function featureInAlpha(f: Fixture, branch = 'feature', file = 'src/feature.txt'): Promise<string> {
   await git(f.alpha, 'checkout', '-q', '-b', branch, 'origin/main');
   return await commitFile(f.alpha, file, `feature from ${branch}\n`);

@@ -31,6 +31,10 @@ export class MemoryChangeRequestRepository implements ChangeRequestRepository {
     this.failNextMirrorUpdateMessage = message;
   }
 
+  knownRepositoryId(repoRoot: string): string | null {
+    return `repo:${repoRoot}`;
+  }
+
   async repositoryId(repoRoot: string): Promise<string> {
     return `repo:${repoRoot}`;
   }

@@ -24,6 +24,13 @@ export function listRepositoryChangeRequests(droneId: string): Promise<ChangeReq
   ).then((payload) => payload.requests);
 }
 
+/** Open requests of the drone's repository, counted without assessing them. */
+export function countOpenChangeRequests(droneId: string): Promise<number> {
+  return requestJson<{ ok: true; count: number }>(
+    `/api/change-requests/count?droneId=${encodeURIComponent(droneId)}&status=open`,
+  ).then((payload) => payload.count);
+}
+
 export function changeRequestEventsUrl(droneId: string): string {
   return `/api/change-requests/events?droneId=${encodeURIComponent(droneId)}`;
 }

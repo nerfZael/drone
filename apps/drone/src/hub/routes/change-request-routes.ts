@@ -52,6 +52,13 @@ export function registerChangeRequestRoutes(
     json(200, { ok: true, requests });
   });
 
+  route.get('/api/change-requests/count', async ({ url, json }) => {
+    const droneId = url.searchParams.get('droneId')?.trim();
+    if (!droneId) throw new ChangeRequestError('droneId is required');
+    const count = await service().countForDrone(droneId, statusFilter(url.searchParams.get('status')) ?? 'open');
+    json(200, { ok: true, count });
+  });
+
   route.get('/api/change-requests/events', async ({ req, res, url }) => {
     const droneId = url.searchParams.get('droneId')?.trim();
     if (!droneId) throw new ChangeRequestError('droneId is required');

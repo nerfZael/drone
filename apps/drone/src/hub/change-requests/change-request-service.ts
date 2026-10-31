@@ -320,6 +320,13 @@ export class ChangeRequestService {
     return await mapWithConcurrency(records, ASSESSMENT_CONCURRENCY, (record) => this.view(record));
   }
 
+  /** How many requests of the drone's repository have a status, without assessing any; cheap enough to poll. */
+  async countForDrone(droneId: string, status: ChangeRequestStatus): Promise<number> {
+    const { root } = await this.checkouts.repositoryRootForDrone(droneId);
+    const repositoryId = this.deps.repository.knownRepositoryId(root);
+    return repositoryId ? this.deps.repository.list({ repositoryId, status }).length : 0;
+  }
+
   async checkoutsForDrone(droneId: unknown): Promise<ChangeRequestCheckoutView[]> {
     const { repoRoot } = await this.repositoryForDrone(droneId);
     return await this.checkouts.list(repoRoot);

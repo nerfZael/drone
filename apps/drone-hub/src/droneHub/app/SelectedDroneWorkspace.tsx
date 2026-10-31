@@ -135,6 +135,7 @@ import { formatBytes } from './selected-drone-workspace-utils';
 import { buildExternalAgentComposerControls } from './external-agent-composer-controls';
 import { parseGithubPullRequestHref } from '../chat/github-pull-request-links';
 import { useHeaderRepoPullRequestSummary } from './HeaderPullRequestShortcuts';
+import { useOpenChangeRequestCount } from '../changeRequests/use-open-change-request-count';
 import { useFleetAssignmentDropState } from './use-fleet-assignment-drop-state';
 import { AssistantDock } from '../assistant/AssistantDock';
 import { CodexApprovalCard } from '../assistant/CodexApprovalCard';
@@ -1272,6 +1273,11 @@ export function SelectedDroneWorkspace({
       pullRequestSummary.pullRequestsData,
     ],
   );
+  const openChangeRequestCount = useOpenChangeRequestCount({
+    droneId: currentDrone.id,
+    repoAttached: currentDroneRepoAttached,
+    disabled: isDroneStartingOrSeeding(currentDrone.hubPhase),
+  });
   const openPullRequestCount = React.useMemo(() => {
     const count = Number(pullRequestSummary.pullRequestsData?.count ?? 0);
     return Number.isFinite(count) && count > 0 ? Math.floor(count) : 0;
@@ -2449,12 +2455,14 @@ export function SelectedDroneWorkspace({
             aria-label="Workspace tools"
           >
             {rightPanelHeaderTabs(rightPanelTabs).map((tab, index, tabs) => {
-              const prCount = tab === 'prs' ? Number(openPullRequestCount ?? 0) : 0;
+              // Open pull requests and open change requests both show as a count over their icon.
+              const prCount =
+                tab === 'prs' ? Number(openPullRequestCount ?? 0) : tab === 'requests' ? openChangeRequestCount : 0;
               const mentionCount = tab === 'channels' ? channelMentionCount : 0;
               const open = visibleToolTabs.includes(tab);
               const label = rightPanelTabLabels[tab];
               const tooltip =
-                tab === 'prs' && prCount > 0
+                prCount > 0
                   ? `${label} (${prCount} open)`
                   : mentionCount > 0
                     ? `${label} (${mentionCount} unread mention${mentionCount === 1 ? '' : 's'} of you)`
@@ -2484,7 +2492,7 @@ export function SelectedDroneWorkspace({
                     >
                       <WorkspaceToolIcon tab={tab} className="h-[22px] w-[22px]" />
                     </span>
-                    {tab === 'prs' && prCount > 0 ? (
+                    {prCount > 0 ? (
                       <span
                         aria-hidden="true"
                         className="absolute right-px top-px flex h-3 min-w-3 items-center justify-center rounded-full border border-[var(--app-header-bg)] bg-[var(--accent)] px-[2px] font-mono text-[7px] font-[var(--weight-bold)] leading-none tabular-nums text-[var(--accent-contrast)]"
