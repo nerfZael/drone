@@ -1031,7 +1031,8 @@ function ChangeRequestOverview({
         { label: 'Updated', value: formatDetailTime(request.updatedAt) },
       ]}
     >
-      <ChangeRequestAgentsSection request={request} />
+      {/* Keyed: its runs, errors and folds belong to one request. */}
+      <ChangeRequestAgentsSection key={request.number} request={request} />
     </RequestOverview>
   );
 }

@@ -320,6 +320,46 @@ test('deleting one agent removes its chat and its row; the container and the oth
   }
 });
 
+test('runs a Hub restart left starting fail with the reason, so their agent and container can be deleted', async () => {
+  const h = harness();
+  try {
+    const agent = await h.service.createDefinition({ name: 'Reviewer', initialMessage: 'Review' });
+    const interrupted = await h.store.createRun({
+      requestId: 'req-7',
+      requestNumber: 7,
+      definitionId: agent.id,
+      agentName: agent.name,
+      phase: 'Starting the container',
+    });
+    assert.equal(await h.store.failInterruptedRuns('Interrupted by a Hub restart.'), 1);
+    const run = h.store.getRun(interrupted.id)!;
+    assert.equal(run.status, 'failed');
+    assert.equal(run.error, 'Interrupted by a Hub restart.');
+    await h.service.deleteRun(7, interrupted.id);
+    assert.deepEqual(await h.service.listRuns(7), []);
+  } finally {
+    h.close();
+  }
+});
+
+test('a container a stopped Hub left broken is replaced on the next start', async () => {
+  const h = harness();
+  try {
+    h.drones.set('broken', {
+      drone: { id: 'broken', phase: 'error', error: 'provisioning interrupted', changeRequestAgents: { requestId: 'req-7', requestNumber: 7 } },
+      state: 'pending',
+    });
+    const agent = await h.service.createDefinition({ name: 'Reviewer', initialMessage: 'Review' });
+    const run = await h.service.start(7, agent.id);
+    await settled(h.service);
+    assert.deepEqual(h.deleted, ['broken']);
+    assert.equal(h.created.length, 1);
+    assert.equal(h.store.getRun(run.id)!.status, 'running');
+  } finally {
+    h.close();
+  }
+});
+
 test('change request agent chats may read any request, only comment on their own, and not message or create chats', () => {
   const principal = {
     kind: 'chat' as const,

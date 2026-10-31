@@ -31,12 +31,13 @@ export function registerChangeRequestAgentFeature(
 ): RegisteredChangeRequestAgentFeature {
   const database = getHubDatabase();
   const changeRequests = dependencies.changeRequests;
+  const store = database && changeRequests ? new ChangeRequestAgentStore(database, dependencies.now) : null;
   const service =
-    database && changeRequests
+    store && changeRequests
       ? new ChangeRequestAgentService({
           ...dependencies,
           changeRequests,
-          store: new ChangeRequestAgentStore(database, dependencies.now),
+          store,
         })
       : null;
   const required = () => {
@@ -91,7 +92,14 @@ export function registerChangeRequestAgentFeature(
     json(202, { ok: true, run });
   });
 
-  if (!service) return { stop: async () => {} };
+  if (!service || !store) return { stop: async () => {} };
+  void store
+    .failInterruptedRuns('Interrupted by a Hub restart before it started. Start the agent again.')
+    .catch((error: unknown) => {
+      dependencies.log('warn', 'change request agent interrupted runs cleanup failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
 
   const unsubscribe = dependencies.subscribeToChanges?.((event) => {
     if (event.eventType !== 'change_request.merged' && event.eventType !== 'change_request.closed') return;

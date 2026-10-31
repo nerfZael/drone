@@ -314,7 +314,19 @@ export class ChangeRequestAgentService {
     const existing = (await this.taggedDrones()).find(
       (drone) => drone.metadata.requestId === request.id && drone.metadata.requestNumber === request.number,
     );
-    if (existing) return await this.waitForRealDrone(existing.id);
+    if (existing) {
+      try {
+        return await this.waitForRealDrone(existing.id);
+      } catch (error) {
+        // Left broken, e.g. by a Hub that stopped while making it: replace it rather than fail every start.
+        this.deps.log('warn', 'change request agent container unusable; replacing it', {
+          requestNumber: request.number,
+          droneId: existing.id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        await this.deleteDrone(existing.id, request.number);
+      }
+    }
 
     const metadata: ChangeRequestAgentDroneMetadata = { requestId: request.id, requestNumber: request.number };
     const created = await this.deps.localApiRequest('POST', '/api/drones', {

@@ -485,7 +485,7 @@ function BranchChip({ branch }: { branch: string }) {
 
 function ArrowIcon() {
   return (
-    <svg viewBox="0 0 16 16" fill="none" className="h-3 w-3 shrink-0 text-[var(--muted)]" aria-label="into">
+    <svg viewBox="0 0 16 16" fill="none" className="h-3 w-3 shrink-0 text-[var(--muted)]" role="img" aria-label="into">
       <path d="M3 8h9m-3.5-3.5L12 8l-3.5 3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );

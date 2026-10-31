@@ -266,6 +266,21 @@ export class ChangeRequestAgentStore {
     });
   }
 
+  /**
+   * Fails runs left starting by a Hub that stopped mid-launch: their launch lived in memory and
+   * won't finish, and a starting run blocks deleting its agent or container.
+   */
+  async failInterruptedRuns(error: string): Promise<number> {
+    return await this.database.writeTransaction('change request agent runs interrupted', (connection) =>
+      connection
+        .prepare(
+          `UPDATE change_request_agent_runs SET status = 'failed', phase = NULL, error = ?, updated_at = ?
+           WHERE status = 'starting'`,
+        )
+        .run(error, this.now()).changes,
+    );
+  }
+
   /** Marks every live run of a request ended; its drone is gone or going. */
   async endRuns(requestNumber: number): Promise<void> {
     await this.database.writeTransaction('change request agent runs end', (connection) => {
