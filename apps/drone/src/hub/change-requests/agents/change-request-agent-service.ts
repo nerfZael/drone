@@ -465,7 +465,7 @@ export function agentPrompt(
     '',
     `See the change with \`git diff ${branches.destination}...${branches.source}\` and its commits with \`git log ${branches.destination}..${branches.source}\`.`,
     '',
-    `DroneHub tools: get_change_request, get_change_request_diff and list_change_request_comments read the request; comment_on_change_request (requestNumber ${n}) posts a general, file or line comment. You may read and comment; you cannot change, land, merge or close the request, and you cannot message other chats or create chats or drones: report your findings as comments.`,
+    `DroneHub tools: get_change_request, get_change_request_diff and list_change_request_comments read the request (requestNumber ${n}); comment_on_change_request posts a general, file or line comment on it.`,
   ];
   return lines.join('\n');
 }
