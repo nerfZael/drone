@@ -16,10 +16,12 @@ import {
 import { appendChangeRequestOutboxEvent, CHANGE_REQUEST_OUTBOX_TOPIC } from './change-request-outbox';
 import type { ChangeRequestCommentEventDetail, ChangeRequestStackEventDetail } from './change-request-events';
 import type {
+  ChangeRequestActivity,
   ChangeRequestActor,
   ChangeRequestComment,
   ChangeRequestCommentAnchor,
   ChangeRequestDestination,
+  ChangeRequestFollowSource,
   ChangeRequestGithubMirrorRecord,
   ChangeRequestLanding,
   ChangeRequestLocation,
@@ -168,9 +170,9 @@ export type ChangeRequestUpdate =
   | ((current: ChangeRequestRecord) => ChangeRequestPatch);
 
 export interface ChangeRequestRepository {
-  /** The stable id of a repository, created on first use. */
   /** The repository's id if it was ever registered; never registers it. */
   knownRepositoryId(repoRoot: string): string | null;
+  /** The stable id of a repository, created on first use. */
   repositoryId(repoRoot: string): Promise<string>;
   insert(input: ChangeRequestInsert, revision: ChangeRequestRevisionInsert): Promise<ChangeRequestRecord>;
   get(id: string): ChangeRequestRecord | null;
@@ -232,6 +234,17 @@ export interface ChangeRequestRepository {
   ): Promise<void>;
   /** Open threads, live comments, and when any thread last changed. */
   commentCounts(requestId: string): { openThreads: number; comments: number; updatedAt: string | null };
+  followSource(requestId: string): ChangeRequestFollowSource & { pausedAtSha: string | null };
+  /** Open requests with Follow branch on. */
+  listFollowedRequestIds(): string[];
+  setFollowSource(
+    requestId: string,
+    state: { enabled: boolean; pausedReason: string | null; pausedAtSha: string | null },
+    at: string,
+  ): Promise<void>;
+  /** Records an edit or a close, for the request's timeline. */
+  insertActivity(requestId: string, activity: ChangeRequestActivity): Promise<void>;
+  listActivity(requestId: string): ChangeRequestActivity[];
 }
 
 /**
@@ -421,6 +434,42 @@ const CHANGE_REQUEST_MIGRATIONS: readonly HubDatabaseMigration[] = [
         );
         CREATE INDEX idx_change_request_comments_thread
           ON change_request_comments (thread_id, created_at);
+      `);
+    },
+  },
+  {
+    version: 10,
+    name: 'change request activity',
+    migrate(connection) {
+      connection.exec(`
+        CREATE TABLE change_request_activity (
+          id TEXT PRIMARY KEY,
+          request_id TEXT NOT NULL,
+          request_number INTEGER NOT NULL,
+          kind TEXT NOT NULL,
+          actor_json TEXT,
+          changes_json TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (request_id) REFERENCES change_requests(id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_change_request_activity_request
+          ON change_request_activity (request_id, created_at);
+      `);
+    },
+  },
+  {
+    version: 11,
+    name: 'change request follow source',
+    migrate(connection) {
+      connection.exec(`
+        CREATE TABLE change_request_follow_source (
+          request_id TEXT PRIMARY KEY,
+          enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+          paused_reason TEXT,
+          paused_at_sha TEXT,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (request_id) REFERENCES change_requests(id) ON DELETE CASCADE
+        );
       `);
     },
   },
@@ -864,6 +913,91 @@ export class SqliteChangeRequestRepository implements ChangeRequestRepository {
           )
           .all(id) as ChangeRequestRevisionRow[]
       ).map(revisionRecord),
+    );
+  }
+
+  followSource(requestId: string): ChangeRequestFollowSource & { pausedAtSha: string | null } {
+    const row = this.database.read(
+      (connection) =>
+        connection
+          .prepare('SELECT enabled, paused_reason, paused_at_sha FROM change_request_follow_source WHERE request_id = ?')
+          .get(requestId) as { enabled: number; paused_reason: string | null; paused_at_sha: string | null } | undefined,
+    );
+    return { enabled: row?.enabled === 1, pausedReason: row?.paused_reason ?? null, pausedAtSha: row?.paused_at_sha ?? null };
+  }
+
+  listFollowedRequestIds(): string[] {
+    return this.database.read((connection) =>
+      (
+        connection
+          .prepare(
+            `SELECT f.request_id FROM change_request_follow_source f
+             JOIN change_requests r ON r.id = f.request_id
+             WHERE f.enabled = 1 AND r.status = 'open'`,
+          )
+          .all() as Array<{ request_id: string }>
+      ).map((row) => row.request_id),
+    );
+  }
+
+  async setFollowSource(
+    requestId: string,
+    state: { enabled: boolean; pausedReason: string | null; pausedAtSha: string | null },
+    at: string,
+  ): Promise<void> {
+    await this.database.writeTransaction('set change request follow source', (connection) => {
+      connection
+        .prepare(
+          `INSERT INTO change_request_follow_source (request_id, enabled, paused_reason, paused_at_sha, updated_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(request_id) DO UPDATE SET
+             enabled = excluded.enabled, paused_reason = excluded.paused_reason,
+             paused_at_sha = excluded.paused_at_sha, updated_at = excluded.updated_at`,
+        )
+        .run(requestId, state.enabled ? 1 : 0, state.pausedReason, state.pausedAtSha, at);
+    });
+  }
+
+  async insertActivity(requestId: string, activity: ChangeRequestActivity): Promise<void> {
+    await this.database.writeTransaction('insert change request activity', (connection) => {
+      connection
+        .prepare(
+          `INSERT INTO change_request_activity (id, request_id, request_number, kind, actor_json, changes_json, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          activity.id,
+          requestId,
+          activity.requestNumber,
+          activity.kind,
+          activity.actor ? JSON.stringify(activity.actor) : null,
+          JSON.stringify(activity.changes),
+          activity.createdAt,
+        );
+    });
+  }
+
+  listActivity(requestId: string): ChangeRequestActivity[] {
+    return this.database.read((connection) =>
+      (
+        connection
+          .prepare('SELECT * FROM change_request_activity WHERE request_id = ? ORDER BY created_at, id')
+          .all(requestId) as Array<{
+          id: string;
+          request_number: number;
+          kind: ChangeRequestActivity['kind'];
+          actor_json: string | null;
+          changes_json: string;
+          created_at: string;
+        }>
+      ).map((row) => ({
+        id: row.id,
+        requestNumber: Number(row.request_number),
+        kind: row.kind,
+        actor: row.actor_json ? (JSON.parse(row.actor_json) as ChangeRequestActor) : null,
+        changes: JSON.parse(row.changes_json) as ChangeRequestActivity['changes'],
+        createdAt: row.created_at,
+      })),
     );
   }
 

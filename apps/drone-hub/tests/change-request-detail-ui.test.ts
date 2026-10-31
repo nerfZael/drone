@@ -60,7 +60,8 @@ describe('change request presentation', () => {
 
     expect(detail).toContain('aria-label="Change request revision"');
     expect(detail).toContain('Revision {revision.number}');
-    expect(detail).toContain('selectedRevision.commits.map((commit) =>');
+    // A revision's commits read in the conversation timeline, where it was pushed.
+    expect(source('../src/droneHub/changeRequests/ChangeRequestTimeline.tsx')).toContain('revision.commits.map((commit) =>');
     expect(detail).toContain('loadChangeRequestDiff(request.number, path, selectedRevisionNumber)');
     expect(api).toContain('/revisions`');
     expect(api).toContain('revision=${encodeURIComponent(revision)}');

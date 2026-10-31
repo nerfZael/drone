@@ -56,7 +56,7 @@ export function registerChangeRequestMcpTools(
     {
       title: 'Get change request',
       description:
-        "Read a native DroneHub change request by integer requestNumber, with its destination's latest state, the ways it can land, and its landing history. stackedOn and stackedBelow give the requests it is stacked on and that are stacked on it, landingNotes says what landing it also does, and sourceAhead means its source branch has commits it doesn't include yet (refresh it with update_change_request refreshSnapshot). This is public, read-only review access.",
+        "Read a native DroneHub change request by integer requestNumber, with its destination's latest state, the ways it can land, and its landing history. stackedOn and stackedBelow give the requests it is stacked on and that are stacked on it, landingNotes says what landing it also does, and sourceAhead means its source branch has commits it doesn't include yet, listed in sourceNewCommits (add them with update_change_request refreshSnapshot). This is public, read-only review access.",
       inputSchema: { requestNumber: z.number().int().positive() },
     },
     async (args) => {
@@ -544,7 +544,12 @@ export function registerChangeRequestMcpTools(
     },
     async (args) => {
       await requireOwnedChangeRequest(context, requestJson, args.requestNumber);
-      return toolResult(await requestJson(requestPath(args.requestNumber, '/close'), { method: 'POST' }));
+      return toolResult(
+        await requestJson(requestPath(args.requestNumber, '/close'), {
+          method: 'POST',
+          body: JSON.stringify({ actor: changeRequestActor(context) }),
+        }),
+      );
     },
   );
 }

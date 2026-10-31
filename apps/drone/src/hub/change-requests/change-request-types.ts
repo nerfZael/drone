@@ -1,4 +1,6 @@
 export type {
+  ChangeRequestActivity,
+  ChangeRequestFollowSource,
   ChangeRequestActor,
   ChangeRequestAssessment,
   ChangeRequestChanges,

@@ -1,4 +1,5 @@
 import type {
+  ChangeRequestActivity,
   ChangeRequestChanges,
   ChangeRequestCheckoutView,
   ChangeRequestLanding,
@@ -64,6 +65,8 @@ export function createChangeRequest(input: {
   return requestMutation('/api/change-requests', 'POST', {
     ...input,
     actor: userActor(),
+    // The chat it is made for hears about comments, as if it had made it.
+    subscribeChat: true,
   });
 }
 
@@ -187,7 +190,19 @@ export function revertChangeRequest(requestNumber: number): Promise<ChangeReques
 }
 
 export function closeChangeRequest(requestNumber: number): Promise<ChangeRequestView> {
-  return requestMutation(`${requestPath(requestNumber)}/close`, 'POST');
+  return requestMutation(`${requestPath(requestNumber)}/close`, 'POST', { actor: userActor() });
+}
+
+/** Turns Follow branch on or off: new commits on the source branch become revisions by themselves. */
+export function setChangeRequestFollowSource(requestNumber: number, enabled: boolean): Promise<ChangeRequestView> {
+  return requestMutation(`${requestPath(requestNumber)}/follow-source`, 'PATCH', { enabled, actor: userActor() });
+}
+
+/** Edits and closes, oldest first, for the request's timeline. */
+export function loadChangeRequestActivity(requestNumber: number): Promise<ChangeRequestActivity[]> {
+  return requestJson<{ ok: true; activity: ChangeRequestActivity[] }>(`${requestPath(requestNumber)}/activity`).then(
+    (payload) => payload.activity,
+  );
 }
 
 export function getChangeRequestPolicy(repoPath: string): Promise<ChangeRequestPolicyView> {

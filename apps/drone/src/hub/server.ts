@@ -405,6 +405,10 @@ import { ChannelService } from './channels/channel-service';
 import { registerChannelRoutes } from './channels/channel-routes';
 import { registerChangeRequestFeature } from './change-requests/register-change-request-feature';
 import { registerChangeRequestAgentFeature } from './change-requests/agents/register-change-request-agent-feature';
+import {
+  CHANGE_REQUEST_AUTHOR_EVENTS,
+  CHANGE_REQUEST_AUTHOR_SUBSCRIPTION_INTENT,
+} from './change-requests/change-request-author-subscription';
 import { getChangeRequestRepository } from './change-requests/change-request-repository';
 import { partitionWorkflowChatEntries } from './workflows/workflow-chat-metadata';
 import { workflowChildDroneMetadata } from './workflows/workflow-child-drone-metadata';
@@ -6047,6 +6051,19 @@ async function startDroneHubApiServerWithLifecycle(
   const changeRequestFeature = registerChangeRequestFeature(apiRouter, {
     writeSseEvent: writeHubSseEvent,
     nowIso,
+    subscribeAuthorChat: async (request) => {
+      if (!resourceSubscriptionService) throw new Error('resource subscriptions are unavailable');
+      // Requests made outside a chat (no chat id) have no chat to tell.
+      if (!request.chatId || !request.droneId) return;
+      await resourceSubscriptionService.subscribe({
+        subscriber: { chatId: request.chatId, droneId: request.droneId, chatName: request.chatName },
+        provider: 'drone-hub',
+        resourceType: 'change_request',
+        resourceId: String(request.number),
+        events: [...CHANGE_REQUEST_AUTHOR_EVENTS],
+        intent: CHANGE_REQUEST_AUTHOR_SUBSCRIPTION_INTENT,
+      });
+    },
     // Change request pages poll per drone; the compatibility resolver rebuilt the whole registry each time (~6 s).
     resolveDrone: resolveCanonicalDroneOrPendingForReadRef,
     resolveDroneWithChats: resolveDroneOrPendingForReadRef,

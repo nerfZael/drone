@@ -39,6 +39,7 @@ import {
   type ChangeRequestReviewWorkspace,
 } from './change-request-review-workspace';
 import type {
+  ChangeRequestActivity,
   ChangeRequestActor,
   ChangeRequestChanges,
   ChangeRequestCheckoutRef,
@@ -151,6 +152,8 @@ export class ChangeRequestService {
   private readonly agentCheckouts: ChangeRequestAgentCheckouts;
   private readonly comments: ChangeRequestComments;
   private readonly assessmentCache = new Map<string, { conflicted: boolean; conflictFiles: string[] }>();
+  /** Follow branch: the new tip each followed request saw, and since when, to wait out a burst of commits. */
+  private readonly followSeen = new Map<string, { sha: string; since: number }>();
   private readonly lineStatsCache = new Map<string, ChangeRequestLineStats | null>();
   private readonly mediaCache = new Map<string, Buffer>();
   private readonly upstreamCache = new Map<string, { tracks: boolean; at: number }>();
@@ -268,6 +271,7 @@ export class ChangeRequestService {
         },
         revision,
       );
+      await this.rememberSourceTip(store, created, source.headSha);
       return await this.view(created);
     } catch (error) {
       if (revision) await this.capture.discard(store, revision);
@@ -275,6 +279,14 @@ export class ChangeRequestService {
     } finally {
       await this.reviewStore.deleteRefsBestEffort(store, [source.tempRef]);
     }
+  }
+
+  /** A captured source head is the branch's latest known tip; reads after it must not see an older one. */
+  private async rememberSourceTip(store: ReviewStore, record: ChangeRequestRecord, headSha: string): Promise<void> {
+    if (!record.source) return;
+    await this.destinations
+      .rememberTip(store, { kind: 'checkout', checkout: record.source.checkout }, record.source.branch, headSha)
+      .catch(() => {});
   }
 
   async get(requestNumberRaw: unknown, options: { refresh?: boolean } = {}): Promise<ChangeRequestView> {
@@ -386,6 +398,7 @@ export class ChangeRequestService {
       const actor = normalizeChangeRequestActor(input.actor ?? current.createdBy);
       let revision: ChangeRequestRevisionInsert | null = null;
       let tempRef: string | null = null;
+      let capturedHead: string | null = null;
       try {
         if (input.refreshSnapshot === true) {
           if (!current.source) {
@@ -397,6 +410,7 @@ export class ChangeRequestService {
           }
           const source = await this.capture.captureSource(store, current.source.checkout);
           tempRef = source.tempRef;
+          capturedHead = source.headSha;
           if (source.branch !== current.source.branch) {
             throw new ChangeRequestError(
               `The source checkout switched from ${current.source.branch} to ${source.branch}. Switch back or open a new change request.`,
@@ -404,7 +418,9 @@ export class ChangeRequestService {
               'source_switched',
             );
           }
-          revision = await this.capture.buildRevision(store, {
+          // Nothing new on the source: the same head would make the same revision again.
+          const unchanged = !retargeted && source.headSha === this.currentRevision(current).sourceHeadSha;
+          if (!unchanged) revision = await this.capture.buildRevision(store, {
             requestId: id,
             revisionNumber: current.revision + 1,
             sourceHeadSha: source.headSha,
@@ -436,6 +452,8 @@ export class ChangeRequestService {
         const updated = revision
           ? await this.deps.repository.updateWithRevision(id, patch, revision)
           : await this.deps.repository.update(id, patch);
+        await this.recordEdit(current, updated, actor);
+        if (capturedHead) await this.rememberSourceTip(store, updated, capturedHead);
         await this.deps.githubMirrorLifecycle?.syncAfterNativeUpdate(updated);
         return await this.view(this.requiredRecord(id));
       } catch (error) {
@@ -447,10 +465,111 @@ export class ChangeRequestService {
     });
   }
 
-  async close(requestNumberRaw: unknown): Promise<ChangeRequestView> {
+  /** An edit's title, description and destination changes, for the request's timeline. Revisions record themselves. */
+  private async recordEdit(
+    before: ChangeRequestRecord,
+    after: ChangeRequestRecord,
+    actor: ChangeRequestActor,
+  ): Promise<void> {
+    const destinationLabel = (record: ChangeRequestRecord) =>
+      `${record.destination.branch} @ ${
+        record.destination.location.kind === 'origin' ? 'origin' : checkoutId(record.destination.location.checkout)
+      }`;
+    const changes: ChangeRequestActivity['changes'] = {
+      ...(before.title !== after.title ? { title: { from: before.title, to: after.title } } : {}),
+      ...(before.description !== after.description ? { description: true } : {}),
+      ...(!sameDestination(before.destination, after.destination)
+        ? { destination: { from: destinationLabel(before), to: destinationLabel(after) } }
+        : {}),
+    };
+    if (Object.keys(changes).length === 0) return;
+    await this.deps.repository.insertActivity(after.id, {
+      id: crypto.randomUUID(),
+      requestNumber: after.number,
+      kind: 'edited',
+      actor,
+      changes,
+      createdAt: this.deps.now(),
+    });
+  }
+
+  /** Turns Follow branch on or off; turning it on clears a pause. */
+  async setFollowSource(requestNumberRaw: unknown, enabled: boolean, actorRaw?: ChangeRequestActor): Promise<ChangeRequestView> {
+    const record = this.requiredOpenRecord(this.requiredRecord(requestNumberRaw).id);
+    if (enabled && !record.source) {
+      throw new ChangeRequestError('This change request has no source branch to follow.', 409, 'source_missing');
+    }
+    const before = this.deps.repository.followSource(record.id);
+    await this.deps.repository.setFollowSource(record.id, { enabled, pausedReason: null, pausedAtSha: null }, this.deps.now());
+    if (before.enabled !== enabled) {
+      await this.deps.repository.insertActivity(record.id, {
+        id: crypto.randomUUID(),
+        requestNumber: record.number,
+        kind: 'edited',
+        actor: actorRaw ? normalizeChangeRequestActor(actorRaw) : null,
+        changes: { followSource: enabled },
+        createdAt: this.deps.now(),
+      });
+    }
+    await this.deps.repository.emitEvent(record.id, 'change_request.updated', this.deps.now());
+    return await this.view(this.requiredRecord(record.id));
+  }
+
+  /**
+   * One pass of Follow branch: each followed request whose source branch has new commits, quiet
+   * for at least settleMs, gets them as a revision. Bursts of commits become one revision; a
+   * request that can't follow pauses with the reason until its branch moves again.
+   */
+  async followSources(settleMs: number): Promise<void> {
+    for (const id of this.deps.repository.listFollowedRequestIds()) {
+      const record = this.deps.repository.get(id);
+      if (!record || record.status !== 'open') continue;
+      const follow = this.deps.repository.followSource(id);
+      const store = await this.storeFor(record).catch(() => null);
+      if (!store) continue;
+      const source = await this.sourceState(store, record, true).catch(() => null);
+      if (!source?.ahead || !source.tipSha) {
+        this.followSeen.delete(id);
+        continue;
+      }
+      if (follow.pausedReason && follow.pausedAtSha === source.tipSha) continue;
+      const seen = this.followSeen.get(id);
+      if (!seen || seen.sha !== source.tipSha) {
+        this.followSeen.set(id, { sha: source.tipSha, since: Date.now() });
+        continue;
+      }
+      if (Date.now() - seen.since < settleMs) continue;
+      this.followSeen.delete(id);
+      try {
+        await this.update(record.number, { refreshSnapshot: true, actor: FOLLOW_SOURCE_ACTOR });
+        if (follow.pausedReason) {
+          await this.deps.repository.setFollowSource(id, { enabled: true, pausedReason: null, pausedAtSha: null }, this.deps.now());
+        }
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        await this.deps.repository.setFollowSource(id, { enabled: true, pausedReason: reason, pausedAtSha: source.tipSha }, this.deps.now());
+        await this.deps.repository.emitEvent(id, 'change_request.updated', this.deps.now()).catch(() => {});
+      }
+    }
+  }
+
+  /** Edits and closes, oldest first; revisions, landings and comments have their own lists. */
+  activity(requestNumberRaw: unknown): ChangeRequestActivity[] {
+    return this.deps.repository.listActivity(this.requiredRecord(requestNumberRaw).id);
+  }
+
+  async close(requestNumberRaw: unknown, actorRaw?: ChangeRequestActor): Promise<ChangeRequestView> {
     const id = this.requiredRecord(requestNumberRaw).id;
     return await this.withLock(id, async () => {
       const closed = await this.lifecycle.completeClose(this.requiredOpenRecord(id));
+      await this.deps.repository.insertActivity(id, {
+        id: crypto.randomUUID(),
+        requestNumber: closed.number,
+        kind: 'closed',
+        actor: actorRaw ? normalizeChangeRequestActor(actorRaw) : null,
+        changes: {},
+        createdAt: this.deps.now(),
+      });
       await this.deps.githubMirrorLifecycle?.closeAfterNativeCompletion(closed);
       return await this.view(this.requiredRecord(id));
     });
@@ -720,23 +839,31 @@ export class ChangeRequestService {
     };
   }
 
-  /** Whether the source branch has commits the request doesn't include yet. */
-  private async sourceAhead(
+  /** Whether the source branch has commits the request doesn't include yet, and which. */
+  private async sourceState(
     store: ReviewStore,
     record: ChangeRequestRecord,
     refresh: boolean,
-  ): Promise<boolean> {
-    if (!record.source) return false;
+  ): Promise<{ ahead: boolean; commits: ChangeRequestSourceCommit[]; asOf: string | null; fresh: boolean; tipSha: string | null }> {
+    const none = { ahead: false, commits: [], asOf: null, fresh: false, tipSha: null };
+    if (!record.source) return none;
     // Only revisions captured from the source branch say where it was.
     const captured = this.deps.repository
       .listRevisions(record.id)
       .filter((revision) => revision.origin.kind === 'checkout' || revision.origin.kind === 'stacked_landing')
       .sort((left, right) => right.number - left.number)[0];
-    if (!captured) return false;
+    if (!captured) return none;
     const tip = await this.destinations
       .branchTip(store, { kind: 'checkout', checkout: record.source.checkout }, record.source.branch, { refresh })
       .catch(() => null);
-    return Boolean(tip?.sha && tip.sha !== captured.sourceHeadSha);
+    const read = { asOf: tip?.asOf ?? null, fresh: tip?.fresh ?? false, tipSha: tip?.sha ?? null };
+    if (!tip?.sha || tip.sha === captured.sourceHeadSha) return { ...none, ...read };
+    // A tip the revision already contains is an older reading: nothing new.
+    if (await this.reviewStore.isAncestor(store, tip.sha, captured.sourceHeadSha).catch(() => false)) {
+      return { ...none, ...read };
+    }
+    const commits = await this.logCommits(store, `${captured.sourceHeadSha}..${tip.sha}`, 50);
+    return { ahead: true, commits, ...read };
   }
 
   /** A new change request that undoes a landed one on top of the destination's current tip. */
@@ -1201,6 +1328,12 @@ export class ChangeRequestService {
       commentsUpdatedAt: counts.updatedAt,
       ...(await this.stackLinks(record)),
       sourceAhead: false,
+      sourceNewCommits: [] as ChangeRequestSourceCommit[],
+      sourceTipAsOf: null as string | null,
+      sourceTipFresh: false,
+      followSource: (({ enabled, pausedReason }) => ({ enabled, pausedReason }))(
+        this.deps.repository.followSource(record.id),
+      ),
       landingNotes: [] as string[],
       lineStats: null as ChangeRequestLineStats | null,
       landingOptions: [] as ChangeRequestLandingOption[],
@@ -1231,7 +1364,11 @@ export class ChangeRequestService {
     base.destinationSha = tip.sha;
     base.destinationAsOf = tip.asOf;
     base.landingOptions = await this.landingOptions(store, record);
-    base.sourceAhead = await this.sourceAhead(store, record, options.refresh === true);
+    const source = await this.sourceState(store, record, options.refresh === true);
+    base.sourceAhead = source.ahead;
+    base.sourceNewCommits = source.commits;
+    base.sourceTipAsOf = source.asOf;
+    base.sourceTipFresh = source.fresh;
     if (base.stackedBelow.length > 0) {
       const children = base.stackedBelow.map((number) => `#${number}`);
       const list = children.length === 1 ? children[0] : `${children.slice(0, -1).join(', ')} and ${children.at(-1)}`;
@@ -1404,14 +1541,13 @@ export class ChangeRequestService {
 
   private async sourceCommits(store: ReviewStore, revision: ChangeRequestRevisionRecord): Promise<ChangeRequestSourceCommit[]> {
     if (revision.origin.kind === 'revert') return [];
+    return await this.logCommits(store, `${revision.baseSha}..${revision.sourceRef}`, 500);
+  }
+
+  /** Commits in a range, oldest first. */
+  private async logCommits(store: ReviewStore, range: string, maxCount: number): Promise<ChangeRequestSourceCommit[]> {
     const result = await this.reviewStore
-      .raw(store, [
-        'log',
-        '--reverse',
-        '--max-count=500',
-        '--format=%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%s%x1e',
-        `${revision.baseSha}..${revision.sourceRef}`,
-      ])
+      .raw(store, ['log', '--reverse', `--max-count=${maxCount}`, '--format=%H%x1f%P%x1f%an%x1f%ae%x1f%aI%x1f%s%x1e', range])
       .catch(() => null);
     if (!result || result.code !== 0) return [];
     return result.stdout
@@ -1438,6 +1574,9 @@ export class ChangeRequestService {
     return await this.operationLock.withLock(`request:${id}`, operation);
   }
 }
+
+/** Who adds the revisions Follow branch makes. */
+const FOLLOW_SOURCE_ACTOR: ChangeRequestActor = { kind: 'system', id: null, label: 'Follow branch' };
 
 function sameDestination(left: ChangeRequestDestination, right: ChangeRequestDestination): boolean {
   return (

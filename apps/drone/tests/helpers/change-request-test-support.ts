@@ -12,6 +12,7 @@ import type {
 } from '../../src/hub/change-requests/change-request-repository';
 import type { ChangeRequestDomainEventType } from '../../src/hub/change-requests/change-request-events';
 import type {
+  ChangeRequestActivity,
   ChangeRequestRecord,
   ChangeRequestRevisionRecord,
 } from '../../src/hub/change-requests/change-request-types';
@@ -207,6 +208,29 @@ export class MemoryChangeRequestRepository implements ChangeRequestRepository {
 
   commentCounts() {
     return { openThreads: 0, comments: 0, updatedAt: null };
+  }
+
+  private readonly activity = new Map<string, ChangeRequestActivity[]>();
+  private readonly follows = new Map<string, { enabled: boolean; pausedReason: string | null; pausedAtSha: string | null }>();
+
+  followSource(requestId: string) {
+    return this.follows.get(requestId) ?? { enabled: false, pausedReason: null, pausedAtSha: null };
+  }
+
+  listFollowedRequestIds(): string[] {
+    return [...this.follows].filter(([id, state]) => state.enabled && this.records.get(id)?.status === 'open').map(([id]) => id);
+  }
+
+  async setFollowSource(requestId: string, state: { enabled: boolean; pausedReason: string | null; pausedAtSha: string | null }) {
+    this.follows.set(requestId, { ...state });
+  }
+
+  async insertActivity(requestId: string, activity: ChangeRequestActivity): Promise<void> {
+    this.activity.set(requestId, [...(this.activity.get(requestId) ?? []), structuredClone(activity)]);
+  }
+
+  listActivity(requestId: string): ChangeRequestActivity[] {
+    return structuredClone(this.activity.get(requestId) ?? []);
   }
 
   private storeRevision(id: string, revision: ChangeRequestRevisionInsert): void {

@@ -444,6 +444,103 @@ test('agents need write access to the checkout they land in', async () => {
   }
 });
 
+test('edits and the close are kept for the timeline, with who made them; a refresh alone records nothing', async () => {
+  const f = await fixture();
+  try {
+    await featureInAlpha(f);
+    await f.service.create({ droneRef: 'alpha', title: 'Evolving', actor: user });
+    await commitFile(f.alpha, 'src/feature.txt', 'feature v2\n');
+    await f.service.update(1, { refreshSnapshot: true, actor: chatActor });
+    assert.deepEqual(f.service.activity(1), []);
+
+    await f.service.update(1, { title: 'Evolved', description: 'Now with notes', actor: chatActor });
+    await f.service.update(1, { title: 'Evolved', destinationBranch: 'dev', actor: user });
+    await f.service.close(1, user);
+
+    const activity = f.service.activity(1);
+    assert.deepEqual(
+      activity.map((item) => [item.kind, item.actor?.label, item.changes]),
+      [
+        ['edited', 'alpha/default', { title: { from: 'Evolving', to: 'Evolved' }, description: true }],
+        ['edited', 'Tester', { destination: { from: 'main @ origin', to: 'dev @ origin' } }],
+        ['closed', 'Tester', {}],
+      ],
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('after a refresh the request is not ahead of its source, and refreshing again without new commits adds no revision', async () => {
+  const f = await fixture();
+  try {
+    await featureInAlpha(f);
+    await f.service.create({ droneRef: 'alpha', title: 'Evolving', actor: user });
+    // Reading the source tip remembers it: this is the reading that went stale.
+    assert.equal((await f.service.get(1, { refresh: true })).sourceAhead, false);
+    await commitFile(f.alpha, 'src/feature.txt', 'feature v2\n');
+
+    const refreshed = await f.service.update(1, { refreshSnapshot: true, actor: user });
+    assert.equal(refreshed.revision, 2);
+    // The remembered tip is revision 1's head, which revision 2 contains: nothing new.
+    assert.equal(refreshed.sourceAhead, false);
+    assert.equal((await f.service.get(1)).sourceAhead, false);
+
+    const again = await f.service.update(1, { refreshSnapshot: true, actor: user });
+    assert.equal(again.revision, 2);
+    assert.equal((await f.service.revisions(1)).length, 2);
+
+    await commitFile(f.alpha, 'src/feature.txt', 'feature v3\n');
+    assert.equal((await f.service.get(1, { refresh: true })).sourceAhead, true);
+  } finally {
+    await f.close();
+  }
+});
+
+test('the view lists the new commits on the source; Follow branch adds a burst of them as one revision, and pauses when it cannot', async () => {
+  const f = await fixture();
+  try {
+    await featureInAlpha(f);
+    await f.service.create({ droneRef: 'alpha', title: 'Followed', actor: user });
+    await commitFile(f.alpha, 'src/feature.txt', 'feature v2\n');
+    const ahead = await f.service.get(1, { refresh: true });
+    assert.equal(ahead.sourceAhead, true);
+    assert.equal(ahead.sourceTipFresh, true);
+    assert.equal(ahead.sourceNewCommits.length, 1);
+
+    await f.service.setFollowSource(1, true, user);
+    assert.deepEqual((await f.service.get(1)).followSource, { enabled: true, pausedReason: null });
+    // The first pass only notes the new tip; another commit before the next pass starts the wait again.
+    await f.service.followSources(0);
+    await commitFile(f.alpha, 'src/feature.txt', 'feature v3\n');
+    await f.service.followSources(0);
+    assert.equal((await f.service.get(1)).revision, 1);
+    await f.service.followSources(0);
+    const followed = await f.service.get(1);
+    assert.equal(followed.revision, 2);
+    assert.equal(followed.sourceAhead, false);
+    const revisions = await f.service.revisions(1);
+    assert.equal(revisions[0]!.createdBy.label, 'Follow branch');
+    assert.equal(revisions[0]!.commits.length, 3);
+
+    // A source checkout on another branch can't be followed: it pauses with the reason, once.
+    await commitFile(f.alpha, 'src/feature.txt', 'feature v4\n');
+    await git(f.alpha, 'checkout', '-q', '-b', 'elsewhere');
+    await f.service.followSources(0);
+    await f.service.followSources(0);
+    const paused = await f.service.get(1);
+    assert.equal(paused.revision, 2);
+    assert.match(paused.followSource.pausedReason ?? '', /switched from feature to elsewhere/);
+
+    assert.deepEqual(
+      f.service.activity(1).map((item) => item.changes),
+      [{ followSource: true }],
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 test('refresh, retarget and a switched source', async () => {
   const f = await fixture();
   try {

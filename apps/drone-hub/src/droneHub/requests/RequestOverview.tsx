@@ -6,6 +6,8 @@ export type RequestOverviewFact = {
   label: string;
   value: string;
   mono?: boolean;
+  /** A control beside the value, such as a toggle for it. */
+  action?: React.ReactNode;
 };
 
 export function RequestOverview({
@@ -57,10 +59,11 @@ export function RequestOverview({
                   {fact.label}
                 </dt>
                 <dd
-                  className={`mt-0.5 break-words text-11 text-[var(--fg-secondary)] ${fact.mono ? 'font-mono text-10' : ''}`}
+                  className={`mt-0.5 flex items-baseline justify-between gap-2 break-words text-11 text-[var(--fg-secondary)] ${fact.mono ? 'font-mono text-10' : ''}`}
                   title={fact.value}
                 >
-                  {fact.value || '—'}
+                  <span className="min-w-0">{fact.value || '—'}</span>
+                  {fact.action}
                 </dd>
               </div>
             ))}

@@ -6,6 +6,7 @@ import type { HubRouter } from '../hub-router';
 import { registerChangeRequestRoutes } from '../routes/change-request-routes';
 import type { ChangeRequestDomainEvent } from './change-request-events';
 import type { ChangeRequestService } from './change-request-service';
+import type { ChangeRequestView } from './change-request-types';
 import { changeRequestEventFromOutbox } from './change-request-outbox';
 import { getChangeRequestRepository } from './change-request-repository';
 import {
@@ -20,6 +21,8 @@ export type RegisterChangeRequestFeatureDependencies = Omit<
   writeSseEvent: (res: ServerResponse, event: string, data: unknown) => void;
   nowIso: () => string;
   deliverEvent?: (event: ChangeRequestDomainEvent) => Promise<void>;
+  /** Subscribes a request's own chat to it, for requests made from the Hub UI. */
+  subscribeAuthorChat?: (request: ChangeRequestView) => Promise<void>;
   log: (level: 'info' | 'warn', message: string, details?: Record<string, unknown>) => void;
 };
 
@@ -104,11 +107,36 @@ export function registerChangeRequestFeature(
     writeSseEvent: dependencies.writeSseEvent,
     nowIso: dependencies.nowIso,
     subscribeToChanges,
+    subscribeAuthorChat: dependencies.subscribeAuthorChat,
   });
+  // Follow branch: new commits on a followed request's source become a revision once the branch is quiet.
+  let following: Promise<void> | null = null;
+  const followTimer = setInterval(() => {
+    if (following) return;
+    following = feature.service
+      .followSources(FOLLOW_SOURCE_SETTLE_MS)
+      .catch((error: unknown) => {
+        dependencies.log('warn', 'change request follow branch failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      })
+      .finally(() => {
+        following = null;
+      });
+  }, FOLLOW_SOURCE_INTERVAL_MS);
+  followTimer.unref?.();
   return {
     handleOutboxEvent,
     service: feature.service,
     subscribeToChanges,
-    stop: async () => observers.clear(),
+    stop: async () => {
+      clearInterval(followTimer);
+      await following;
+      observers.clear();
+    },
   };
 }
+
+/** How often followed branches are read, and how long one must stay put before its commits become a revision. */
+const FOLLOW_SOURCE_INTERVAL_MS = 15_000;
+const FOLLOW_SOURCE_SETTLE_MS = 30_000;

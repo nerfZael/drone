@@ -132,6 +132,37 @@ export type ChangeRequestRevisionView = ChangeRequestRevision & {
   commits: ChangeRequestSourceCommit[];
 };
 
+/**
+ * "Follow branch": while on, the Hub adds new commits on the source branch as a revision once the
+ * branch has been quiet for a moment. It pauses itself, with the reason, when it can't.
+ */
+export type ChangeRequestFollowSource = {
+  enabled: boolean;
+  pausedReason: string | null;
+};
+
+/**
+ * Something done to a change request that leaves no revision, landing or comment behind: an edit
+ * of its title, description or destination, or closing it. Revisions, landings and comments are
+ * their own records.
+ */
+export type ChangeRequestActivity = {
+  id: string;
+  requestNumber: number;
+  kind: 'edited' | 'closed';
+  /** Who did it; null when the caller didn't say. */
+  actor: ChangeRequestActor | null;
+  /** For edits, what changed. Destinations read as "branch @ location". */
+  changes: {
+    title?: { from: string; to: string };
+    description?: boolean;
+    destination?: { from: string; to: string };
+    /** Follow branch was turned on or off. */
+    followSource?: boolean;
+  };
+  createdAt: string;
+};
+
 export type ChangeRequestLandingMethod = 'merge' | 'commit' | 'stage' | 'publish';
 export type ChangeRequestLandingStatus = 'prepared' | 'done' | 'failed';
 
@@ -209,6 +240,13 @@ export type ChangeRequestView = Omit<ChangeRequestRecord, 'id' | 'githubMirror'>
     stackedOnClosed: number | null;
     /** The source branch has commits the current revision doesn't include. */
     sourceAhead: boolean;
+    /** Those commits, oldest first (at most 50). */
+    sourceNewCommits: ChangeRequestSourceCommit[];
+    /** When the source branch was last read, and whether this view read it just now. */
+    sourceTipAsOf: string | null;
+    sourceTipFresh: boolean;
+    /** Whether new commits on the source branch become revisions by themselves. */
+    followSource: ChangeRequestFollowSource;
     /** What landing this request will also do, such as moving stacked requests. */
     landingNotes: string[];
   };

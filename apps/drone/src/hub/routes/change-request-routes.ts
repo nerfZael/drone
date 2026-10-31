@@ -6,6 +6,7 @@ import type { ChangeRequestService } from '../change-requests/change-request-ser
 import type {
   ChangeRequestActor,
   ChangeRequestStatus,
+  ChangeRequestView,
 } from '../change-requests/change-request-types';
 import type { ChangeRequestDomainEvent } from '../change-requests/change-request-events';
 import type { HubRouteHandler, HubRouter } from '../hub-router';
@@ -17,6 +18,8 @@ type ChangeRequestRouteDependencies = {
   writeSseEvent: (res: ServerResponse, event: string, data: unknown) => void;
   nowIso: () => string;
   subscribeToChanges?: (observer: (event: ChangeRequestDomainEvent) => void) => () => void;
+  /** Subscribes the request's own chat to its comments, merge and close. */
+  subscribeAuthorChat?: (request: ChangeRequestView) => Promise<void>;
 };
 
 export function registerChangeRequestRoutes(
@@ -118,7 +121,16 @@ export function registerChangeRequestRoutes(
       createFrom: optionalString(body.createFrom),
       actor: requestActor(body.actor),
     });
-    json(201, { ok: true, request });
+    // Made from the Hub UI for one of a drone's chats: that chat hears about comments, as if it had made it.
+    let subscriptionWarning: string | undefined;
+    if (body.subscribeChat === true && deps.subscribeAuthorChat) {
+      await deps.subscribeAuthorChat(request).catch((error: unknown) => {
+        subscriptionWarning = `The change request was created, but its chat is not subscribed to its comments: ${
+          error instanceof Error ? error.message : String(error)
+        }`;
+      });
+    }
+    json(201, { ok: true, request, ...(subscriptionWarning ? { subscriptionWarning } : {}) });
   });
 
   route.get('/api/change-requests/:requestNumber', async ({ params, url, json }) => {
@@ -182,9 +194,24 @@ export function registerChangeRequestRoutes(
     json(200, { ok: true, request });
   });
 
-  route.post('/api/change-requests/:requestNumber/close', async ({ params, json }) => {
-    const request = await service().close(params.requestNumber);
+  route.post('/api/change-requests/:requestNumber/close', async ({ params, readJson, json }) => {
+    const body = (await readJson<Record<string, unknown>>().catch(() => null)) ?? {};
+    const request = await service().close(params.requestNumber, body.actor ? requestActor(body.actor) : undefined);
     json(200, { ok: true, request });
+  });
+
+  route.patch('/api/change-requests/:requestNumber/follow-source', async ({ params, readJson, json }) => {
+    const body = await readJson<Record<string, unknown>>();
+    const request = await service().setFollowSource(
+      params.requestNumber,
+      body.enabled === true,
+      body.actor ? requestActor(body.actor) : undefined,
+    );
+    json(200, { ok: true, request });
+  });
+
+  route.get('/api/change-requests/:requestNumber/activity', async ({ params, json }) => {
+    json(200, { ok: true, activity: service().activity(params.requestNumber) });
   });
 
   route.post('/api/change-requests/:requestNumber/land', async ({ params, readJson, json }) => {

@@ -32,6 +32,10 @@ import { mcpChatAccessAllowsDrone, type McpChatAccessKind } from './mcp-chat-acc
 import type { McpTokenIdentity } from './mcp-tokens';
 import { registerChangeRequestMcpTools } from './change-requests/change-request-mcp-tools';
 import {
+  CHANGE_REQUEST_AUTHOR_EVENTS,
+  CHANGE_REQUEST_AUTHOR_SUBSCRIPTION_INTENT,
+} from './change-requests/change-request-author-subscription';
+import {
   CHANGE_REQUEST_CHAT_EXECUTE_TOOL_NAMES,
   CHANGE_REQUEST_COMMENT_TOOL_NAMES,
   CHANGE_REQUEST_MCP_TOOL_NAMES,
@@ -1567,9 +1571,6 @@ async function subscribeCreatorToCreatedChat(
   }
 }
 
-const CREATED_CHANGE_REQUEST_SUBSCRIPTION_INTENT =
-  'You created this change request. When someone comments, read the comment with list_change_request_comments and address it: change the code and refresh the request, reply, or resolve the thread. When the stack changes it (a request stacked on it landed, or the one it was stacked on landed and it moved), check that it still builds and its diff is right. When it is merged or closed, continue or wrap up the work it was part of.';
-
 /**
  * Subscribes the calling chat to comments on, and the merge or close of, a
  * change request it just created. This is the only way the creator hears
@@ -1589,13 +1590,8 @@ async function subscribeCreatorToChangeRequest(
         provider: 'drone-hub',
         resourceType: 'change_request',
         resourceId,
-        events: [
-          'change_request.comment.created',
-          'change_request.stack_updated',
-          'change_request.merged',
-          'change_request.closed',
-        ],
-        intent: CREATED_CHANGE_REQUEST_SUBSCRIPTION_INTENT,
+        events: [...CHANGE_REQUEST_AUTHOR_EVENTS],
+        intent: CHANGE_REQUEST_AUTHOR_SUBSCRIPTION_INTENT,
         subscriber: subscriptionSubscriber(context),
       }),
     });

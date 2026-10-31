@@ -79,6 +79,16 @@ export class ChangeRequestDestinations {
     return { sha, asOf: tracked?.fetchedAt ?? null, fresh: false };
   }
 
+  /**
+   * Remembers a branch tip read some other way, such as a captured source head, so later reads
+   * that don't fetch never report an older one.
+   */
+  async rememberTip(store: ReviewStore, location: ChangeRequestLocation, branch: string, sha: string): Promise<void> {
+    const result = await this.deps.reviewStore.raw(store, ['update-ref', reviewRefs.track(location, branch), sha]);
+    if (result.code !== 0) return;
+    await this.deps.repository.recordTracking(store.repositoryId, locationKey(location), branch, sha, this.deps.now());
+  }
+
   private async fetchCheckoutBranch(
     store: ReviewStore,
     location: Extract<ChangeRequestLocation, { kind: 'checkout' }>,

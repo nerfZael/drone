@@ -25,6 +25,8 @@ import { requestJson } from '../http';
 import { RequestOverview } from '../requests/RequestOverview';
 import { InlineMarkdown } from '../requests/request-text';
 import { ChangeRequestAgentsSection } from './ChangeRequestAgentsSection';
+import { ChangeRequestSourceUpdates } from './ChangeRequestSourceUpdates';
+import { ChangeRequestTimeline } from './ChangeRequestTimeline';
 import { ChangeRequestGithubMirrorPanel } from './ChangeRequestGithubMirrorPanel';
 import { ChangeRequestLandPanel } from './ChangeRequestLandPanel';
 import { requestOpenChangeRequest } from './change-request-navigation';
@@ -40,6 +42,7 @@ import {
   loadChangeRequestDiff,
   loadChangeRequestRevisions,
   revertChangeRequest,
+  setChangeRequestFollowSource,
   updateChangeRequest,
 } from './change-request-api';
 import {
@@ -54,10 +57,7 @@ import {
   checkoutRefId,
   checkoutShortLabel,
   requestDroneNames,
-  landingSummary,
-  revisionOriginLabel,
   relativeChangeRequestTime,
-  shortChangeRequestSha,
 } from './change-request-presentation';
 
 type ChangesPayload = Pick<ChangeRequestChanges, 'counts' | 'entries' | 'revision'> & { ok: true };
@@ -94,10 +94,9 @@ export function ChangeRequestDetail({
   const [notice, setNotice] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState<string | null>(null);
   const [editing, setEditing] = React.useState(false);
-  const [detailTab, setDetailTab] = React.useState<'overview' | 'files'>('overview');
+  const [detailTab, setDetailTab] = React.useState<'overview' | 'conversation' | 'files'>('overview');
   const [showMirror, setShowMirror] = React.useState(false);
   const [showLand, setShowLand] = React.useState(false);
-  const [showHistory, setShowHistory] = React.useState(false);
   const [draftTitle, setDraftTitle] = React.useState(request.title);
   const [draftDescription, setDraftDescription] = React.useState(request.description);
   const [draftDestination, setDraftDestination] = React.useState(request.destinationBranch);
@@ -110,6 +109,8 @@ export function ChangeRequestDetail({
   const [changesError, setChangesError] = React.useState<string | null>(null);
   const [revisions, setRevisions] = React.useState<ChangeRequestRevisionView[]>([]);
   const [selectedRevisionNumber, setSelectedRevisionNumber] = React.useState(request.revision);
+  // The view follows the newest revision, so a refresh shows the new code, unless an older one was picked on purpose.
+  const pinnedOlderRevisionRef = React.useRef(false);
   const [branchOptions, setBranchOptions] = React.useState<string[]>([]);
   const { threads, reload: reloadThreads } = useChangeRequestThreads(
     request.number,
@@ -130,7 +131,6 @@ export function ChangeRequestDetail({
     setDetailTab('overview');
     setShowMirror(false);
     setShowLand(false);
-    setShowHistory(false);
     setError(null);
     setNotice(null);
     setDraftTitle(request.title);
@@ -139,6 +139,7 @@ export function ChangeRequestDetail({
     setDraftLocation(destinationLocationId(request));
     setDraftCreateFrom(request.destination.createFrom ?? '');
     setSelectedRevisionNumber(request.revision);
+    pinnedOlderRevisionRef.current = false;
   }, [request.number]);
 
   // Opening a request reads its destination's latest tip once (cheap when unchanged).
@@ -179,7 +180,9 @@ export function ChangeRequestDetail({
         if (cancelled) return;
         setRevisions(loaded);
         setSelectedRevisionNumber((current) =>
-          loaded.some((revision) => revision.number === current) ? current : request.revision,
+          pinnedOlderRevisionRef.current && loaded.some((revision) => revision.number === current)
+            ? current
+            : request.revision,
         );
       })
       .catch(() => {
@@ -268,10 +271,25 @@ export function ChangeRequestDetail({
 
   const isOpen = request.status === 'open';
   const actionDisabled = disabled || busy !== null;
-  const selectedRevision =
-    revisions.find((revision) => revision.number === selectedRevisionNumber) ??
-    changes?.revision ??
-    null;
+
+  // Says what adding the source's new commits did, including when there was nothing new to add.
+  const addSourceCommits = React.useCallback(async () => {
+    const before = request.revision;
+    const updated = await mutate('add-commits', () => updateChangeRequest(request.number, { refreshSnapshot: true }));
+    if (!updated) return;
+    // The new revision's own commits say what it added; the banner's list may be older or cut short.
+    setNotice(
+      updated.revision > before
+        ? `Added the new commits on ${request.source?.branch ?? 'the source branch'} as revision ${updated.revision}.`
+        : `Already up to date: ${request.source?.branch ?? 'the source branch'} has nothing revision ${before} doesn't include.`,
+    );
+  }, [mutate, request.number, request.revision, request.source?.branch]);
+  const setFollow = React.useCallback(
+    async (enabled: boolean) => {
+      await mutate('follow', () => setChangeRequestFollowSource(request.number, enabled));
+    },
+    [mutate, request.number],
+  );
 
   const saveDetails = React.useCallback(async () => {
     if (!draftTitle.trim() || !draftDestination.trim()) return;
@@ -420,23 +438,21 @@ export function ChangeRequestDetail({
             <select
               aria-label="Change request revision"
               value={selectedRevisionNumber}
-              onChange={(event) => setSelectedRevisionNumber(Number(event.target.value))}
+              onChange={(event) => {
+                const next = Number(event.target.value);
+                pinnedOlderRevisionRef.current = next !== request.revision;
+                setSelectedRevisionNumber(next);
+              }}
               className="h-6 rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--surface-inset)] px-1 text-9 text-[var(--muted)] focus:border-[var(--accent-muted)] focus:outline-none"
             >
               {revisions.map((revision) => (
                 <option key={revision.number} value={revision.number}>
                   Revision {revision.number}
+                  {revision.number === request.revision ? ' (latest)' : ''}
                 </option>
               ))}
             </select>
           ) : null}
-          <UiToolbarButton
-            size="xsmall"
-            active={showHistory}
-            onClick={() => setShowHistory((value) => !value)}
-          >
-            History
-          </UiToolbarButton>
           {request.status === 'merged' ? (
             <UiToolbarButton
               size="xsmall"
@@ -577,61 +593,6 @@ export function ChangeRequestDetail({
         </div>
       ) : null}
 
-      {showHistory ? (
-        <div className="border-t border-[var(--border-subtle)] px-2 py-2 text-10">
-          <div className="flex flex-wrap gap-1">
-            {revisions.map((revision) => (
-              <button
-                key={revision.number}
-                type="button"
-                onClick={() => setSelectedRevisionNumber(revision.number)}
-                className={`rounded px-2 py-1 ${
-                  revision.number === selectedRevisionNumber
-                    ? 'bg-[var(--accent-subtle)] text-[var(--accent)]'
-                    : 'bg-[var(--surface-inset)] text-[var(--muted)] hover:text-[var(--fg-secondary)]'
-                }`}
-              >
-                Revision {revision.number}
-              </button>
-            ))}
-          </div>
-          {selectedRevision ? (
-            <div className="mt-2">
-              {revisionOriginLabel(selectedRevision.origin) ? (
-                <div className="text-[var(--fg-secondary)]">{revisionOriginLabel(selectedRevision.origin)}</div>
-              ) : null}
-              <div className="text-[var(--muted-dim)]">
-                Base{' '}
-                <span className="font-mono">{shortChangeRequestSha(selectedRevision.baseSha)}</span>
-                <span aria-hidden="true"> · </span>
-                {selectedRevision.commits.length} source{' '}
-                {selectedRevision.commits.length === 1 ? 'commit' : 'commits'}
-              </div>
-              {selectedRevision.commits.length ? (
-                <ol className="mt-1 grid gap-1">
-                  {selectedRevision.commits.map((commit) => (
-                    <li key={commit.sha} className="flex min-w-0 items-baseline gap-2">
-                      <span className="shrink-0 font-mono text-[var(--muted-dim)]">
-                        {shortChangeRequestSha(commit.sha)}
-                      </span>
-                      <span
-                        className="min-w-0 truncate text-[var(--fg-secondary)]"
-                        title={commit.subject}
-                      >
-                        {commit.subject}
-                      </span>
-                      <span className="shrink-0 text-[var(--muted-dim)]">{commit.authorName}</span>
-                    </li>
-                  ))}
-                </ol>
-              ) : null}
-            </div>
-          ) : (
-            <div className="mt-2 text-[var(--muted-dim)]">Revision history is unavailable.</div>
-          )}
-        </div>
-      ) : null}
-
       {isOpen && request.stackedOn !== null ? (
         <UiPanelStatusStrip
           tone="info"
@@ -672,23 +633,30 @@ export function ChangeRequestDetail({
           request with Edit, or land it into {request.destination.branch}.
         </UiPanelStatusStrip>
       ) : null}
-      {isOpen && request.sourceAhead && request.source ? (
+      <ChangeRequestSourceUpdates
+        key={request.number}
+        request={request}
+        busy={busy}
+        disabled={actionDisabled}
+        onAddCommits={() => void addSourceCommits()}
+        onSetFollow={(enabled) => void setFollow(enabled)}
+      />
+      {selectedRevisionNumber !== request.revision && revisions.length > 1 ? (
         <UiPanelStatusStrip
-          tone="info"
+          tone="neutral"
           action={
             <UiToolbarButton
               size="xsmall"
-              loading={busy === 'refresh-source'}
-              disabled={actionDisabled}
-              onClick={() =>
-                void mutate('refresh-source', () => updateChangeRequest(request.number, { refreshSnapshot: true }))
-              }
+              onClick={() => {
+                pinnedOlderRevisionRef.current = false;
+                setSelectedRevisionNumber(request.revision);
+              }}
             >
-              Refresh
+              Go to latest
             </UiToolbarButton>
           }
         >
-          {request.source.branch} has new commits this request doesn't include yet.
+          Viewing revision {selectedRevisionNumber} of {request.revision}. Files and line comments show that revision.
         </UiPanelStatusStrip>
       ) : null}
       {request.conflicted ? (
@@ -748,6 +716,13 @@ export function ChangeRequestDetail({
               panelId: `change-request-${request.number}-overview-panel`,
             },
             {
+              value: 'conversation',
+              label: 'Conversation',
+              badge: request.commentCount,
+              tabId: `change-request-${request.number}-conversation-tab`,
+              panelId: `change-request-${request.number}-conversation-panel`,
+            },
+            {
               value: 'files',
               label: 'Files changed',
               badge: changes?.counts.changed ?? request.lineStats?.files ?? 0,
@@ -767,7 +742,7 @@ export function ChangeRequestDetail({
         </div>
       </div>
     ),
-    [changes?.counts.changed, detailTab, request, request.lineStats?.files, request.number],
+    [changes?.counts.changed, detailTab, request, request.commentCount, request.lineStats?.files, request.number],
   );
 
   // One object per file until threads or drafts change, so diffs don't re-render for nothing.
@@ -924,7 +899,24 @@ export function ChangeRequestDetail({
         <ChangeRequestOverview
           request={request}
           showChatName={showChatName}
+          revision={selectedRevisionNumber}
+          followBusy={busy === 'follow'}
+          followDisabled={actionDisabled}
+          onSetFollow={(enabled) => void setFollow(enabled)}
+        />
+      </UiPanel>
+    );
+  }
+
+  if (detailTab === 'conversation') {
+    return (
+      <UiPanel flush surface="alternate" className="h-full w-full">
+        {header}
+        {renderTabs()}
+        <ChangeRequestTimeline
+          request={request}
           threads={threads}
+          revisions={revisions}
           revision={selectedRevisionNumber}
           onThreadsChanged={reloadThreads}
           onOpenFiles={() => setDetailTab('files')}
@@ -957,27 +949,23 @@ export function ChangeRequestDetail({
 function ChangeRequestOverview({
   request,
   showChatName,
-  threads,
   revision,
-  onThreadsChanged,
-  onOpenFiles,
+  followBusy,
+  followDisabled,
+  onSetFollow,
 }: {
   request: ChangeRequestView;
   showChatName: boolean;
-  threads: ChangeRequestThreadView[];
   revision: number;
-  onThreadsChanged: () => void;
-  onOpenFiles: () => void;
+  followBusy: boolean;
+  followDisabled: boolean;
+  onSetFollow: (enabled: boolean) => void;
 }) {
+  const follow = request.followSource ?? { enabled: false, pausedReason: null };
   const resolveImageSrc = React.useMemo(
     () => changeRequestImageResolver(request.number, revision),
     [request.number, revision],
   );
-  // Threads and landings in one conversation, oldest first.
-  const items = [
-    ...threads.map((thread) => ({ at: thread.createdAt, thread, landing: null })),
-    ...request.landings.map((landing) => ({ at: landing.createdAt, thread: null, landing })),
-  ].sort((left, right) => left.at.localeCompare(right.at));
   return (
     <RequestOverview
       id={`change-request-${request.number}-overview-panel`}
@@ -1011,55 +999,39 @@ function ChangeRequestOverview({
               },
             ]
           : []),
+        ...(request.status === 'open' && request.source
+          ? [
+              {
+                label: 'Follow branch',
+                value: follow.enabled
+                  ? follow.pausedReason
+                    ? 'Paused'
+                    : `On: new commits on ${request.source.branch} become revisions`
+                  : 'Off',
+                action: (
+                  <UiToolbarButton
+                    size="xsmall"
+                    loading={followBusy}
+                    disabled={followDisabled}
+                    title={
+                      follow.enabled
+                        ? 'Stop adding new commits as revisions by themselves'
+                        : 'Add new commits on the source branch as revisions by themselves, once the branch is quiet'
+                    }
+                    onClick={() => onSetFollow(!follow.enabled || Boolean(follow.pausedReason))}
+                  >
+                    {follow.enabled ? (follow.pausedReason ? 'Resume' : 'Turn off') : 'Turn on'}
+                  </UiToolbarButton>
+                ),
+              },
+            ]
+          : []),
         { label: 'Revision', value: String(request.revision) },
         { label: 'Created', value: formatDetailTime(request.createdAt) },
         { label: 'Updated', value: formatDetailTime(request.updatedAt) },
       ]}
     >
       <ChangeRequestAgentsSection request={request} />
-      <section className="mt-6">
-        <h3 className="text-10 font-[var(--weight-semibold)] text-[var(--muted)]">
-          Conversation
-          {request.openThreadCount > 0 ? ` · ${request.openThreadCount} open` : ''}
-        </h3>
-        <ol className="mt-2 grid gap-2 text-10">
-          {items.map(({ thread, landing }) =>
-            thread ? (
-              <li key={thread.threadId}>
-                <CommentThread thread={thread} showLocation onChanged={onThreadsChanged} onOpenLocation={onOpenFiles} />
-              </li>
-            ) : landing ? (
-              <li key={landing.id} className="flex min-w-0 items-baseline gap-2">
-                <span className="shrink-0 text-[var(--muted-dim)]">{formatDetailTime(landing.createdAt)}</span>
-                <span className="min-w-0 text-[var(--fg-secondary)]">
-                  {landingSummary(landing, request.repoRoot)}
-                  {landing.afterSha && landing.method !== 'publish' ? (
-                    <span className="ml-1 font-mono text-[var(--muted-dim)]">
-                      {shortChangeRequestSha(landing.afterSha)}
-                    </span>
-                  ) : null}
-                  {landing.detail.url ? (
-                    <a href={landing.detail.url} target="_blank" rel="noreferrer" className="ml-1 text-[var(--link)]">
-                      open
-                    </a>
-                  ) : null}
-                  {landing.error ? <span className="ml-1 text-[var(--red)]">{landing.error}</span> : null}
-                </span>
-                <span className="ml-auto shrink-0 text-[var(--muted-dim)]">{landing.actor.label}</span>
-              </li>
-            ) : null,
-          )}
-        </ol>
-        <div className="mt-3">
-          <CommentComposer
-            placeholder="Comment on this change request"
-            onSubmit={async (body) => {
-              await addChangeRequestComment(request.number, { body, revision });
-              onThreadsChanged();
-            }}
-          />
-        </div>
-      </section>
     </RequestOverview>
   );
 }

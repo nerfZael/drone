@@ -1,0 +1,371 @@
+import React from 'react';
+import type {
+  ChangeRequestActivity,
+  ChangeRequestActor,
+  ChangeRequestAgentRun,
+  ChangeRequestLanding,
+  ChangeRequestRevisionView,
+  ChangeRequestThreadView,
+  ChangeRequestView,
+} from '@drone/hub-model/change-requests';
+
+import { requestOpenDroneChat } from '../app/open-drone-chat-request';
+import { CommentAuthor, CommentComposer, CommentThread } from './ChangeRequestComments';
+import { addChangeRequestComment, loadChangeRequestActivity } from './change-request-api';
+import { listChangeRequestAgentRuns } from './change-request-agents-api';
+import {
+  landingSummary,
+  relativeChangeRequestTime,
+  revisionOriginLabel,
+  shortChangeRequestSha,
+} from './change-request-presentation';
+
+type TimelineEntry =
+  | { kind: 'opened'; at: string }
+  | { kind: 'revision'; at: string; revision: ChangeRequestRevisionView }
+  | { kind: 'thread'; at: string; thread: ChangeRequestThreadView }
+  | { kind: 'landing'; at: string; landing: ChangeRequestLanding }
+  | { kind: 'activity'; at: string; activity: ChangeRequestActivity }
+  | { kind: 'agent'; at: string; run: ChangeRequestAgentRun };
+
+/**
+ * Everything that happened to a change request, oldest first, as GitHub's conversation tab: who
+ * opened it, each revision pushed, comments (line comments too, with their place in the code),
+ * edits, agents started, landings and the close. The composer at the end comments on the request.
+ */
+export function ChangeRequestTimeline({
+  request,
+  threads,
+  revisions,
+  revision,
+  onThreadsChanged,
+  onOpenFiles,
+}: {
+  request: ChangeRequestView;
+  threads: ChangeRequestThreadView[];
+  revisions: ChangeRequestRevisionView[];
+  /** The revision being viewed, which new comments attach to. */
+  revision: number;
+  onThreadsChanged: () => void;
+  onOpenFiles: () => void;
+}) {
+  const [activity, setActivity] = React.useState<ChangeRequestActivity[]>([]);
+  const [agentRuns, setAgentRuns] = React.useState<ChangeRequestAgentRun[]>([]);
+  // Every edit, close and Follow branch change bumps the request's state version; reload with it.
+  React.useEffect(() => {
+    let cancelled = false;
+    loadChangeRequestActivity(request.number)
+      .then((next) => !cancelled && setActivity(next))
+      .catch(() => !cancelled && setActivity([]));
+    listChangeRequestAgentRuns(request.number)
+      .then((next) => !cancelled && setAgentRuns(next))
+      .catch(() => !cancelled && setAgentRuns([]));
+    return () => {
+      cancelled = true;
+    };
+  }, [request.number, request.stateVersion]);
+
+  const entries: TimelineEntry[] = [
+    { kind: 'opened' as const, at: request.createdAt },
+    ...revisions
+      .filter((candidate) => candidate.number > 1)
+      .map((candidate) => ({ kind: 'revision' as const, at: candidate.createdAt, revision: candidate })),
+    ...threads.map((thread) => ({ kind: 'thread' as const, at: thread.createdAt, thread })),
+    ...request.landings.map((landing) => ({ kind: 'landing' as const, at: landing.createdAt, landing })),
+    ...activity.map((item) => ({ kind: 'activity' as const, at: item.createdAt, activity: item })),
+    ...agentRuns.map((run) => ({ kind: 'agent' as const, at: run.createdAt, run })),
+  ].sort((left, right) => left.at.localeCompare(right.at));
+
+  return (
+    <div
+      id={`change-request-${request.number}-conversation-panel`}
+      role="tabpanel"
+      aria-labelledby={`change-request-${request.number}-conversation-tab`}
+      className="min-h-0 flex-1 overflow-auto"
+    >
+      <div className="mx-auto grid max-w-4xl gap-3 px-4 py-4 text-10">
+        <ol className="grid gap-3">
+          {entries.map((entry) => (
+            <li key={entryKey(entry)}>{renderEntry(entry, request, onThreadsChanged, onOpenFiles)}</li>
+          ))}
+        </ol>
+        <CommentComposer
+          placeholder="Comment on this change request"
+          onSubmit={async (body) => {
+            await addChangeRequestComment(request.number, { body, revision });
+            onThreadsChanged();
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function entryKey(entry: TimelineEntry): string {
+  if (entry.kind === 'opened') return 'opened';
+  if (entry.kind === 'revision') return `revision:${entry.revision.number}`;
+  if (entry.kind === 'thread') return `thread:${entry.thread.threadId}`;
+  if (entry.kind === 'landing') return `landing:${entry.landing.id}`;
+  if (entry.kind === 'activity') return `activity:${entry.activity.id}`;
+  return `agent:${entry.run.id}`;
+}
+
+function renderEntry(
+  entry: TimelineEntry,
+  request: ChangeRequestView,
+  onThreadsChanged: () => void,
+  onOpenFiles: () => void,
+): React.ReactNode {
+  switch (entry.kind) {
+    case 'thread':
+      return <CommentThread thread={entry.thread} showLocation onChanged={onThreadsChanged} onOpenLocation={onOpenFiles} />;
+    case 'opened':
+      return (
+        <TimelineEvent icon={<OpenedIcon />} actor={request.createdBy} at={entry.at}>
+          opened this change request
+        </TimelineEvent>
+      );
+    case 'revision':
+      return <RevisionEvent revision={entry.revision} />;
+    case 'landing':
+      return <LandingEvent landing={entry.landing} repoRoot={request.repoRoot} />;
+    case 'activity':
+      return <ActivityEvent activity={entry.activity} />;
+    case 'agent':
+      return <AgentEvent run={entry.run} />;
+  }
+}
+
+/** One line of the timeline: an icon on the rail, who did it, what, and when. */
+function TimelineEvent({
+  icon,
+  actor,
+  at,
+  tone = 'muted',
+  children,
+  detail,
+}: {
+  icon: React.ReactNode;
+  actor?: ChangeRequestActor | null;
+  at: string;
+  tone?: 'muted' | 'success' | 'danger' | 'accent';
+  children: React.ReactNode;
+  detail?: React.ReactNode;
+}) {
+  const color = { muted: 'var(--muted)', success: 'var(--green)', danger: 'var(--red)', accent: 'var(--accent)' }[tone];
+  return (
+    <div className="flex min-w-0 gap-2.5 px-1">
+      <span
+        className="mt-px flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--surface-strong)]"
+        style={{ color }}
+        aria-hidden="true"
+      >
+        {icon}
+      </span>
+      <div className="min-w-0 flex-1 pt-1">
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[var(--muted)]">
+          {actor ? <CommentAuthor author={actor} /> : null}
+          <span className="min-w-0">{children}</span>
+          <span className="text-[var(--muted-dim)]" title={at}>
+            {relativeChangeRequestTime(at)}
+          </span>
+        </div>
+        {detail ? <div className="mt-1">{detail}</div> : null}
+      </div>
+    </div>
+  );
+}
+
+function RevisionEvent({ revision }: { revision: ChangeRequestRevisionView }) {
+  const [open, setOpen] = React.useState(false);
+  const why = revisionOriginLabel(revision.origin);
+  const commits = revision.commits.length;
+  return (
+    <TimelineEvent
+      icon={<CommitIcon />}
+      actor={revision.createdBy}
+      at={revision.createdAt}
+      tone="accent"
+      detail={
+        <>
+          {why ? <div className="text-[var(--muted-dim)]">{why}</div> : null}
+          {commits > 0 ? (
+            <button
+              type="button"
+              aria-expanded={open}
+              onClick={() => setOpen((value) => !value)}
+              className="text-[var(--muted)] hover:text-[var(--fg-secondary)]"
+            >
+              {open ? 'Hide' : 'Show'} {commits} {commits === 1 ? 'commit' : 'commits'}
+            </button>
+          ) : null}
+          {open ? (
+            <ol className="mt-1 grid gap-0.5">
+              {revision.commits.map((commit) => (
+                <li key={commit.sha} className="flex min-w-0 items-baseline gap-2">
+                  <span className="shrink-0 font-mono text-[var(--muted-dim)]">{shortChangeRequestSha(commit.sha)}</span>
+                  <span className="min-w-0 truncate text-[var(--fg-secondary)]" title={commit.subject}>
+                    {commit.subject}
+                  </span>
+                  <span className="shrink-0 text-[var(--muted-dim)]">{commit.authorName}</span>
+                </li>
+              ))}
+            </ol>
+          ) : null}
+        </>
+      }
+    >
+      pushed <span className="font-[var(--weight-medium)] text-[var(--fg-secondary)]">revision {revision.number}</span>
+    </TimelineEvent>
+  );
+}
+
+function LandingEvent({ landing, repoRoot }: { landing: ChangeRequestLanding; repoRoot: string }) {
+  const failed = landing.status === 'failed';
+  return (
+    <TimelineEvent
+      icon={<MergeIcon />}
+      actor={landing.actor}
+      at={landing.createdAt}
+      tone={failed ? 'danger' : landing.completesRequest ? 'success' : 'accent'}
+      detail={landing.error ? <span className="text-[var(--red)]">{landing.error}</span> : null}
+    >
+      {lowerFirst(landingSummary(landing, repoRoot))}
+      {landing.afterSha && landing.method !== 'publish' ? (
+        <span className="ml-1 font-mono text-[var(--muted-dim)]">{shortChangeRequestSha(landing.afterSha)}</span>
+      ) : null}
+      {landing.detail.url ? (
+        <a href={landing.detail.url} target="_blank" rel="noreferrer" className="ml-1 text-[var(--link)]">
+          open
+        </a>
+      ) : null}
+    </TimelineEvent>
+  );
+}
+
+function ActivityEvent({ activity }: { activity: ChangeRequestActivity }) {
+  if (activity.kind === 'closed') {
+    return (
+      <TimelineEvent icon={<ClosedIcon />} actor={activity.actor} at={activity.createdAt} tone="danger">
+        closed this change request
+      </TimelineEvent>
+    );
+  }
+  const { title, description, destination, followSource } = activity.changes;
+  const parts: React.ReactNode[] = [];
+  if (followSource !== undefined) {
+    parts.push(
+      <span key="follow">
+        {followSource ? 'turned on Follow branch: new commits on the source become revisions' : 'turned off Follow branch'}
+      </span>,
+    );
+  }
+  if (title) {
+    parts.push(
+      <span key="title">
+        changed the title from <del className="text-[var(--muted-dim)]">{title.from}</del> to{' '}
+        <span className="text-[var(--fg-secondary)]">{title.to}</span>
+      </span>,
+    );
+  }
+  if (description) parts.push(<span key="description">edited the description</span>);
+  if (destination) {
+    parts.push(
+      <span key="destination">
+        retargeted from <code className="font-mono">{destination.from}</code> to{' '}
+        <code className="font-mono text-[var(--fg-secondary)]">{destination.to}</code>
+      </span>,
+    );
+  }
+  return (
+    <TimelineEvent icon={<EditIcon />} actor={activity.actor} at={activity.createdAt}>
+      {parts.map((part, index) => (
+        <React.Fragment key={index}>
+          {index > 0 ? (index === parts.length - 1 ? ' and ' : ', ') : null}
+          {part}
+        </React.Fragment>
+      ))}
+    </TimelineEvent>
+  );
+}
+
+function AgentEvent({ run }: { run: ChangeRequestAgentRun }) {
+  const name = run.chatName ?? run.agentName;
+  const canOpen = Boolean(run.droneId && run.chatName) && run.status !== 'ended';
+  return (
+    <TimelineEvent icon={<AgentIcon />} at={run.createdAt} tone={run.status === 'failed' ? 'danger' : 'accent'}>
+      {canOpen ? (
+        <button
+          type="button"
+          className="font-[var(--weight-semibold)] text-[var(--fg)] hover:text-[var(--accent)] hover:underline"
+          onClick={() => requestOpenDroneChat(run.droneId!, run.chatName!)}
+        >
+          {name}
+        </button>
+      ) : (
+        <span className="font-[var(--weight-semibold)] text-[var(--fg)]">{name}</span>
+      )}{' '}
+      {run.status === 'failed' ? `failed to start${run.error ? `: ${run.error}` : ''}` : `started reviewing${run.revision ? ` revision ${run.revision}` : ''}`}
+    </TimelineEvent>
+  );
+}
+
+const lowerFirst = (text: string) => (text ? `${text[0]!.toLowerCase()}${text.slice(1)}` : text);
+
+const ICON = 'h-3 w-3';
+
+function OpenedIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className={ICON}>
+      <circle cx="4" cy="3.5" r="1.5" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="4" cy="12.5" r="1.5" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="12" cy="12.5" r="1.5" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M4 5v6M12 11V7a3 3 0 0 0-3-3H7" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function CommitIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className={ICON}>
+      <circle cx="8" cy="8" r="2.5" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M1.5 8h4M10.5 8h4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function MergeIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className={ICON}>
+      <circle cx="4" cy="3" r="1.5" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="4" cy="13" r="1.5" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="12" cy="13" r="1.5" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M4 4.5v7M7 3h1a4 4 0 0 1 4 4v4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function ClosedIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className={ICON}>
+      <path d="m5 5 6 6m0-6-6 6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function EditIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className={ICON}>
+      <path d="M10.5 2.5 13.5 5.5 6 13H3v-3l7.5-7.5Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function AgentIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className={ICON}>
+      <rect x="3" y="5" width="10" height="8" rx="2" stroke="currentColor" strokeWidth="1.3" />
+      <path d="M8 2.5V5M6 9h.01M10 9h.01" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+    </svg>
+  );
+}
