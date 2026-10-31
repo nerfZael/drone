@@ -26,7 +26,16 @@ export type UserWorkspace = StoredUserWorkspace & {
   missing: boolean;
 };
 
-type Stored = { directory: string | null; workspaces: StoredUserWorkspace[] };
+type Stored = {
+  directory: string | null;
+  workspaces: StoredUserWorkspace[];
+  /** Set by the first start that placed Companion home here; the old directory is kept only that once. */
+  prepared?: true;
+  /** Where Companion home was before it moved, latest last: paths there are still found where the files are now. */
+  formerCompanionHomes?: string[];
+};
+
+const MAX_FORMER_COMPANION_HOMES = 10;
 
 const SETTING_KEY = 'workspaces.user';
 const MAX_WORKSPACES = 200;
@@ -56,7 +65,10 @@ function parseStored(value: unknown): Stored {
       ((item.kind === 'created' && typeof (item as any).folder === 'string') ||
         (item.kind === 'linked' && typeof (item as any).path === 'string' && path.isAbsolute((item as any).path))),
   );
-  return { directory, workspaces };
+  const former = Array.isArray(raw.formerCompanionHomes)
+    ? raw.formerCompanionHomes.filter((item): item is string => typeof item === 'string' && path.isAbsolute(item))
+    : [];
+  return { directory, workspaces, ...(raw.prepared === true ? { prepared: true as const } : {}), ...(former.length ? { formerCompanionHomes: former } : {}) };
 }
 
 /** Where created workspaces went before they defaulted to a folder the user can see. */
@@ -82,11 +94,32 @@ export function legacyCompanionHomeRoot(): string {
   return droneRootPath('companion', 'home');
 }
 
-let preparedCompanionHome: string | null = null;
+let preparedCompanionHome: { root: string; former: string[] } | null = null;
 
 /** Companion home: the companion folder in the workspaces directory once the Hub has prepared it, else its old place. */
 export function currentCompanionHomeRoot(): string {
-  return preparedCompanionHome ?? legacyCompanionHomeRoot();
+  return preparedCompanionHome?.root ?? legacyCompanionHomeRoot();
+}
+
+/**
+ * A path inside a place Companion home has moved away from (its old data folder, or an earlier workspaces directory),
+ * as it is now: earlier messages and proposals name files by those absolute paths. Any other path is returned as is.
+ */
+export function companionHomePathNow(file: string, home = preparedCompanionHome): string {
+  if (!home) return file;
+  const resolved = path.resolve(file);
+  for (const former of [...home.former].reverse()) {
+    if (path.resolve(former) === path.resolve(home.root)) continue;
+    const relative = path.relative(former, resolved);
+    if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) return path.join(home.root, relative);
+  }
+  return file;
+}
+
+/** True when `candidate` is `folder` or inside it. */
+function within(folder: string, candidate: string): boolean {
+  const relative = path.relative(path.resolve(folder), path.resolve(candidate));
+  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 }
 
 /** The id pickers and grants use, stable across renames and directory moves. */
@@ -151,15 +184,20 @@ export class UserWorkspaces {
   private writes: Promise<unknown> = Promise.resolve();
   /** Where Companion home is, once prepare() placed it; it then moves with the directory. */
   private companionHome: string | null = null;
+  private formerCompanionHomes: string[] = [];
 
   constructor(
     private readonly storage: UserWorkspaceStorage = settingsStorage,
     private readonly defaultDirectory: () => string = defaultUserWorkspacesDirectory,
-    private readonly legacy: { directory: () => string; companionHome: () => string; onCompanionHome?: (root: string) => void } = {
+    private readonly legacy: {
+      directory: () => string;
+      companionHome: () => string;
+      onCompanionHome?: (home: { root: string; former: string[] }) => void;
+    } = {
       directory: legacyUserWorkspacesDirectory,
       companionHome: legacyCompanionHomeRoot,
-      onCompanionHome: (root) => {
-        preparedCompanionHome = root;
+      onCompanionHome: (home) => {
+        preparedCompanionHome = home;
       },
     },
   ) {}
@@ -169,20 +207,27 @@ export class UserWorkspaces {
     return this.companionHome;
   }
 
+  /** A path from before Companion home moved, as it is now (see companionHomePathNow). */
+  companionHomePathNow(file: string): string {
+    return this.companionHome ? companionHomePathNow(file, { root: this.companionHome, former: this.formerCompanionHomes }) : file;
+  }
+
   /**
-   * Run once as the Hub starts. Workspaces created where the old default kept them stay there (that folder becomes the
-   * chosen directory; Settings → Workspaces moves them), and Companion home moves from its old place into the
-   * directory. Nothing is overwritten: if the directory already has a companion folder, Companion home stays put.
+   * Run as the Hub starts. On the first start only, workspaces created where the old default kept them stay there (that
+   * folder becomes the chosen directory; Settings → Workspaces moves them). Companion home moves from its old place in
+   * the data folder into the directory. Nothing is overwritten: if the directory already has a companion folder,
+   * Companion home stays where it was and the next start tries again.
    */
   prepare(log?: (level: 'info' | 'warn', message: string, details?: Record<string, unknown>) => void): Promise<string> {
     return this.change(async (stored) => {
-      let next = stored;
+      let next: Stored = stored.prepared ? stored : { ...stored, prepared: true };
       const legacyDirectory = this.legacy.directory();
-      if (stored.directory === null && path.resolve(legacyDirectory) !== path.resolve(this.defaultDirectory())) {
+      // Only once: a later start must not take back a directory the user changed, moved workspaces or not.
+      if (!stored.prepared && stored.directory === null && path.resolve(legacyDirectory) !== path.resolve(this.defaultDirectory())) {
         const created = stored.workspaces.filter((item) => item.kind === 'created');
         const held = await Promise.all(created.map((item) => isDirectory(path.join(legacyDirectory, item.folder))));
         if (held.some(Boolean)) {
-          next = { ...stored, directory: legacyDirectory };
+          next = { ...next, directory: legacyDirectory };
           log?.('info', 'workspaces stay in their old directory until moved in Settings', { directory: legacyDirectory });
         }
       }
@@ -194,20 +239,23 @@ export class UserWorkspaces {
           if (await exists(target)) throw new Error(`${target} already exists`);
           await fs.mkdir(path.dirname(target), { recursive: true });
           await moveFolder(old, target);
+          next = { ...next, formerCompanionHomes: rememberFormer(next.formerCompanionHomes, old) };
           log?.('info', 'moved Companion home', { from: old, to: target });
         } catch (error) {
           root = old;
           log?.('warn', 'Companion home stays in its old folder', { from: old, to: target, error: error instanceof Error ? error.message : String(error) });
         }
       }
-      this.placeCompanionHome(root);
+      // The old data folder is always a former place: a Hub that never moved it still names files there.
+      this.placeCompanionHome(root, rememberFormer(next.formerCompanionHomes, old, true));
       return { stored: next === stored ? undefined : next, result: root };
     });
   }
 
-  private placeCompanionHome(root: string): void {
+  private placeCompanionHome(root: string, former: string[]): void {
     this.companionHome = root;
-    this.legacy.onCompanionHome?.(root);
+    this.formerCompanionHomes = former;
+    this.legacy.onCompanionHome?.({ root, former });
   }
 
   private directoryOf(stored: Stored): string {
@@ -291,6 +339,9 @@ export class UserWorkspaces {
       if (!text || !path.isAbsolute(text)) throw badRequest('Enter the full path of a folder, like /home/you/notes.');
       const root = path.resolve(text);
       if (!(await isDirectory(root))) throw badRequest(`${root} is not a folder on this device.`);
+      // Companion's own files (its read-only transcripts among them) are reached through Companion home only.
+      if (this.companionHome && within(this.companionHome, root))
+        throw badRequest(`${root} is Companion home${root === this.companionHome ? '' : ' or inside it'}, which cannot be added as a workspace.`, 409);
       if (stored.workspaces.length >= MAX_WORKSPACES) throw badRequest(`You can have at most ${MAX_WORKSPACES} workspaces.`);
       const same = stored.workspaces.find((item) => this.rootOf(stored, item) === root);
       if (same) throw badRequest(`${root} is already the workspace “${same.name}”.`, 409);
@@ -344,12 +395,15 @@ export class UserWorkspaces {
         throw badRequest('The new folder cannot be inside the current one when moving workspaces.');
       const home = this.companionHome;
       const homeTarget = path.join(to, COMPANION_HOME_FOLDER);
-      if (home && path.resolve(home) !== path.resolve(homeTarget) && (await exists(homeTarget)))
+      const homeMoves = Boolean(home) && path.resolve(home!) !== path.resolve(homeTarget);
+      if (homeMoves && within(home!, to)) throw badRequest('The workspaces folder cannot be inside Companion home.');
+      if (homeMoves && (await exists(homeTarget)))
         throw badRequest(`${homeTarget} already exists. Companion home moves with the workspaces, so choose another folder.`, 409);
       await fs.mkdir(to, { recursive: true });
-      if (home && path.resolve(home) !== path.resolve(homeTarget)) {
-        if (await isDirectory(home)) await moveFolder(home, homeTarget);
-        this.placeCompanionHome(homeTarget);
+      if (homeMoves) {
+        if (await isDirectory(home!)) await moveFolder(home!, homeTarget);
+        updated.formerCompanionHomes = rememberFormer(stored.formerCompanionHomes, home!);
+        this.placeCompanionHome(homeTarget, rememberFormer(updated.formerCompanionHomes, this.legacy.companionHome(), true));
       }
       if (migrate) {
         for (const workspace of stored.workspaces) {
@@ -372,6 +426,13 @@ export class UserWorkspaces {
       return { stored: updated, result: { moved, failed } };
     });
   }
+}
+
+/** The former places of Companion home with `place` as the latest (or, `oldest`, kept first when absent). */
+function rememberFormer(former: readonly string[] | undefined, place: string, oldest = false): string[] {
+  const others = (former ?? []).filter((item) => path.resolve(item) !== path.resolve(place));
+  if (oldest && others.length !== (former ?? []).length) return [...(former ?? [])];
+  return (oldest ? [place, ...others] : [...others, place]).slice(-MAX_FORMER_COMPANION_HOMES);
 }
 
 let shared: UserWorkspaces | null = null;

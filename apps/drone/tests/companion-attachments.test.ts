@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { prepareCompanionAttachments, readCompanionAttachments, companionHomeRoot, storeCompanionUpload, removeCompanionUpload, validateCompanionAttachments, readCompanionHomeImages } from '../src/hub/companion/companion-attachments';
+import { prepareCompanionAttachments, readCompanionAttachments, companionHomeRoot, storeCompanionUpload, removeCompanionUpload, validateCompanionAttachments, readCompanionHomeImages, ensureCompanionHome } from '../src/hub/companion/companion-attachments';
 import { COMPANION_HOME_FOLDER, currentCompanionHomeRoot, legacyCompanionHomeRoot } from '../src/hub/user-workspaces';
 const image = { name: 'shot.png', mime: 'image/png', size: 3, dataBase64: 'cG5n' };
 
@@ -164,5 +164,15 @@ test('stored originals transfer to a selected writable workspace without shell a
       sourceTarget: 'companion-home', sourcePath: 'uploads/shot.png', destinationTarget: selected.id, destinationPath: 'received.png',
     }, new AbortController().signal);
     expect(await fs.readFile(path.join(destination, 'received.png'), 'utf8')).toBe('png');
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+
+test('making Companion home keeps it private without making the workspaces folder around it private', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'companion-home-mode-'));
+  try {
+    const home = path.join(root, 'drone', 'companion');
+    await ensureCompanionHome(home);
+    expect((await fs.stat(home)).mode & 0o777).toBe(0o700);
+    expect((await fs.stat(path.join(root, 'drone'))).mode & 0o077).not.toBe(0);
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });
