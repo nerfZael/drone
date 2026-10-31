@@ -191,9 +191,9 @@ function backfillText(backfill: ArchiveOverview['backfill'] | undefined): string
 function ArchivedChatsSection({ refreshKey }: { refreshKey: number }) {
   const [query, setQuery] = React.useState('');
   const [debouncedQuery, setDebouncedQuery] = React.useState('');
-  const [limit, setLimit] = React.useState(PAGE_SIZE);
   const [chats, setChats] = React.useState<ArchivedChat[] | null>(null);
   const [total, setTotal] = React.useState(0);
+  const [loadingMore, setLoadingMore] = React.useState(false);
   const [error, setError] = React.useState('');
   const [selected, setSelected] = React.useState<ArchivedChat | null>(null);
   const requestRef = React.useRef(0);
@@ -203,21 +203,36 @@ function ArchivedChatsSection({ refreshKey }: { refreshKey: number }) {
     return () => window.clearTimeout(timer);
   }, [query]);
 
-  React.useEffect(() => {
-    const request = ++requestRef.current;
-    const params = new URLSearchParams({ limit: String(limit), ...(debouncedQuery ? { q: debouncedQuery } : {}) });
-    requestJson<{ chats: ArchivedChat[]; total: number }>(`/api/archive/chats?${params}`)
+  /** Loads a page of results; the first page replaces the list, later ones extend it. */
+  const loadPage = React.useCallback((offset: number, request: number) => {
+    const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset), ...(debouncedQuery ? { q: debouncedQuery } : {}) });
+    return requestJson<{ chats: ArchivedChat[]; total: number }>(`/api/archive/chats?${params}`)
       .then((data) => {
         // A slower reply for an earlier search must not replace the current one.
         if (request !== requestRef.current) return;
-        setChats(data.chats);
+        setChats((current) => {
+          if (offset === 0 || !current) return data.chats;
+          // Chats archived meanwhile shift the pages; skip the ones already shown.
+          const shown = new Set(current.map((chat) => chat.id));
+          return [...current, ...data.chats.filter((chat) => !shown.has(chat.id))];
+        });
         setTotal(data.total);
         setError('');
       })
       .catch((cause) => {
         if (request === requestRef.current) setError(errorText(cause));
       });
-  }, [debouncedQuery, limit, refreshKey]);
+  }, [debouncedQuery]);
+
+  React.useEffect(() => {
+    void loadPage(0, ++requestRef.current);
+  }, [loadPage, refreshKey]);
+
+  const showMore = () => {
+    if (!chats) return;
+    setLoadingMore(true);
+    void loadPage(chats.length, requestRef.current).finally(() => setLoadingMore(false));
+  };
 
   return (
     <SettingsSection
@@ -229,10 +244,7 @@ function ArchivedChatsSection({ refreshKey }: { refreshKey: number }) {
           value={query}
           placeholder="Search the archive"
           aria-label="Search the archive"
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setLimit(PAGE_SIZE);
-          }}
+          onChange={(event) => setQuery(event.target.value)}
           className="w-64"
         />
       }
@@ -274,7 +286,7 @@ function ArchivedChatsSection({ refreshKey }: { refreshKey: number }) {
             </ul>
             {total > chats.length ? (
               <div className="pt-2">
-                <UiButton size="small" variant="ghost" onClick={() => setLimit((current) => current + PAGE_SIZE)}>
+                <UiButton size="small" variant="ghost" disabled={loadingMore} onClick={showMore}>
                   Show more ({total - chats.length} more)
                 </UiButton>
               </div>

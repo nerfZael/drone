@@ -543,7 +543,13 @@ export class ArchiveStore {
     | { kind: 'file'; path: string; bytes: number; text: string | null; truncated: boolean }
     | null {
     if (!this.hasHome(chatId)) return null;
-    const root = fs.realpathSync(this.homeRoot(chatId));
+    let root: string;
+    try {
+      root = fs.realpathSync(this.homeRoot(chatId));
+    } catch {
+      // Recorded, but the folder was removed by hand.
+      return null;
+    }
     const clean = relativePath.replace(/\\/g, '/').replace(/^\/+/, '');
     const target = path.resolve(root, clean);
     if (target !== root && !target.startsWith(`${root}${path.sep}`)) throw new Error('path is outside the chat home');

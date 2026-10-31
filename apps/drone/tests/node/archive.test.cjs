@@ -283,3 +283,14 @@ test('an outbox entry the archive cannot take stays queued without holding up th
   assert.deepEqual(queue.map((entry) => entry.id), [2]);
   assert.deepEqual(getArchiveStore().listChats().chats.map((archived) => archived.chatName).sort(), ['c1', 'c3']);
 });
+
+test('an archived home whose folder was removed by hand reads as missing', async () => {
+  const root = tempDataDir();
+  const folder = path.join(root, 'home');
+  fs.mkdirSync(folder);
+  fs.writeFileSync(path.join(folder, 'a.txt'), 'a');
+  const archive = getArchiveStore();
+  assert.equal(await archive.archiveHome('chat-gone', folder), true);
+  fs.rmSync(archive.homeRoot('chat-gone'), { recursive: true });
+  assert.equal(archive.readHome('chat-gone', ''), null);
+});
