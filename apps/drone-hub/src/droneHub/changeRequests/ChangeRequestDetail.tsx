@@ -955,6 +955,8 @@ export function ChangeRequestDetail({
   );
 }
 
+const DESTINATION_READ_STALE_MS = 10 * 60_000;
+
 function ChangeRequestOverview({
   request,
   showChatName,
@@ -984,8 +986,16 @@ function ChangeRequestOverview({
   const destinationLabel = `${branchAtLocation(request.destination.branch, request.destination.location, request.repoRoot, requestDroneNames(request))}${
     request.destination.createFrom && !request.destinationExists ? ` (new, from ${request.destination.createFrom})` : ''
   }`;
+  // Only worth a line when the destination might have moved since: read long ago, or never.
+  const destinationReadAt = request.destinationAsOf ? Date.parse(request.destinationAsOf) : NaN;
   const destinationReadLabel =
-    request.status === 'open' ? (request.destinationAsOf ? relativeChangeRequestTime(request.destinationAsOf) : 'never') : '';
+    request.status !== 'open'
+      ? ''
+      : !request.destinationAsOf
+        ? 'never'
+        : Number.isFinite(destinationReadAt) && Date.now() - destinationReadAt > DESTINATION_READ_STALE_MS
+          ? relativeChangeRequestTime(request.destinationAsOf)
+          : '';
   const resolveImageSrc = React.useMemo(
     () => changeRequestImageResolver(request.number, revision),
     [request.number, revision],

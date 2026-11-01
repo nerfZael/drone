@@ -59,12 +59,14 @@ export function RequestOverview({
         </section>
 
         <aside className="min-w-0 border-t border-[var(--border-subtle)] pt-4 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
-          <dl className="space-y-3">
-            {facts.map((fact) => {
+          <dl>
+            {facts.map((fact, index) => {
+              // One-line facts in a row sit close together; anything else gets room.
+              const gap = index === 0 ? '' : fact.inline && facts[index - 1]?.inline ? 'mt-1.5' : 'mt-3';
               const value = fact.content ?? <span className="min-w-0">{fact.value || '—'}</span>;
               const valueClass = `break-words text-[var(--fg-secondary)] ${fact.mono ? 'font-mono text-10' : 'text-11'}`;
               return fact.inline ? (
-                <div key={fact.label} className="flex min-w-0 items-baseline gap-2">
+                <div key={fact.label} className={`flex min-w-0 items-baseline gap-2 ${gap}`}>
                   <dt className="shrink-0 text-10 text-[var(--muted-dim)]">{fact.label}</dt>
                   <dd className={`ml-auto flex min-w-0 items-baseline gap-2 text-right ${valueClass}`} title={fact.value}>
                     {value}
@@ -72,7 +74,7 @@ export function RequestOverview({
                   </dd>
                 </div>
               ) : (
-                <div key={fact.label}>
+                <div key={fact.label} className={gap}>
                   <dt className="text-10 text-[var(--muted-dim)]">{fact.label}</dt>
                   <dd className={`mt-0.5 flex items-baseline justify-between gap-2 ${valueClass}`} title={fact.value}>
                     {value}

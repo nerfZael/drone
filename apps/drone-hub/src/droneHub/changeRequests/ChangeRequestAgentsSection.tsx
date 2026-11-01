@@ -5,7 +5,7 @@ import type {
   ChangeRequestView,
 } from '@drone/hub-model/change-requests';
 
-import { UiButton, UiMenuSelect } from '../../ui/components';
+import { UiMenuSelect } from '../../ui/components';
 import { confirmDialog } from '../../ui/AppConfirmDialog';
 import { requestOpenDroneChat } from '../app/open-drone-chat-request';
 import {
@@ -124,8 +124,34 @@ export function ChangeRequestAgentsSection({ request }: { request: ChangeRequest
   // Live runs grouped by agent, newest agent first; runs whose container is gone fold away below them.
   const groups = groupRunsByAgent(runs.filter((run) => run.status !== 'ended'));
   const ended = [...runs].filter((run) => run.status === 'ended').reverse();
-  const renderRun = (run: ChangeRequestAgentRun) => (
-    <AgentRunRow key={run.id} run={run} currentRevision={request.revision} onDelete={() => void deleteRun(run)} />
+  const menuMode = Boolean(agents && agents.length > MAX_START_BUTTONS);
+  const agentById = new Map((agents ?? []).map((agent) => [agent.id, agent]));
+  // A row per agent that never ran here, with only its start button; with many agents the menu starts those.
+  const idleAgents =
+    isOpen && !menuMode
+      ? (agents ?? []).filter((agent) => !groups.some((group) => group.runs[0]!.definitionId === agent.id))
+      : [];
+  const startButton = (agent: ChangeRequestAgentDefinition | undefined, again: boolean) =>
+    isOpen && agent ? (
+      <StartButton
+        name={agent.name}
+        again={again}
+        starting={startingAgentId === agent.id}
+        disabled={startingAgentId !== null}
+        title={agent.initialMessage}
+        onStart={() => void start(agent)}
+      />
+    ) : (
+      <RowSlot />
+    );
+  const renderRun = (run: ChangeRequestAgentRun, action: React.ReactNode = <RowSlot />) => (
+    <AgentRunRow
+      key={run.id}
+      run={run}
+      currentRevision={request.revision}
+      action={action}
+      onDelete={() => void deleteRun(run)}
+    />
   );
   const startMenu =
     isOpen && agents && agents.length > MAX_START_BUTTONS ? (
@@ -171,39 +197,32 @@ export function ChangeRequestAgentsSection({ request }: { request: ChangeRequest
       {isOpen && agents?.length === 0 ? (
         <p className="mt-1 text-10 text-[var(--muted-dim)]">Define agents in Settings → Change requests.</p>
       ) : null}
-      {isOpen && agents?.length && !startMenu ? (
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {agents.map((agent) => (
-            <UiButton
-              key={agent.id}
-              size="small"
-              loading={startingAgentId === agent.id}
-              leadingIcon={<PlayIcon />}
-              title={agent.initialMessage}
-              onClick={() => void start(agent)}
-            >
-              {agent.name}
-            </UiButton>
-          ))}
-        </div>
-      ) : null}
       {error || loadError ? (
         <p role="alert" className="mt-2 break-words text-10 text-[var(--red)]">{error || loadError}</p>
       ) : null}
-      {runs.length > 0 ? (
+      {groups.length > 0 || idleAgents.length > 0 || ended.length > 0 ? (
         // However many agents ran, the list scrolls instead of growing the sidebar without end.
-        <div className="-mx-2 mt-2 max-h-96 overflow-y-auto text-10">
-          {groups.length > 0 ? (
-            <ol>
-              {groups.map((group) =>
-                group.runs.length === 1 ? (
-                  renderRun(group.runs[0]!)
-                ) : (
-                  <AgentRunGroup key={group.key} runs={group.runs} renderRun={renderRun} />
-                ),
-              )}
-            </ol>
-          ) : null}
+        <div className="-mx-2 mt-1.5 max-h-96 overflow-y-auto text-10">
+          <ol>
+            {groups.map((group) => {
+              const action = startButton(agentById.get(group.runs[0]!.definitionId ?? ''), true);
+              return group.runs.length === 1 ? (
+                renderRun(group.runs[0]!, action)
+              ) : (
+                <AgentRunGroup key={group.key} runs={group.runs} action={action} renderRun={(run) => renderRun(run)} />
+              );
+            })}
+            {idleAgents.map((agent) => (
+              <li key={agent.id} className="flex min-w-0 items-center gap-2 rounded-[var(--radius-small)] px-2 py-1 hover:bg-[var(--hover)]">
+                <span aria-label="Not started" className="h-2 w-2 shrink-0 rounded-full border border-[var(--muted-dim)]" />
+                <span className="min-w-0 flex-1 truncate text-[var(--muted)]" title={agent.initialMessage}>
+                  {agent.name}
+                </span>
+                {startButton(agent, false)}
+                <RowSlot />
+              </li>
+            ))}
+          </ol>
           {ended.length > 0 ? (
             <div>
               <button
@@ -216,7 +235,7 @@ export function ChangeRequestAgentsSection({ request }: { request: ChangeRequest
                 <Chevron open={showEndedRuns} />
                 {ended.length === 1 ? '1 earlier run' : `${ended.length} earlier runs`}
               </button>
-              {showEndedRuns ? <ol className="pl-3">{ended.map(renderRun)}</ol> : null}
+              {showEndedRuns ? <ol className="pl-3">{ended.map((run) => renderRun(run))}</ol> : null}
             </div>
           ) : null}
         </div>
@@ -258,9 +277,11 @@ function groupRunsByAgent(runs: readonly ChangeRequestAgentRun[]): AgentRunGroup
 /** One agent started several times: its latest run and a count, opening to every run. */
 function AgentRunGroup({
   runs,
+  action,
   renderRun,
 }: {
   runs: readonly ChangeRequestAgentRun[];
+  action: React.ReactNode;
   renderRun: (run: ChangeRequestAgentRun) => React.ReactNode;
 }) {
   const [open, setOpen] = React.useState(false);
@@ -272,25 +293,72 @@ function AgentRunGroup({
     ...(working ? [`${working} starting`] : []),
     ...(failed ? [`${failed} failed`] : []),
   ].join(' · ');
+  const toggle = () => setOpen((value) => !value);
   return (
     <li>
-      <button
-        type="button"
-        aria-expanded={open}
-        className="flex w-full min-w-0 items-center gap-2 rounded-[var(--radius-small)] px-2 py-1 text-left hover:bg-[var(--hover)]"
-        onClick={() => setOpen((value) => !value)}
-      >
-        <StatusDot status={latest.status} />
-        <span className="min-w-0 flex-1 truncate">
-          <span className="font-[var(--weight-medium)] text-[var(--fg-secondary)]">{latest.agentName}</span>
-          <span className="text-[var(--muted-dim)]"> · {summary}</span>
-        </span>
-        <span className="flex h-5 w-5 shrink-0 items-center justify-center text-[var(--muted)]">
+      <div className="flex min-w-0 items-center gap-2 rounded-[var(--radius-small)] px-2 py-1 hover:bg-[var(--hover)]">
+        <button
+          type="button"
+          aria-expanded={open}
+          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+          onClick={toggle}
+        >
+          <StatusDot status={latest.status} />
+          <span className="min-w-0 flex-1 truncate" title={`${latest.agentName} · ${summary}`}>
+            <span className="font-[var(--weight-medium)] text-[var(--fg-secondary)]">{latest.agentName}</span>
+            <span className="text-[var(--muted-dim)]"> · {summary}</span>
+          </span>
+          <span className="shrink-0 text-[var(--muted-dim)]" title={latest.createdAt}>
+            {relativeChangeRequestTime(latest.createdAt)}
+          </span>
+        </button>
+        {action}
+        <button
+          type="button"
+          aria-label={open ? 'Hide runs' : 'Show runs'}
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--radius-small)] text-[var(--muted)] hover:text-[var(--fg-secondary)]"
+          onClick={toggle}
+        >
           <Chevron open={open} />
-        </span>
-      </button>
+        </button>
+      </div>
       {open ? <ol className="pl-3">{runs.map(renderRun)}</ol> : null}
     </li>
+  );
+}
+
+/** Keeps the trailing columns lined up in rows without that control. */
+function RowSlot() {
+  return <span className="h-5 w-5 shrink-0" aria-hidden="true" />;
+}
+
+function StartButton({
+  name,
+  again,
+  starting,
+  disabled,
+  title,
+  onStart,
+}: {
+  name: string;
+  again: boolean;
+  starting: boolean;
+  disabled: boolean;
+  title: string;
+  onStart: () => void;
+}) {
+  const label = again ? `Start another ${name}` : `Start ${name}`;
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={title ? `${label}: ${title}` : label}
+      disabled={disabled}
+      onClick={onStart}
+      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--radius-small)] text-[var(--muted)] hover:text-[var(--green)] disabled:pointer-events-none ${starting ? 'animate-pulse text-[var(--accent)]' : 'disabled:opacity-40'}`}
+    >
+      <PlayIcon />
+    </button>
   );
 }
 
@@ -305,10 +373,13 @@ function Chevron({ open }: { open: boolean }) {
 function AgentRunRow({
   run,
   currentRevision,
+  action,
   onDelete,
 }: {
   run: ChangeRequestAgentRun;
   currentRevision: number;
+  /** The agent's start button, on its row when it ran once. */
+  action: React.ReactNode;
   onDelete: () => void;
 }) {
   const canOpen = Boolean(run.droneId && run.chatName) && run.status !== 'ended';
@@ -349,8 +420,9 @@ function AgentRunRow({
           </div>
         ) : null}
       </div>
+      {action}
       {run.status === 'starting' ? (
-        <span className="h-5 w-5 shrink-0" aria-hidden="true" />
+        <RowSlot />
       ) : (
         <button
           type="button"
