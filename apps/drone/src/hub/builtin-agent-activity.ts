@@ -5,8 +5,10 @@ import type {
   AssistantMessageContentPart,
 } from '@drone/assistant-chat';
 
-const MAX_ACTIVITY_MESSAGES = 200;
-const MAX_ACTIVITY_BYTES = 512 * 1024;
+// Bounds for the live view, which the Hub rewrites on every poll while a run is going. A finished
+// run's activity (`complete`) keeps every step; single outputs stay clipped by the limits below.
+const MAX_LIVE_ACTIVITY_MESSAGES = 200;
+const MAX_LIVE_ACTIVITY_BYTES = 512 * 1024;
 const MAX_PAYLOAD_BYTES = 64 * 1024;
 const MAX_STRING_BYTES = 16 * 1024;
 const MAX_COLLECTION_ITEMS = 100;
@@ -249,6 +251,11 @@ export function activityPayloadText(value: unknown): {
   }
 }
 
+export type AgentRunActivityResultOptions = {
+  /** The run has ended: return every step instead of the bounded live tail. */
+  complete?: boolean;
+};
+
 type AssistantActivityInput = {
   id: string;
   text?: unknown;
@@ -258,7 +265,6 @@ type AssistantActivityInput = {
 
 export class BuiltinAgentActivityCollector {
   private readonly messages: AssistantMessage[] = [];
-  private readonly messageKeys: string[] = [];
   private readonly indexes = new Map<string, number>();
   private readonly openTools = new Map<string, string>();
   private readonly toolArguments = new Map<string, unknown>();
@@ -273,22 +279,7 @@ export class BuiltinAgentActivityCollector {
       return;
     }
     this.indexes.set(key, this.messages.length);
-    this.messageKeys.push(key);
     this.messages.push(message);
-    if (this.messages.length <= MAX_ACTIVITY_MESSAGES) return;
-
-    const evictedKey = this.messageKeys.shift();
-    this.messages.shift();
-    this.indexes.clear();
-    for (let index = 0; index < this.messageKeys.length; index += 1) {
-      this.indexes.set(this.messageKeys[index]!, index);
-    }
-    if (evictedKey?.startsWith('tool-call:')) {
-      const toolCallId = evictedKey.slice('tool-call:'.length);
-      this.openTools.delete(toolCallId);
-      this.toolArguments.delete(toolCallId);
-    }
-    this.truncated = true;
   }
 
   upsertAssistant(input: AssistantActivityInput): void {
@@ -388,16 +379,21 @@ export class BuiltinAgentActivityCollector {
     }
   }
 
-  result(updatedAt?: string): AgentRunActivity | undefined {
+  result(updatedAt?: string, opts?: AgentRunActivityResultOptions): AgentRunActivity | undefined {
     if (this.messages.length === 0) return undefined;
     let messages = this.messages;
-    if (messages.length > MAX_ACTIVITY_MESSAGES) {
-      messages = messages.slice(-MAX_ACTIVITY_MESSAGES);
-      this.truncated = true;
+    let truncated = this.truncated;
+    if (!opts?.complete) {
+      if (messages.length > MAX_LIVE_ACTIVITY_MESSAGES) {
+        messages = messages.slice(-MAX_LIVE_ACTIVITY_MESSAGES);
+        truncated = true;
+      }
+      const boundedMessages = trimJsonArrayToBytes(messages, MAX_LIVE_ACTIVITY_BYTES);
+      messages = boundedMessages.items;
+      if (boundedMessages.truncated) truncated = true;
+    } else {
+      messages = [...messages];
     }
-    const boundedMessages = trimJsonArrayToBytes(messages, MAX_ACTIVITY_BYTES);
-    messages = boundedMessages.items;
-    if (boundedMessages.truncated) this.truncated = true;
     let latestCreatedAt = '';
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       latestCreatedAt = String(messages[index]?.createdAt ?? '').trim();
@@ -408,7 +404,7 @@ export class BuiltinAgentActivityCollector {
       source: this.source,
       updatedAt: String(updatedAt ?? '').trim() || latestCreatedAt || '1970-01-01T00:00:00.000Z',
       messages,
-      ...(this.truncated ? { truncated: true } : {}),
+      ...(truncated ? { truncated: true } : {}),
     };
   }
 }

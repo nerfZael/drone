@@ -1127,6 +1127,16 @@ export function createChatReconciliationExecutor(deps: ChatReconciliationExecuto
       if (before.state === 'failed' && before.error === pending.error) pendingList[i] = before;
     }
 
+    // A recorded turn owns the run's activity: it holds the complete history, while the prompt only ever
+    // held the bounded live view. Keeping the prompt's copy doubled the database's largest payload.
+    for (let i = 0; i < pendingList.length; i++) {
+      const pending = pendingList[i] as any;
+      if (!pending?.activity || !transcriptIds.has(String(pending.id ?? '').trim())) continue;
+      const { activity: _activity, ...withoutActivity } = pending;
+      pendingList[i] = withoutActivity;
+      changed = true;
+    }
+
     const reconciledPendingList = [...pendingList];
     const prunedPendingList = pruneCompletedPendingPrompts(pendingList as PendingPrompt[], turns, {
       keepRecentlyCompleted: true,

@@ -432,7 +432,9 @@ async function refreshCodexPromptRun(run: CodexPromptRun): Promise<CodexPromptRu
   if (
     run.transcript &&
     run.stdoutBytes === currentBytes &&
-    (run.stderrBytes ?? 0) === currentStderrBytes
+    (run.stderrBytes ?? 0) === currentStderrBytes &&
+    // An ended run (e.g. cancelled before a terminal event) is re-parsed once with its full activity.
+    (run.state === 'running' || (run.transcript as any).complete === true)
   ) {
     return run;
   }
@@ -649,6 +651,7 @@ async function parsePromptJobTranscriptFromFile(
   job: PromptJob,
   stdoutRead: { bytes: number; truncated: boolean; start?: number },
   parsedAt: string,
+  opts?: { complete?: boolean },
 ): Promise<BuiltinPromptJobTranscript | null> {
   if (!promptJobSupportsTranscript(job.kind)) return null;
   if (stdoutRead.bytes <= 0) {
@@ -656,6 +659,7 @@ async function parsePromptJobTranscriptFromFile(
       stdoutBytes: stdoutRead.bytes,
       stdoutTruncated: stdoutRead.truncated,
       parsedAt,
+      complete: opts?.complete,
     });
   }
   // Bound the stream to the file size we just observed. In Bun/Node a read
@@ -673,6 +677,7 @@ async function parsePromptJobTranscriptFromFile(
       stdoutBytes: stdoutRead.bytes,
       stdoutTruncated: stdoutRead.truncated,
       parsedAt,
+      complete: opts?.complete,
     });
   } catch {
     return null;
@@ -944,7 +949,9 @@ async function finalizePromptJob(
     (startedMs == null || requestedFinishedMs >= startedMs)
       ? requestedFinishedAt
       : detectedFinishedAt;
-  const transcript = await parsePromptJobTranscriptFromFile(job, stdoutRead, finishedAt);
+  const transcript = await parsePromptJobTranscriptFromFile(job, stdoutRead, finishedAt, {
+    complete: true,
+  });
   const diagnostics = buildPromptJobDiagnostics({ ...job, finishedAt }, transcript, wrapperLog);
   const exitStatusSource =
     exitCode != null
@@ -994,7 +1001,9 @@ async function refreshPromptJobTranscript(job: PromptJob): Promise<PromptJob> {
   const wrapperRead = await readTextSafeDetailed(
     job.wrapperPath ?? path.join(path.dirname(job.stdoutPath), `${job.id}.wrapper.log`),
   );
-  const nextTranscript = await parsePromptJobTranscriptFromFile(job, stdoutRead, nowIso());
+  const nextTranscript = await parsePromptJobTranscriptFromFile(job, stdoutRead, nowIso(), {
+    complete: job.state !== 'running',
+  });
   if (!nextTranscript) return job;
   const diagnostics = buildPromptJobDiagnostics(job, nextTranscript, wrapperRead.text);
   return {
@@ -1200,7 +1209,9 @@ async function finalizeClaudeTurnJob(job: PromptJob): Promise<PromptJob | null> 
     job.wrapperPath ?? path.join(path.dirname(job.stdoutPath), `${job.id}.wrapper.log`),
   );
   const finishedAt = nowIso();
-  const transcript = await parsePromptJobTranscriptFromFile(job, stdoutRead, finishedAt);
+  const transcript = await parsePromptJobTranscriptFromFile(job, stdoutRead, finishedAt, {
+    complete: true,
+  });
   const diagnostics = buildPromptJobDiagnostics({ ...job, finishedAt }, transcript, wrapperRead.text);
   const ok = turn.ok === true;
   return {
@@ -1650,6 +1661,11 @@ async function main() {
       const serializedEvents = events.map((event) => JSON.stringify(event));
       const text = `${serializedEvents.join('\n')}\n`;
       const projection = await codexTranscriptAccumulatorForRun(run);
+      const reachedTerminalEvent = events.some((event: any) =>
+        ['turn.completed', 'response.completed', 'response.failed', 'error'].includes(
+          String(event?.type ?? ''),
+        ),
+      );
       await fs.appendFile(run.stdoutPath, text, 'utf8');
       const eventAtMs = Date.now();
       for (const serialized of serializedEvents) projection.accumulator.pushLine(serialized);
@@ -1667,6 +1683,7 @@ async function main() {
           stdoutBytes: projection.stdoutBytes,
           stdoutTruncated: false,
           parsedAt: updatedAt,
+          complete: reachedTerminalEvent,
         }),
       };
       await saveCodexPromptRun(promptsDir, refreshed);
@@ -1677,15 +1694,7 @@ async function main() {
           updatedAt: refreshed.updatedAt,
         });
       }
-      if (
-        events.some((event: any) =>
-          ['turn.completed', 'response.completed', 'response.failed', 'error'].includes(
-            String(event?.type ?? ''),
-          ),
-        )
-      ) {
-        codexTranscriptAccumulatorByRunId.delete(run.id);
-      }
+      if (reachedTerminalEvent) codexTranscriptAccumulatorByRunId.delete(run.id);
       return refreshed;
     },
     appendRunStderr: async (run, text) => {

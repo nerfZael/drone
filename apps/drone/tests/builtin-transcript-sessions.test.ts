@@ -4,6 +4,7 @@ import {
   createCodexPromptJobTranscriptAccumulator,
   formatTranscriptJobFailure,
   parseBuiltinPromptJobTranscript,
+  parseBuiltinPromptJobTranscriptLines,
   parseBlipJobTranscript,
   parseBlipJsonl,
   parseCodexJobTranscript,
@@ -799,7 +800,7 @@ describe('built-in external agent activity', () => {
     expect(activity?.messages.some((message) => message.role === 'toolResult')).toBe(true);
   });
 
-  test('keeps collector memory bounded to the newest activity messages', () => {
+  test('bounds the live view to the newest activity messages', () => {
     const collector = new BuiltinAgentActivityCollector('claude');
     for (let index = 0; index < 500; index += 1) {
       collector.upsertAssistant({ id: `message-${index}`, text: `Message ${index}` });
@@ -814,6 +815,34 @@ describe('built-in external agent activity', () => {
       content: [{ type: 'text', text: 'Message 499' }],
     });
     expect(activity?.truncated).toBe(true);
+  });
+
+  test('keeps every step of a finished run', () => {
+    const collector = new BuiltinAgentActivityCollector('claude');
+    for (let index = 0; index < 500; index += 1) {
+      collector.upsertToolCall({ id: `tool-${index}`, name: 'bash', arguments: { command: 'x'.repeat(2_000) } });
+      collector.upsertToolResult({ id: `tool-${index}`, result: `output ${index}` });
+    }
+    // A live snapshot taken mid-run must not mark the finished result as truncated.
+    expect(collector.result()?.truncated).toBe(true);
+
+    const activity = collector.result(undefined, { complete: true });
+    expect(activity?.messages).toHaveLength(1_000);
+    expect(Buffer.byteLength(JSON.stringify(activity))).toBeGreaterThan(512 * 1024);
+    expect(activity?.messages[0]).toMatchObject({ id: 'tool-call:tool-0' });
+    expect(activity?.truncated).toBeUndefined();
+  });
+
+  test('parses a finished transcript with every step and a live one bounded', async () => {
+    const lines = Array.from({ length: 300 }, (_, index) =>
+      JSON.stringify({ type: 'item.completed', item: { id: `msg-${index}`, type: 'agent_message', text: `step ${index}` } }),
+    );
+    const live = await parseBuiltinPromptJobTranscriptLines('codex', lines);
+    const complete = await parseBuiltinPromptJobTranscriptLines('codex', lines, { complete: true });
+    expect((live as any).activity.messages).toHaveLength(200);
+    expect((live as any).complete).toBeUndefined();
+    expect((complete as any).activity.messages).toHaveLength(300);
+    expect((complete as any).complete).toBe(true);
   });
 
   test('keeps Pi tool arguments when later progress events omit them', () => {

@@ -122,6 +122,39 @@ describe('codex reconciliation', () => {
     expect(h.pendingUpdates.map((u) => u.patch.state)).toEqual(['sent']);
   });
 
+  test('moves the activity onto the recorded turn and drops the prompt copy', async () => {
+    const liveActivity = {
+      version: 1,
+      source: 'codex',
+      updatedAt: NOW,
+      messages: [{ id: 'm-1', role: 'assistant', content: [{ type: 'text', text: 'working' }] }],
+    };
+    const finalActivity = {
+      ...liveActivity,
+      messages: [
+        ...liveActivity.messages,
+        { id: 'm-2', role: 'assistant', content: [{ type: 'text', text: 'done' }] },
+      ],
+    };
+    const h = harness({
+      pending: { ...sentPending, activity: liveActivity },
+      job: codexJob({
+        message: 'done',
+        terminalEvent: 'turn.completed',
+        terminalStatus: 'completed',
+        activity: finalActivity,
+      }),
+    });
+
+    await h.run();
+
+    expect(h.storedTurns).toHaveLength(1);
+    expect(h.storedTurns[0].activity.messages).toHaveLength(2);
+    expect(h.pendingUpdates).toHaveLength(1);
+    expect('activity' in h.pendingUpdates[0].patch).toBe(true);
+    expect(h.pendingUpdates[0].patch.activity).toBeUndefined();
+  });
+
   test('keeps a truncated transcript without a message as a recoverable failure', async () => {
     const h = harness({
       pending: sentPending,

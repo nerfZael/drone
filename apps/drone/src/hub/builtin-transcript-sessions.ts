@@ -8,7 +8,11 @@ import {
   type AgentSkillUse,
 } from '@drone/assistant-chat';
 import type { BuiltinTranscriptAgentId } from './pendingPromptEnqueue';
-import { BuiltinAgentActivityCollector, normalizeAgentRunActivity } from './builtin-agent-activity';
+import {
+  BuiltinAgentActivityCollector,
+  normalizeAgentRunActivity,
+  type AgentRunActivityResultOptions,
+} from './builtin-agent-activity';
 import {
   normalizeProviderMessageCheckpoint,
   type ProviderMessageCheckpoint,
@@ -180,7 +184,7 @@ type BlipJsonlParseResult = {
 
 function createCodexJsonlParser(): {
   pushLine: (line: string) => void;
-  result: () => CodexJsonlParseResult;
+  result: (opts?: AgentRunActivityResultOptions) => CodexJsonlParseResult;
 } {
   let threadId: string | null = null;
   let lastMsg: string | null = null;
@@ -543,8 +547,8 @@ function createCodexJsonlParser(): {
       considerAssistantItem(obj.message);
       considerResponse(obj?.response);
     },
-    result() {
-      const agentActivity = activity.result();
+    result(opts?: AgentRunActivityResultOptions) {
+      const agentActivity = activity.result(undefined, opts);
       const agentSkillsUsed = normalizeAgentSkillUses([...skillsUsed.values()]);
       return {
         usage: usage.result(),
@@ -566,6 +570,8 @@ type PromptJobTranscriptMeta = {
   stdoutBytes?: number;
   stdoutTruncated?: boolean;
   parsedAt?: string;
+  /** The job has ended: keep every activity step instead of the bounded live tail. */
+  complete?: boolean;
 };
 
 function codexPromptJobTranscript(
@@ -600,7 +606,8 @@ export function createCodexPromptJobTranscriptAccumulator(): {
   const parser = createCodexJsonlParser();
   return {
     pushLine: parser.pushLine,
-    transcript: (opts) => codexPromptJobTranscript(parser.result(), opts),
+    transcript: (opts) =>
+      codexPromptJobTranscript(parser.result({ complete: opts?.complete }), opts),
   };
 }
 
@@ -630,7 +637,7 @@ function findTodoList(raw: unknown): unknown[] | null {
 
 function createStructuredAgentJsonlParser(
   source: Extract<AgentPlan['source'], 'cursor' | 'claude' | 'opencode'>,
-): { pushLine: (line: string) => void; result: () => StructuredAgentJsonlParseResult } {
+): { pushLine: (line: string) => void; result: (opts?: AgentRunActivityResultOptions) => StructuredAgentJsonlParseResult } {
   let sessionId: string | null = null;
   let providerCheckpoint: ProviderMessageCheckpoint | undefined;
   let message: string | null = null;
@@ -888,8 +895,8 @@ function createStructuredAgentJsonlParser(
         }
       }
     },
-    result() {
-      const agentActivity = activity.result();
+    result(opts?: AgentRunActivityResultOptions) {
+      const agentActivity = activity.result(undefined, opts);
       return {
         usage: usage.result(),
         sessionId,
@@ -909,10 +916,11 @@ function createStructuredAgentJsonlParser(
 function parseStructuredAgentJsonl(
   source: Extract<AgentPlan['source'], 'cursor' | 'claude' | 'opencode'>,
   stdout: string,
+  activity?: AgentRunActivityResultOptions,
 ): StructuredAgentJsonlParseResult {
   const parser = createStructuredAgentJsonlParser(source);
   for (const line of String(stdout ?? '').split('\n')) parser.pushLine(line);
-  return parser.result();
+  return parser.result(activity);
 }
 
 export const parseCursorJsonl = (stdout: string) => parseStructuredAgentJsonl('cursor', stdout);
@@ -921,7 +929,7 @@ export const parseOpenCodeJsonl = (stdout: string) => parseStructuredAgentJsonl(
 
 function createPiJsonlParser(): {
   pushLine: (line: string) => void;
-  result: () => PiJsonlParseResult;
+  result: (opts?: AgentRunActivityResultOptions) => PiJsonlParseResult;
 } {
   let sessionId: string | null = null;
   let lastMsg: string | null = null;
@@ -1027,8 +1035,8 @@ function createPiJsonlParser(): {
         for (const message of obj.messages) considerMessage(message);
       }
     },
-    result() {
-      const agentActivity = activity.result();
+    result(opts?: AgentRunActivityResultOptions) {
+      const agentActivity = activity.result(undefined, opts);
       return {
         sessionId,
         message: lastMsg,
@@ -1078,7 +1086,7 @@ function extractBlipErrorText(raw: any): string | null {
 
 function createBlipJsonlParser(): {
   pushLine: (line: string) => void;
-  result: () => BlipJsonlParseResult;
+  result: (opts?: AgentRunActivityResultOptions) => BlipJsonlParseResult;
 } {
   let sessionId: string | null = null;
   let lastMsg: string | null = null;
@@ -1255,9 +1263,9 @@ function createBlipJsonlParser(): {
         durationMs = optionalFiniteDurationMs(obj.durationMs);
       }
     },
-    result() {
+    result(opts?: AgentRunActivityResultOptions) {
       const eventCountsOut = Object.keys(eventCounts).length > 0 ? eventCounts : null;
-      const agentActivity = activity.result();
+      const agentActivity = activity.result(undefined, opts);
       return {
         usage: usage.result(),
         sessionId,
@@ -1282,10 +1290,10 @@ function createBlipJsonlParser(): {
   };
 }
 
-export function parseCodexJsonl(stdout: string): CodexJsonlParseResult {
+export function parseCodexJsonl(stdout: string, activity?: AgentRunActivityResultOptions): CodexJsonlParseResult {
   const parser = createCodexJsonlParser();
   for (const line of String(stdout || '').split('\n')) parser.pushLine(line);
-  return parser.result();
+  return parser.result(activity);
 }
 
 export type AgentTurnRuntimeMetadata = { model?: string; reasoning?: string };
@@ -1318,47 +1326,51 @@ export function parseCodexRolloutModel(raw: string): string | null {
 
 export async function parseCodexJsonlLines(
   lines: AsyncIterable<string> | Iterable<string>,
+  activity?: AgentRunActivityResultOptions,
 ): Promise<CodexJsonlParseResult> {
   const parser = createCodexJsonlParser();
   for await (const line of lines) parser.pushLine(line);
-  return parser.result();
+  return parser.result(activity);
 }
 
 async function parseStructuredAgentJsonlLines(
   source: Extract<AgentPlan['source'], 'cursor' | 'claude' | 'opencode'>,
   lines: AsyncIterable<string> | Iterable<string>,
+  activity?: AgentRunActivityResultOptions,
 ): Promise<StructuredAgentJsonlParseResult> {
   const parser = createStructuredAgentJsonlParser(source);
   for await (const line of lines) parser.pushLine(line);
-  return parser.result();
+  return parser.result(activity);
 }
 
-export function parsePiJsonl(stdout: string): PiJsonlParseResult {
+export function parsePiJsonl(stdout: string, activity?: AgentRunActivityResultOptions): PiJsonlParseResult {
   const parser = createPiJsonlParser();
   for (const line of String(stdout || '').split('\n')) parser.pushLine(line);
-  return parser.result();
+  return parser.result(activity);
 }
 
-export function parseBlipJsonl(stdout: string): BlipJsonlParseResult {
+export function parseBlipJsonl(stdout: string, activity?: AgentRunActivityResultOptions): BlipJsonlParseResult {
   const parser = createBlipJsonlParser();
   for (const line of String(stdout || '').split('\n')) parser.pushLine(line);
-  return parser.result();
+  return parser.result(activity);
 }
 
 export async function parsePiJsonlLines(
   lines: AsyncIterable<string> | Iterable<string>,
+  activity?: AgentRunActivityResultOptions,
 ): Promise<PiJsonlParseResult> {
   const parser = createPiJsonlParser();
   for await (const line of lines) parser.pushLine(line);
-  return parser.result();
+  return parser.result(activity);
 }
 
 export async function parseBlipJsonlLines(
   lines: AsyncIterable<string> | Iterable<string>,
+  activity?: AgentRunActivityResultOptions,
 ): Promise<BlipJsonlParseResult> {
   const parser = createBlipJsonlParser();
   for await (const line of lines) parser.pushLine(line);
-  return parser.result();
+  return parser.result(activity);
 }
 
 export type BuiltinPromptJobTranscript =
@@ -1435,12 +1447,14 @@ function optionalString(raw: any): string | null {
   return typeof raw === 'string' && raw.trim() ? raw : null;
 }
 
-function promptJobTranscriptMeta(opts?: {
+function promptJobTranscriptMeta(opts?: PromptJobTranscriptMeta): {
   stdoutBytes?: number;
   stdoutTruncated?: boolean;
   parsedAt?: string;
-}): { stdoutBytes?: number; stdoutTruncated?: boolean; parsedAt?: string } {
+  complete?: true;
+} {
   return {
+    ...(opts?.complete ? { complete: true as const } : {}),
     ...(typeof opts?.stdoutBytes === 'number' && Number.isFinite(opts.stdoutBytes)
       ? { stdoutBytes: Math.max(0, Math.floor(opts.stdoutBytes)) }
       : {}),
@@ -1480,14 +1494,14 @@ function blipTranscriptDiagnostics(
 export function parseBuiltinPromptJobTranscript(
   kindRaw: unknown,
   stdout: string,
-  opts?: { stdoutBytes?: number; stdoutTruncated?: boolean; parsedAt?: string },
+  opts?: PromptJobTranscriptMeta,
 ): BuiltinPromptJobTranscript | null {
   const kind = String(kindRaw ?? '').trim();
   if (kind === 'codex') {
-    return codexPromptJobTranscript(parseCodexJsonl(stdout), opts);
+    return codexPromptJobTranscript(parseCodexJsonl(stdout, { complete: opts?.complete }), opts);
   }
   if (kind === 'cursor' || kind === 'claude' || kind === 'opencode') {
-    const parsed = parseStructuredAgentJsonl(kind, stdout);
+    const parsed = parseStructuredAgentJsonl(kind, stdout, { complete: opts?.complete });
     return {
       kind,
       usage: parsed.usage,
@@ -1504,7 +1518,7 @@ export function parseBuiltinPromptJobTranscript(
     };
   }
   if (kind === 'pi') {
-    const parsed = parsePiJsonl(stdout);
+    const parsed = parsePiJsonl(stdout, { complete: opts?.complete });
     return {
       kind: 'pi',
       usage: parsed.usage,
@@ -1517,7 +1531,7 @@ export function parseBuiltinPromptJobTranscript(
     };
   }
   if (kind === 'blip') {
-    const parsed = parseBlipJsonl(stdout);
+    const parsed = parseBlipJsonl(stdout, { complete: opts?.complete });
     return {
       kind: 'blip',
       usage: parsed.usage,
@@ -1537,14 +1551,14 @@ export function parseBuiltinPromptJobTranscript(
 export async function parseBuiltinPromptJobTranscriptLines(
   kindRaw: unknown,
   lines: AsyncIterable<string> | Iterable<string>,
-  opts?: { stdoutBytes?: number; stdoutTruncated?: boolean; parsedAt?: string },
+  opts?: PromptJobTranscriptMeta,
 ): Promise<BuiltinPromptJobTranscript | null> {
   const kind = String(kindRaw ?? '').trim();
   if (kind === 'codex') {
-    return codexPromptJobTranscript(await parseCodexJsonlLines(lines), opts);
+    return codexPromptJobTranscript(await parseCodexJsonlLines(lines, { complete: opts?.complete }), opts);
   }
   if (kind === 'cursor' || kind === 'claude' || kind === 'opencode') {
-    const parsed = await parseStructuredAgentJsonlLines(kind, lines);
+    const parsed = await parseStructuredAgentJsonlLines(kind, lines, { complete: opts?.complete });
     return {
       kind,
       usage: parsed.usage,
@@ -1561,7 +1575,7 @@ export async function parseBuiltinPromptJobTranscriptLines(
     };
   }
   if (kind === 'pi') {
-    const parsed = await parsePiJsonlLines(lines);
+    const parsed = await parsePiJsonlLines(lines, { complete: opts?.complete });
     return {
       kind: 'pi',
       usage: parsed.usage,
@@ -1574,7 +1588,7 @@ export async function parseBuiltinPromptJobTranscriptLines(
     };
   }
   if (kind === 'blip') {
-    const parsed = await parseBlipJsonlLines(lines);
+    const parsed = await parseBlipJsonlLines(lines, { complete: opts?.complete });
     return {
       kind: 'blip',
       usage: parsed.usage,
