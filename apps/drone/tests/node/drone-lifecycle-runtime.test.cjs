@@ -14,7 +14,8 @@ function runtime(overrides = {}) {
     dvmRemove: async () => {},
     fleetDescendantIdsForActor: () => [],
     gitTopLevel: async () => '',
-    loadRegistry: async () => ({ drones: {}, pending: {} }),
+    loadDroneEntryForRemoval: async (_droneId, entry) => entry,
+    loadDroneLifecycleIndex: async () => ({ drones: {}, pending: {} }),
     looksLikeMissingContainerError: () => false,
     normalizeDroneIdentity: (value) => String(value ?? '').trim(),
     permanentlyDeleteCanonicalDrone: async () => ({ removedLifecycle: true }),
@@ -60,4 +61,44 @@ test('active deletion still reports chat shutdown failures', async () => {
     }),
     /fetch failed/,
   );
+});
+
+test('deleting a drone reads only its own chats, never the whole-Hub registry', async () => {
+  const entryReads = [];
+  const stopped = [];
+  const deleted = [];
+  const lifecycle = runtime({
+    loadDroneLifecycleIndex: async () => ({
+      drones: {
+        'drone-a': { id: 'drone-a', runtime: 'host' },
+        'drone-b': { id: 'drone-b', runtime: 'host' },
+      },
+      pending: {},
+    }),
+    loadDroneEntryForRemoval: async (droneId, entry) => {
+      entryReads.push(droneId);
+      return { ...entry, chats: { main: { turns: [] } } };
+    },
+    stopAllDroneChatActivity: async ({ droneEntry }) => {
+      stopped.push(droneEntry);
+    },
+    permanentlyDeleteCanonicalDrone: async ({ droneId }) => {
+      deleted.push(droneId);
+      return { removedLifecycle: true };
+    },
+  });
+
+  const result = await lifecycle.removeDroneTreeById({ id: 'drone-a', keepVolume: false, forget: true });
+
+  assert.deepEqual(result, {
+    kind: 'real',
+    removedRegistry: true,
+    removedPending: false,
+    removedDescendants: [],
+    removeErr: null,
+    removedEntries: { 'drone-a': { id: 'drone-a', runtime: 'host', chats: { main: { turns: [] } } } },
+  });
+  assert.deepEqual(entryReads, ['drone-a']);
+  assert.deepEqual(stopped.map((entry) => Object.keys(entry.chats)), [['main']]);
+  assert.deepEqual(deleted, ['drone-a']);
 });

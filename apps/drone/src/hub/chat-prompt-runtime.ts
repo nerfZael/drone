@@ -16,7 +16,11 @@ import {
   renderBackgroundTaskNotificationPrompt,
 } from '@drone/assistant-chat';
 import { resolvePromptChatName } from './prompt-chat-identity';
-import { readTranscriptTurnIdentitiesFromStore } from './transcript-store';
+import {
+  listChatsFromStore,
+  readChatMetadataFromStore,
+  readTranscriptTurnIdentitiesFromStore,
+} from './transcript-store';
 
 import type { AgentPlan } from '@drone/assistant-chat';
 import {
@@ -2256,22 +2260,26 @@ export function createChatPromptRuntime(deps: ChatPromptRuntimeDependencies) {
 
   async function markDronePendingPromptsStopped(opts: {
     droneId: string;
+    droneEntry: any;
     reason: DroneChatStopReason;
   }): Promise<{ promptIds: string[]; sessionNames: string[] }> {
     const droneId = normalizeDroneIdentity(opts.droneId);
-    if (!droneId) return { promptIds: [], sessionNames: [] };
+    const d = opts.droneEntry;
+    if (!droneId || !d || typeof d !== 'object') return { promptIds: [], sessionNames: [] };
     const stopError = droneChatStopError(opts.reason);
-    const regAny = await loadRegistry();
-    const d = (regAny as any)?.drones?.[droneId] ?? null;
-    if (!d) return { promptIds: [], sessionNames: [] };
     const promptIds = new Set<string>();
     const sessionNames = new Set<string>();
     const runtime = droneRuntime(d);
-    const chats = d?.chats && typeof d.chats === 'object' ? Object.keys(d.chats) : [];
+    // Chat names and agents come from the store, not the whole-Hub registry projection (every transcript,
+    // gigabytes of heap on a long history), and a chat created since the caller read its entry is included.
+    const listed = listChatsFromStore({ droneId });
+    const chats = listed.available
+      ? listed.chats
+      : d?.chats && typeof d.chats === 'object' ? Object.keys(d.chats) : [];
     for (const chatNameRaw of chats) {
       const chatName = normalizeChatName(chatNameRaw);
-      const stored = readChatFromStore({ droneId, chatName });
-      const entry = stored.available && stored.chat ? stored.chat : d.chats[chatName];
+      const stored = readChatMetadataFromStore({ droneId, chatName });
+      const entry = stored.available && stored.chat ? stored.chat : d.chats?.[chatName];
       if (inferChatAgent(entry, d).kind !== 'builtin') continue;
       // eslint-disable-next-line no-await-in-loop
       const pending = await readPendingPrompts({ droneId, chatName });
@@ -2373,7 +2381,11 @@ export function createChatPromptRuntime(deps: ChatPromptRuntimeDependencies) {
 
     if (opts.updateLiveRegistry !== false) {
       for (let pass = 0; pass < 2; pass += 1) {
-        const marked = await markDronePendingPromptsStopped({ droneId, reason: opts.reason });
+        const marked = await markDronePendingPromptsStopped({
+          droneId,
+          droneEntry: opts.droneEntry,
+          reason: opts.reason,
+        });
         for (const promptId of marked.promptIds) promptIds.add(promptId);
         for (const sessionName of marked.sessionNames) sessionNames.add(sessionName);
       }

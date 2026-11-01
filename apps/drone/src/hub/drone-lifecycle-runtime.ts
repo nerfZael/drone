@@ -8,7 +8,8 @@ type DroneLifecycleRuntimeDependencyName =
   | 'dvmRemove'
   | 'fleetDescendantIdsForActor'
   | 'gitTopLevel'
-  | 'loadRegistry'
+  | 'loadDroneEntryForRemoval'
+  | 'loadDroneLifecycleIndex'
   | 'looksLikeMissingContainerError'
   | 'normalizeDroneIdentity'
   | 'permanentlyDeleteCanonicalDrone'
@@ -33,7 +34,8 @@ export function createDroneLifecycleRuntime(dependencies: DroneLifecycleRuntimeD
     dvmRemove,
     fleetDescendantIdsForActor,
     gitTopLevel,
-    loadRegistry,
+    loadDroneEntryForRemoval,
+    loadDroneLifecycleIndex,
     looksLikeMissingContainerError,
     normalizeDroneIdentity,
     permanentlyDeleteCanonicalDrone,
@@ -153,10 +155,13 @@ export function createDroneLifecycleRuntime(dependencies: DroneLifecycleRuntimeD
         hadEntry: false,
         removedRegistry: false,
         removeErr: `invalid drone id: ${String(opts.id ?? '')}`,
+        entry: null,
       };
 
-    const regSnapshot: any = await loadRegistry();
-    const droneEntry = regSnapshot?.drones?.[droneId] ?? null;
+    // Only this drone's chats are read: the whole-Hub registry projection holds every transcript and
+    // ran the Hub out of heap once histories reached a few hundred MB.
+    const lifecycleEntry = (await loadDroneLifecycleIndex())?.drones?.[droneId] ?? null;
+    const droneEntry = lifecycleEntry ? await loadDroneEntryForRemoval(droneId, lifecycleEntry) : null;
     const hadEntry = Boolean(droneEntry);
     const { containerGone, removeErr } = droneEntry
       ? await removeDroneRuntimeArtifacts({
@@ -183,7 +188,7 @@ export function createDroneLifecycleRuntime(dependencies: DroneLifecycleRuntimeD
       }
     }
 
-    return { hadEntry, removedRegistry, removeErr };
+    return { hadEntry, removedRegistry, removeErr, entry: droneEntry };
   }
 
   async function removeDroneLifecycleEntryById(opts: {
@@ -194,6 +199,8 @@ export function createDroneLifecycleRuntime(dependencies: DroneLifecycleRuntimeD
     kind: 'real' | 'pending' | 'none';
     removedRegistry: boolean;
     removeErr: string | null;
+    /** The removed entry with its chats, read before removal (callers clean up chat-owned state with it). */
+    entry: any | null;
   }> {
     const droneId = normalizeDroneIdentity(opts.id);
     if (!droneId) {
@@ -201,24 +208,28 @@ export function createDroneLifecycleRuntime(dependencies: DroneLifecycleRuntimeD
         kind: 'none',
         removedRegistry: false,
         removeErr: `invalid drone id: ${String(opts.id ?? '')}`,
+        entry: null,
       };
     }
 
-    const regSnapshot: any = await loadRegistry();
+    const regSnapshot: any = await loadDroneLifecycleIndex();
     if (regSnapshot?.drones?.[droneId]) {
       const result = await removeDroneById(opts);
       return {
         kind: result.hadEntry ? 'real' : 'none',
         removedRegistry: result.removedRegistry,
         removeErr: result.removeErr,
+        entry: result.entry,
       };
     }
-    if (regSnapshot?.pending?.[droneId]) {
+    const pendingEntry = regSnapshot?.pending?.[droneId];
+    if (pendingEntry) {
+      const entry = await loadDroneEntryForRemoval(droneId, pendingEntry);
       await deleteCanonicalDroneLifecycle(droneId, 'pending');
       dequeueProvisioning(droneId);
-      return { kind: 'pending', removedRegistry: false, removeErr: null };
+      return { kind: 'pending', removedRegistry: false, removeErr: null, entry };
     }
-    return { kind: 'none', removedRegistry: false, removeErr: null };
+    return { kind: 'none', removedRegistry: false, removeErr: null, entry: null };
   }
 
   async function removeDroneTreeById(opts: {
@@ -231,6 +242,8 @@ export function createDroneLifecycleRuntime(dependencies: DroneLifecycleRuntimeD
     removedPending: boolean;
     removedDescendants: string[];
     removeErr: string | null;
+    /** Entries (with chats) of every drone this call removed, keyed by id. */
+    removedEntries: Record<string, any>;
   }> {
     const droneId = normalizeDroneIdentity(opts.id);
     if (!droneId) {
@@ -240,12 +253,14 @@ export function createDroneLifecycleRuntime(dependencies: DroneLifecycleRuntimeD
         removedPending: false,
         removedDescendants: [],
         removeErr: `invalid drone id: ${String(opts.id ?? '')}`,
+        removedEntries: {},
       };
     }
 
-    const regSnapshot: any = await loadRegistry();
+    const regSnapshot: any = await loadDroneLifecycleIndex();
     const descendantIds = fleetDescendantIdsForActor(regSnapshot, droneId).reverse();
     const removedDescendants: string[] = [];
+    const removedEntries: Record<string, any> = {};
     for (const descendantId of descendantIds) {
       const result = await removeDroneLifecycleEntryById({
         id: descendantId,
@@ -259,18 +274,22 @@ export function createDroneLifecycleRuntime(dependencies: DroneLifecycleRuntimeD
           removedPending: false,
           removedDescendants,
           removeErr: `failed to delete descendant drone "${descendantId}": ${result.removeErr}`,
+          removedEntries,
         };
       }
       if (result.kind !== 'none') removedDescendants.push(descendantId);
+      if (result.kind !== 'none' && result.entry) removedEntries[descendantId] = result.entry;
     }
 
     const rootResult = await removeDroneLifecycleEntryById(opts);
+    if (rootResult.kind !== 'none' && rootResult.entry) removedEntries[droneId] = rootResult.entry;
     return {
       kind: rootResult.kind,
       removedRegistry: rootResult.removedRegistry,
       removedPending: rootResult.kind === 'pending',
       removedDescendants,
       removeErr: rootResult.removeErr,
+      removedEntries,
     };
   }
 

@@ -416,17 +416,14 @@ function createDroneLifecycleServiceHandler(
         parts[1] === 'drones'
       ) {
         const droneRef = decodeURIComponent(parts[2]);
-        const regAnySnapshot: any = await loadRegistry();
-        const found = findDroneIdByRef(regAnySnapshot, droneRef);
+        // Lifecycle only: the full registry projection holds every transcript and ran the Hub out of heap.
+        const found = await resolveCanonicalDroneOrPendingForReadRef(droneRef);
         if (!found) {
           json(res, 404, { ok: false, error: `unknown drone: ${droneRef}` });
           return;
         }
         const droneId = normalizeDroneIdentity(found.id) || found.id;
-        const snapshotDrone =
-          found.kind === 'pending' && !regAnySnapshot?.drones?.[droneId]
-            ? regAnySnapshot?.pending?.[droneId]
-            : regAnySnapshot?.drones?.[droneId];
+        const snapshotDrone = found.kind === 'real' ? found.drone : found.pending;
         const droneName = String(snapshotDrone?.name ?? droneRef).trim() || droneRef;
         const keepVolume = parseBoolParam(u.searchParams.get('keepVolume'), false);
         const forget = parseBoolParam(u.searchParams.get('forget'), true);
@@ -450,8 +447,7 @@ function createDroneLifecycleServiceHandler(
         }
         if (forget) {
           for (const removedDroneId of [droneId, ...r.removedDescendants]) {
-            const removedSnapshot =
-              regAnySnapshot?.drones?.[removedDroneId] ?? regAnySnapshot?.pending?.[removedDroneId];
+            const removedSnapshot = r.removedEntries[removedDroneId];
             if (removedSnapshot) await deleteNativeChatSessionsForDrone(removedSnapshot);
           }
         }

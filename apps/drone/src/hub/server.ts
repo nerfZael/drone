@@ -3777,7 +3777,16 @@ function createHubLifecycleFeatures(
     dvmRemove,
     fleetDescendantIdsForActor,
     gitTopLevel,
-    loadRegistry,
+    // Bun has no SQLite adapter; there the registry is the cheap compatibility base.
+    loadDroneLifecycleIndex: async () => readCanonicalDroneLifecycleModel() ?? (await loadRegistry()),
+    loadDroneEntryForRemoval: async (droneId: string, lifecycleEntry: any) => {
+      const projected = readDroneChatCleanupProjectionFromStore({ droneId });
+      if (!projected.available) {
+        const registry: any = await loadRegistry();
+        return registry?.drones?.[droneId] ?? registry?.pending?.[droneId] ?? lifecycleEntry;
+      }
+      return { ...lifecycleEntry, chats: projected.chats, trashedChats: projected.trashedChats };
+    },
     looksLikeMissingContainerError: (...args: any[]) =>
       runtimeGraph.promptRuntime.looksLikeMissingContainerError(...args),
     normalizeDroneIdentity,
@@ -4268,7 +4277,8 @@ async function startDroneHubApiServerWithLifecycle(
     renameDrone: renameDroneCommand,
     deleteGroupDependencies: {
       listCanonicalGroups,
-      loadRegistry,
+      // Targets need lifecycle fields only; the full projection holds every transcript.
+      loadRegistry: async () => readCanonicalDroneLifecycleModel() ?? (await loadRegistry()),
       normalizeDroneIdentity,
       deleteCanonicalGroupArtifacts,
       dequeueProvisioning,
