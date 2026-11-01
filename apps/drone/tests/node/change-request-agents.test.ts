@@ -43,6 +43,8 @@ function harness() {
   const prompts: any[] = [];
   const deleted: string[] = [];
   const created: any[] = [];
+  const replySubscriptions: any[] = [];
+  const commentChats = new Set<string>();
   let nextDrone = 0;
   const service = new ChangeRequestAgentService({
     store,
@@ -59,6 +61,7 @@ function harness() {
         } as any;
       },
       prepareAgentCheckout: async ({ requestNumber, worktreeName }) => checkoutFor(requestNumber, worktreeName),
+      commentChatIds: () => commentChats,
     },
     listDrones: async () => [...drones].map(([id, entry]) => ({ id, ...entry })),
     resolveDrone: async (id) => {
@@ -113,11 +116,17 @@ function harness() {
       prompts.push(input);
       return { kind: 'enqueued', id: `prompt-${prompts.length}` };
     },
+    subscribeToReplies: async (input) => {
+      replySubscriptions.push(input);
+    },
+    unsubscribeFromReplies: async (input) => {
+      replySubscriptions.push({ cancelled: input.chatId });
+    },
     now: () => new Date().toISOString(),
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     log: () => {},
   });
-  return { service, store, requests, drones, chats, prompts, deleted, created, close };
+  return { service, store, requests, drones, chats, prompts, deleted, created, replySubscriptions, commentChats, close };
 }
 
 async function settled(service: ChangeRequestAgentService): Promise<void> {
@@ -200,6 +209,73 @@ test('agents started at once share one hidden container; each gets its own chat,
     await settled(h.service);
     assert.equal(h.created.length, 1);
     assert.equal((await h.service.listRuns(7)).at(-1)!.chatName, 'Tests 2');
+  } finally {
+    h.close();
+  }
+});
+
+test("an agent's first comment subscribes its chat to replies, unless its definition turned that off", async () => {
+  const h = harness();
+  try {
+    const waking = await h.service.createDefinition({ name: 'Bugs', initialMessage: 'Find bugs' });
+    const quiet = await h.service.createDefinition({ name: 'Summary', initialMessage: 'Summarize', wakeOnReplies: false });
+    assert.equal(waking.wakeOnReplies, true);
+    assert.equal(quiet.wakeOnReplies, false);
+    // Leaving the field out of an update keeps the default on.
+    assert.equal((await h.service.updateDefinition(waking.id, { name: 'Bugs', initialMessage: 'Find bugs' })).wakeOnReplies, true);
+    await h.service.start(7, waking.id);
+    await h.service.start(7, quiet.id);
+    await settled(h.service);
+    const runs = await h.service.listRuns(7);
+    const run = (name: string) => runs.find((candidate) => candidate.chatName === name)!;
+    const commented = (chatId: string, status = 'open', eventType = 'change_request.comment.created') =>
+      h.service.commented({
+        eventType,
+        requestNumber: 7,
+        request: { status },
+        comment: { author: { kind: 'chat', id: chatId, label: 'x' } },
+      } as any);
+
+    await commented(run('Bugs').chatId!);
+    await commented(run('Bugs').chatId!);
+    await commented(run('Summary').chatId!);
+    await commented('someone-else');
+    await commented(run('Bugs').chatId!, 'merged');
+    assert.deepEqual(h.replySubscriptions, [
+      { chatId: run('Bugs').chatId, droneId: run('Bugs').droneId, chatName: 'Bugs', requestNumber: 7 },
+    ]);
+  } finally {
+    h.close();
+  }
+});
+
+test('running agents that commented before a Hub start are subscribed to replies at start-up', async () => {
+  const h = harness();
+  try {
+    const waking = await h.service.createDefinition({ name: 'Bugs', initialMessage: 'Find bugs' });
+    const quiet = await h.service.createDefinition({ name: 'Summary', initialMessage: 'Summarize', wakeOnReplies: false });
+    await h.service.start(7, waking.id);
+    await h.service.start(7, quiet.id);
+    await h.service.start(7, waking.id);
+    await settled(h.service);
+    const runs = await h.service.listRuns(7);
+    const chatId = (name: string) => runs.find((run) => run.chatName === name)!.chatId!;
+    h.commentChats.add(chatId('Bugs'));
+    h.commentChats.add(chatId('Summary'));
+    await h.service.subscribeCommentedRuns();
+    await h.service.subscribeCommentedRuns();
+    // 'Bugs 2' hasn't commented yet; 'Summary' reports once.
+    assert.deepEqual(h.replySubscriptions.map((input) => input.chatName), ['Bugs']);
+    // Turning it off ends the running chats' subscriptions; turning it back on restores them.
+    await h.service.updateDefinition(waking.id, { name: 'Bugs', initialMessage: 'Find bugs', wakeOnReplies: false });
+    assert.deepEqual(h.replySubscriptions.slice(1), [{ cancelled: chatId('Bugs') }, { cancelled: chatId('Bugs 2') }]);
+    await h.service.updateDefinition(waking.id, { name: 'Bugs', initialMessage: 'Find bugs', wakeOnReplies: true });
+    assert.deepEqual(h.replySubscriptions.slice(3).map((input) => input.chatName), ['Bugs']);
+    h.replySubscriptions.splice(1);
+    h.requests.set(7, { id: 'req-7', number: 7, status: 'closed' });
+    h.commentChats.add(chatId('Bugs 2'));
+    await h.service.subscribeCommentedRuns();
+    assert.deepEqual(h.replySubscriptions.map((input) => input.chatName), ['Bugs']);
   } finally {
     h.close();
   }

@@ -7,6 +7,7 @@ import {
 } from '@drone/hub-model';
 
 import { ChangeRequestError } from '../change-request-error';
+import type { ChangeRequestDomainEvent } from '../change-request-events';
 import type { ChangeRequestRecord } from '../change-request-types';
 import type { ChangeRequestAgentCheckout } from './change-request-agent-checkout';
 import {
@@ -33,6 +34,8 @@ export type ChangeRequestAgentServiceDependencies = {
       drone: any;
       worktreeName: string;
     }) => Promise<ChangeRequestAgentCheckout>;
+    /** Chats with a live comment on the request. */
+    commentChatIds?: (requestNumber: number) => Set<string>;
   };
   /** Every real and pending drone, with its registry entry. */
   listDrones: () => Promise<Array<{ id: string; drone: any; state: 'real' | 'pending' }>>;
@@ -47,6 +50,15 @@ export type ChangeRequestAgentServiceDependencies = {
   enqueuePrompt: (input: any) => Promise<any>;
   notifyChatWrite?: (droneId: string, chatName: string) => void;
   notifyDroneWrite?: () => void;
+  /** Subscribes an agent's chat to replies by the author chat or a person, in threads it wrote in. */
+  subscribeToReplies?: (input: {
+    chatId: string;
+    droneId: string;
+    chatName: string;
+    requestNumber: number;
+  }) => Promise<void>;
+  /** Ends that subscription, when its agent's Wake on replies is turned off. */
+  unsubscribeFromReplies?: (input: { chatId: string; requestNumber: number }) => Promise<void>;
   now: () => string;
   sleep?: (ms: number) => Promise<void>;
   log: (level: 'info' | 'warn', message: string, details?: Record<string, unknown>) => void;
@@ -61,6 +73,8 @@ export class ChangeRequestAgentService {
   private readonly droneCreations = new Map<number, Promise<{ id: string; drone: any }>>();
   private readonly launches = new Set<Promise<void>>();
   private readonly droneQueues = new Map<string, Promise<unknown>>();
+  // Runs whose chat was subscribed to replies since the Hub started; subscribing again is harmless.
+  private readonly repliesSubscribed = new Set<string>();
 
   constructor(private readonly deps: ChangeRequestAgentServiceDependencies) {}
 
@@ -73,9 +87,31 @@ export class ChangeRequestAgentService {
   }
 
   async updateDefinition(id: string, input: unknown): Promise<ChangeRequestAgentDefinition> {
+    const before = this.deps.store.getDefinition(id);
     const updated = await this.deps.store.updateDefinition(id, definitionInput(input));
     if (!updated) throw new ChangeRequestError('Unknown change request agent.', 404, 'agent_not_found');
+    // Wake on replies applies to the agent's running chats too, not only to the next ones.
+    if (before && before.wakeOnReplies !== updated.wakeOnReplies) {
+      await this.applyWakeOnReplies(updated).catch((error: unknown) => {
+        this.deps.log('warn', 'change request agent reply subscriptions update failed', {
+          agentId: id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    }
     return updated;
+  }
+
+  private async applyWakeOnReplies(definition: ChangeRequestAgentDefinition): Promise<void> {
+    if (definition.wakeOnReplies) {
+      await this.subscribeCommentedRuns();
+      return;
+    }
+    for (const run of this.deps.store.listRunningRuns()) {
+      if (run.definitionId !== definition.id || !run.chatId) continue;
+      this.repliesSubscribed.delete(run.id);
+      await this.deps.unsubscribeFromReplies?.({ chatId: run.chatId, requestNumber: run.requestNumber });
+    }
   }
 
   async deleteDefinition(id: string): Promise<void> {
@@ -139,6 +175,65 @@ export class ChangeRequestAgentService {
       .finally(() => this.launches.delete(launch));
     this.launches.add(launch);
     return run;
+  }
+
+  /**
+   * An agent's first comment on its request subscribes its chat to the replies, unless its
+   * definition turned that off. Later comments find it subscribed.
+   */
+  async commented(event: ChangeRequestDomainEvent): Promise<void> {
+    const author = event.comment?.author;
+    if (event.eventType !== 'change_request.comment.created' || author?.kind !== 'chat' || !author.id) return;
+    if (event.request.status !== 'open') return;
+    const run = this.deps.store
+      .listRuns(event.requestNumber)
+      .find((candidate) => candidate.chatId === author.id && candidate.status === 'running');
+    if (run) await this.subscribeRunToReplies(run);
+  }
+
+  /**
+   * Running agents that commented before the Hub started (or before reply subscriptions existed)
+   * are subscribed now, as their next comment would.
+   */
+  async subscribeCommentedRuns(): Promise<void> {
+    const commentChatIds = this.deps.changeRequests.commentChatIds;
+    if (!commentChatIds) return;
+    const byRequest = new Map<number, ChangeRequestAgentRun[]>();
+    for (const run of this.deps.store.listRunningRuns()) {
+      byRequest.set(run.requestNumber, [...(byRequest.get(run.requestNumber) ?? []), run]);
+    }
+    for (const [requestNumber, runs] of byRequest) {
+      let chatIds: Set<string>;
+      try {
+        if (this.deps.changeRequests.record(requestNumber).status !== 'open') continue;
+        chatIds = commentChatIds(requestNumber);
+      } catch {
+        continue;
+      }
+      for (const run of runs) {
+        if (run.chatId && chatIds.has(run.chatId)) await this.subscribeRunToReplies(run);
+      }
+    }
+  }
+
+  private async subscribeRunToReplies(run: ChangeRequestAgentRun): Promise<void> {
+    if (!this.deps.subscribeToReplies || !run.chatId || !run.droneId || !run.chatName) return;
+    if (this.repliesSubscribed.has(run.id)) return;
+    const definition = run.definitionId ? this.deps.store.getDefinition(run.definitionId) : null;
+    // A deleted definition keeps the default.
+    if (definition && !definition.wakeOnReplies) return;
+    this.repliesSubscribed.add(run.id);
+    try {
+      await this.deps.subscribeToReplies({
+        chatId: run.chatId,
+        droneId: run.droneId,
+        chatName: run.chatName,
+        requestNumber: run.requestNumber,
+      });
+    } catch (error) {
+      this.repliesSubscribed.delete(run.id);
+      throw error;
+    }
   }
 
   /** Deletes the request's agent container once it is merged or closed. */
@@ -417,7 +512,15 @@ function definitionInput(raw: unknown): ChangeRequestAgentDefinitionInput {
   if (model.length > MAX_MODEL_LENGTH) throw new ChangeRequestError('model is too long');
   const reasoning = String(input.reasoning ?? '').trim();
   if (reasoning.length > MAX_REASONING_LENGTH) throw new ChangeRequestError('reasoning is too long');
-  return { name, initialMessage, agentId, model: model || null, reasoning: reasoning || null };
+  return {
+    name,
+    initialMessage,
+    agentId,
+    model: model || null,
+    reasoning: reasoning || null,
+    // On unless turned off, so clients that don't send it keep the default.
+    wakeOnReplies: input.wakeOnReplies !== false,
+  };
 }
 
 /** The agent's name, numbered when it already ran in this container: "Security review", "Security review 2". */

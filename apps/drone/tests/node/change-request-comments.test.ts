@@ -314,3 +314,123 @@ test('edits keep earlier versions, tell other subscribers with old and new text,
     close();
   }
 });
+
+test('reply subscriptions hear the author chat and people in threads they wrote in, never other agents', async () => {
+  const { database, close } = memoryHubDatabase();
+  try {
+    const changeRequests = new SqliteChangeRequestRepository(database);
+    const outbox = new HubOutboxRepository(database);
+    const subscriptions = new ResourceSubscriptionRepository(database);
+    const request = await changeRequests.insert(
+      {
+        id: 'request-1',
+        status: 'open',
+        repositoryId: 'repo_1',
+        repoRoot: '/repo',
+        droneId: 'drone-a',
+        droneName: 'A',
+        chatId: 'author-chat',
+        chatName: 'default',
+        source: null,
+        destination: { location: { kind: 'origin' }, branch: 'main', createFrom: null },
+        destinationBranch: 'main',
+        revision: 1,
+        title: 'Feature',
+        description: '',
+        createdBy: { kind: 'chat', id: 'author-chat', label: 'drone-a/default' },
+        mergedBy: null,
+        mergeCommitSha: null,
+        lastError: null,
+        createdAt: at,
+        updatedAt: at,
+        mergedAt: null,
+        closedAt: null,
+        githubMirror: null,
+      },
+      {
+        number: 1,
+        origin: { kind: 'revert', revertsRequest: 0 },
+        sourceHeadSha: 'a'.repeat(40),
+        destinationBranch: 'main',
+        destinationSha: 'b'.repeat(40),
+        baseSha: 'b'.repeat(40),
+        snapshotSha: 'c'.repeat(40),
+        snapshotRef: 'refs/drone/cr/request-1/rev/1',
+        sourceRef: 'refs/drone/cr/request-1/source/1',
+        createdBy: { kind: 'user', id: null, label: 'User' },
+        createdAt: at,
+      },
+    );
+    const service = new ResourceSubscriptionService({
+      repository: subscriptions,
+      readChatStatus: async () => ({ idle: true, reason: 'idle', latest: null }),
+      wakePromptQueue: () => {},
+      resolveChangeRequest: (number) => changeRequests.getByNumber(number),
+      resolveChangeRequests: (numbers) => changeRequests.getByNumbers(numbers),
+      readSettings: async () => DEFAULT_RESOURCE_SUBSCRIPTION_SETTINGS,
+      log: () => {},
+    });
+    const agentSubscription = (
+      await service.subscribe({
+        subscriber: { chatId: 'agent-a', droneId: 'agents', chatName: 'Bugs' },
+        provider: 'drone-hub',
+        resourceType: 'change_request',
+        resourceId: '1',
+        events: ['change_request.comment.created', 'change_request.comment.edited'],
+        intent: 'Follow up.',
+        changeRequestRepliesOnly: true,
+      })
+    ).subscription.id;
+    let n = 0;
+    const post = async (threadId: string, author: any, body: string) => {
+      n += 1;
+      const id = `c${n}`;
+      await changeRequests.insertComment({
+        thread:
+          id === threadId
+            ? { threadId, requestId: request.id, revision: 1, anchor: { kind: 'request' }, createdAt: at }
+            : null,
+        comment: {
+          id,
+          requestId: request.id,
+          threadId,
+          replyTo: id === threadId ? null : threadId,
+          body,
+          author,
+          createdAt: `2026-10-29T10:00:0${n}.000Z`,
+          editedAt: null,
+          deleted: false,
+        },
+      });
+      return id;
+    };
+    const agentA = { kind: 'chat', id: 'agent-a', label: 'Bugs' };
+    const agentB = { kind: 'chat', id: 'agent-b', label: 'Refactor' };
+    const author = { kind: 'chat', id: 'author-chat', label: 'Author' };
+    const person = { kind: 'user', id: null, label: 'User' };
+    const mine = await post('c1', agentA, 'Finding.');
+    await post(mine, author, 'Fixed, please re-check.');
+    await post(mine, agentB, 'I agree with Bugs.');
+    await post(mine, person, 'Also look at X.');
+    const other = await post('c5', agentB, 'Other finding.');
+    await post(other, author, 'Fixed too.');
+    await changeRequests.updateComment('c2', { body: 'Fixed in abc, please re-check.', at: '2026-10-29T10:01:00.000Z' });
+
+    await new HubOutboxDispatcher(outbox, async (item) => {
+      const event = changeRequestEventFromOutbox(item);
+      if (event) await service.publishChangeRequest(event);
+    }).drainOnce();
+    const bodies = database.read(
+      (connection) =>
+        connection
+          .prepare(
+            `SELECT e.provider_content_json AS content FROM subscription_deliveries d
+             JOIN resource_events e ON e.id = d.event_id WHERE d.subscription_id = ? ORDER BY e.occurred_at`,
+          )
+          .all(agentSubscription) as Array<{ content: string }>,
+    ).map((row) => JSON.parse(row.content).comment.body);
+    assert.deepEqual(bodies, ['Fixed, please re-check.', 'Also look at X.', 'Fixed in abc, please re-check.']);
+  } finally {
+    close();
+  }
+});

@@ -407,6 +407,8 @@ import { registerChannelRoutes } from './channels/channel-routes';
 import { registerChangeRequestFeature } from './change-requests/register-change-request-feature';
 import { registerChangeRequestAgentFeature } from './change-requests/agents/register-change-request-agent-feature';
 import {
+  CHANGE_REQUEST_AGENT_REPLY_EVENTS,
+  CHANGE_REQUEST_AGENT_REPLY_INTENT,
   CHANGE_REQUEST_AUTHOR_EVENTS,
   CHANGE_REQUEST_AUTHOR_SUBSCRIPTION_INTENT,
 } from './change-requests/change-request-author-subscription';
@@ -6145,6 +6147,7 @@ async function startDroneHubApiServerWithLifecycle(
       ? {
           record: (requestNumber) => changeRequestService.record(requestNumber),
           prepareAgentCheckout: (input) => changeRequestService.prepareAgentCheckout(input),
+          commentChatIds: (requestNumber) => changeRequestService.commentChatIds(requestNumber),
         }
       : null,
     subscribeToChanges: changeRequestFeature.subscribeToChanges,
@@ -6165,6 +6168,30 @@ async function startDroneHubApiServerWithLifecycle(
     enqueuePrompt: createOrEnqueuePromptUnified,
     notifyChatWrite: notifyCanonicalPromptQueueChatWrite,
     notifyDroneWrite: notifyCanonicalDroneRegistryWrite,
+    subscribeToReplies: async ({ chatId, droneId, chatName, requestNumber }) => {
+      if (!resourceSubscriptionService) throw new Error('resource subscriptions are unavailable');
+      await resourceSubscriptionService.subscribe({
+        subscriber: { chatId, droneId, chatName },
+        provider: 'drone-hub',
+        resourceType: 'change_request',
+        resourceId: String(requestNumber),
+        events: [...CHANGE_REQUEST_AGENT_REPLY_EVENTS],
+        intent: CHANGE_REQUEST_AGENT_REPLY_INTENT,
+        changeRequestRepliesOnly: true,
+      });
+    },
+    unsubscribeFromReplies: async ({ chatId, requestNumber }) => {
+      if (!resourceSubscriptionService) return;
+      const subscription = resourceSubscriptionService
+        .list(chatId)
+        .find(
+          (item) =>
+            item.provider === 'drone-hub' &&
+            item.resourceType === 'change_request' &&
+            item.resourceId === String(requestNumber),
+        );
+      if (subscription) await resourceSubscriptionService.cancel(subscription.id, chatId);
+    },
     now: nowIso,
     log: hubLog,
   });

@@ -2,7 +2,7 @@ import type { ChangeRequestAgentDefinition, ChangeRequestAgentRun } from '@drone
 
 import { requestJson } from '../http';
 
-export type ChangeRequestAgentInput = Pick<ChangeRequestAgentDefinition, 'name' | 'initialMessage' | 'agentId' | 'model' | 'reasoning'>;
+export type ChangeRequestAgentInput = Pick<ChangeRequestAgentDefinition, 'name' | 'initialMessage' | 'agentId' | 'model' | 'reasoning' | 'wakeOnReplies'>;
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
 

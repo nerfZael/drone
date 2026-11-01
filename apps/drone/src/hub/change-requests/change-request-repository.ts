@@ -526,6 +526,19 @@ type ChangeRequestCommentRow = {
   edit_count?: number;
 };
 
+/** Chats with a live comment in the thread. */
+function threadChatIds(connection: HubDatabaseConnection, threadId: string): string[] {
+  const ids = new Set<string>();
+  const rows = connection
+    .prepare('SELECT author_json FROM change_request_comments WHERE thread_id = ? AND deleted = 0')
+    .all(threadId) as Array<{ author_json: string }>;
+  for (const row of rows) {
+    const author = parseActor(row.author_json);
+    if (author?.kind === 'chat' && author.id) ids.add(author.id);
+  }
+  return [...ids];
+}
+
 function threadRecord(row: ChangeRequestThreadRow): ChangeRequestThreadRecord {
   return {
     threadId: row.id,
@@ -1294,6 +1307,7 @@ export class SqliteChangeRequestRepository implements ChangeRequestRepository {
         anchor: threadRecord(thread).anchor,
         body: comment.body,
         author: comment.author,
+        threadChatIds: threadChatIds(connection, comment.threadId),
       };
       appendChangeRequestOutboxEvent(connection, {
         ...createChangeRequestDomainEvent(request, 'change_request.comment.created', comment.createdAt),
@@ -1387,6 +1401,7 @@ export class SqliteChangeRequestRepository implements ChangeRequestRepository {
           body: patch.body,
           previousBody: before.body,
           author: comment.author,
+          threadChatIds: threadChatIds(connection, before.thread_id),
         },
       });
     });

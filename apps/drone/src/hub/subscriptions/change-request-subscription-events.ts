@@ -76,6 +76,8 @@ export function changeRequestSubscriptionEvent(event: ChangeRequestDomainEvent):
         : {}),
       ...(event.stack ? { stack: event.stack } : {}),
       requestNumber: event.requestNumber,
+      // The request's own chat: reply subscriptions wake on its comments and a person's.
+      requestChatId: request.chatId,
       stateVersion: event.stateVersion,
       title: request.title,
       description: request.description,

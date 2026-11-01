@@ -1107,6 +1107,7 @@ export class ResourceSubscriptionRepository {
       if (!parseEvents(row.events_json).includes(event.eventType)) continue;
       if (isChangeRequestEventAtOrBeforeBaseline(row, event)) continue;
       if (isOwnChangeRequestComment(row, event)) continue;
+      if (!changeRequestReplyReachesSubscriber(row, event)) continue;
       if (
         event.resourceType === 'custom_event' &&
         !customEventMatchesSource(parseObject(row.resource_config_json), event)
@@ -1785,6 +1786,28 @@ function isOwnChangeRequestComment(row: SubscriptionRow, event: ResourceEvent): 
     typeof event.providerContent.authorChatId === 'string' &&
     event.providerContent.authorChatId === row.subscriber_chat_id
   );
+}
+
+/**
+ * A reply subscription (a change request agent's) hears only comments and edits in threads it
+ * wrote in, by the request's own chat or a person, while the request is open: other agents never wake it.
+ */
+function changeRequestReplyReachesSubscriber(row: SubscriptionRow, event: ResourceEvent): boolean {
+  if (event.resourceType !== 'change_request' || parseObject(row.resource_config_json).repliesOnly !== true) return true;
+  if (event.eventType !== 'change_request.comment.created' && event.eventType !== 'change_request.comment.edited') {
+    return false;
+  }
+  if (event.providerContent.status !== 'open') return false;
+  const comment = plainObject(event.providerContent.comment);
+  const threadChatIds = Array.isArray(comment.threadChatIds) ? comment.threadChatIds : [];
+  if (!threadChatIds.includes(row.subscriber_chat_id)) return false;
+  const author = plainObject(comment.author);
+  if (author.kind === 'user') return true;
+  return author.kind === 'chat' && typeof author.id === 'string' && author.id === event.providerContent.requestChatId;
+}
+
+function plainObject(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
 }
 
 function isChangeRequestEventAtOrBeforeBaseline(

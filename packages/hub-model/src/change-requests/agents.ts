@@ -19,6 +19,11 @@ export type ChangeRequestAgentDefinition = {
   model: string | null;
   /** Reasoning level, as the chat composer sets it; null uses the model's default. */
   reasoning: string | null;
+  /**
+   * After its first comment, the agent's chat is subscribed to replies and edits by the request's
+   * author chat or a person, in threads it wrote in, so it can follow up. Other agents never wake it.
+   */
+  wakeOnReplies: boolean;
   createdAt: string;
   updatedAt: string;
 };

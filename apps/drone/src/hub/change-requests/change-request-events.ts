@@ -57,6 +57,8 @@ export type ChangeRequestCommentEventDetail = {
   /** Set on change_request.comment.edited: the text the edit replaced. */
   previousBody?: string;
   author: ChangeRequestActor;
+  /** Chats with a live comment in the thread, this one included; reply subscriptions wake only them. */
+  threadChatIds?: string[];
 };
 
 export function createChangeRequestDomainEvent(

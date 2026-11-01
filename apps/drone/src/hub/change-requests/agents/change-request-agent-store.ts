@@ -56,6 +56,15 @@ export const CHANGE_REQUEST_AGENT_MIGRATIONS: readonly HubDatabaseMigration[] = 
       connection.exec('ALTER TABLE change_request_agent_definitions ADD COLUMN reasoning TEXT');
     },
   },
+  {
+    version: 3,
+    name: 'change request agent wake on replies',
+    migrate(connection) {
+      connection.exec(
+        'ALTER TABLE change_request_agent_definitions ADD COLUMN wake_on_replies INTEGER NOT NULL DEFAULT 1',
+      );
+    },
+  },
 ];
 
 type DefinitionRow = {
@@ -65,6 +74,7 @@ type DefinitionRow = {
   agent_id: string;
   model: string | null;
   reasoning: string | null;
+  wake_on_replies?: number;
   position: number;
   created_at: string;
   updated_at: string;
@@ -94,6 +104,7 @@ export type ChangeRequestAgentDefinitionInput = {
   agentId: string;
   model: string | null;
   reasoning: string | null;
+  wakeOnReplies: boolean;
 };
 
 export type ChangeRequestAgentRunPatch = Partial<
@@ -142,10 +153,21 @@ export class ChangeRequestAgentStore {
       connection
         .prepare(
           `INSERT INTO change_request_agent_definitions
-             (id, name, initial_message, agent_id, model, reasoning, position, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             (id, name, initial_message, agent_id, model, reasoning, wake_on_replies, position, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(id, input.name, input.initialMessage, input.agentId, input.model, input.reasoning, next, at, at);
+        .run(
+          id,
+          input.name,
+          input.initialMessage,
+          input.agentId,
+          input.model,
+          input.reasoning,
+          input.wakeOnReplies ? 1 : 0,
+          next,
+          at,
+          at,
+        );
     });
     return this.getDefinition(id)!;
   }
@@ -158,10 +180,19 @@ export class ChangeRequestAgentStore {
       connection
         .prepare(
           `UPDATE change_request_agent_definitions
-           SET name = ?, initial_message = ?, agent_id = ?, model = ?, reasoning = ?, updated_at = ?
+           SET name = ?, initial_message = ?, agent_id = ?, model = ?, reasoning = ?, wake_on_replies = ?, updated_at = ?
            WHERE id = ?`,
         )
-        .run(input.name, input.initialMessage, input.agentId, input.model, input.reasoning, this.now(), id);
+        .run(
+          input.name,
+          input.initialMessage,
+          input.agentId,
+          input.model,
+          input.reasoning,
+          input.wakeOnReplies ? 1 : 0,
+          this.now(),
+          id,
+        );
     });
     return this.getDefinition(id);
   }
@@ -169,6 +200,16 @@ export class ChangeRequestAgentStore {
   async deleteDefinition(id: string): Promise<boolean> {
     return await this.database.writeTransaction('change request agent definition delete', (connection) =>
       connection.prepare('DELETE FROM change_request_agent_definitions WHERE id = ?').run(id).changes > 0,
+    );
+  }
+
+  listRunningRuns(): ChangeRequestAgentRun[] {
+    return this.database.read((connection) =>
+      (
+        connection
+          .prepare("SELECT * FROM change_request_agent_runs WHERE status = 'running' ORDER BY created_at, id")
+          .all() as RunRow[]
+      ).map(runFromRow),
     );
   }
 
@@ -303,6 +344,7 @@ function definitionFromRow(row: DefinitionRow): ChangeRequestAgentDefinition {
     agentId: row.agent_id,
     model: row.model,
     reasoning: row.reasoning ?? null,
+    wakeOnReplies: row.wake_on_replies !== 0,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };

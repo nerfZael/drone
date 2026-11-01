@@ -6,7 +6,7 @@ import {
   type ChangeRequestAgentKind,
 } from '@drone/hub-model/change-requests';
 
-import { UiBadge, UiButton, UiField, UiInput, UiTextarea } from '../../ui/components';
+import { UiBadge, UiButton, UiField, UiInput, UiSwitch, UiTextarea } from '../../ui/components';
 import { confirmDialog } from '../../ui/AppConfirmDialog';
 import { SettingsSection } from '../app/SettingsSurface';
 import { useCanvasModelPicker } from '../canvas/CanvasDraftControls';
@@ -21,7 +21,14 @@ import {
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-const EMPTY_AGENT: ChangeRequestAgentInput = { name: '', initialMessage: '', agentId: 'claude', model: null, reasoning: null };
+const EMPTY_AGENT: ChangeRequestAgentInput = {
+  name: '',
+  initialMessage: '',
+  agentId: 'claude',
+  model: null,
+  reasoning: null,
+  wakeOnReplies: true,
+};
 
 /** The composer's agent keys for the agents a change request agent can be. */
 const AGENT_ENTRIES = CHANGE_REQUEST_AGENT_KINDS.map((kind) => ({ value: `builtin:${kind.id}`, label: kind.label }));
@@ -119,6 +126,7 @@ export function ChangeRequestAgentsSettingsTab() {
                       {agent.model ?? 'Default model'}
                       {agent.reasoning ? ` (${formatReasoningLabel(agent.reasoning)})` : ''}
                     </span>
+                    {agent.wakeOnReplies === false ? <UiBadge tone="neutral">Reports once</UiBadge> : null}
                   </div>
                   <p className="mt-0.5 line-clamp-2 whitespace-pre-wrap text-xs text-[var(--muted)]">{agent.initialMessage}</p>
                 </div>
@@ -155,6 +163,7 @@ function AgentForm({
   const [agentId, setAgentId] = React.useState(initial.agentId);
   const [model, setModel] = React.useState(initial.model ?? '');
   const [reasoning, setReasoning] = React.useState(initial.reasoning ?? '');
+  const [wakeOnReplies, setWakeOnReplies] = React.useState(initial.wakeOnReplies !== false);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
   // The same model picker as the chat composer, from the agent's model catalog for containers.
@@ -173,7 +182,14 @@ function AgentForm({
     event.preventDefault();
     setBusy(true);
     try {
-      await onSubmit({ name, initialMessage, agentId, model: model.trim() || null, reasoning: reasoning.trim() || null });
+      await onSubmit({
+        name,
+        initialMessage,
+        agentId,
+        model: model.trim() || null,
+        reasoning: reasoning.trim() || null,
+        wakeOnReplies,
+      });
     } catch (cause) {
       setError(errorText(cause));
       setBusy(false);
@@ -231,6 +247,13 @@ function AgentForm({
           disabled={busy}
         />
       </UiField>
+      <UiSwitch
+        checked={wakeOnReplies}
+        onCheckedChange={setWakeOnReplies}
+        disabled={busy}
+        label="Wake on replies"
+        description="After its first comment, the agent hears replies and edits from the request's author chat or you in threads it wrote in, and follows up. Other agents' comments never wake it."
+      />
       {error ? <p role="alert" className="text-sm text-[var(--red)]">{error}</p> : null}
       <div className="flex justify-end gap-1.5">
         <UiButton type="button" size="small" onClick={onCancel} disabled={busy}>

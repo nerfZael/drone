@@ -102,6 +102,15 @@ export function registerChangeRequestAgentFeature(
     });
 
   const unsubscribe = dependencies.subscribeToChanges?.((event) => {
+    if (event.eventType === 'change_request.comment.created') {
+      void service.commented(event).catch((error: unknown) => {
+        dependencies.log('warn', 'change request agent reply subscription failed', {
+          requestNumber: event.requestNumber,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+      return;
+    }
     if (event.eventType !== 'change_request.merged' && event.eventType !== 'change_request.closed') return;
     void service.requestCompleted(event.requestNumber).catch((error: unknown) => {
       dependencies.log('warn', 'change request agent cleanup failed', {
@@ -114,6 +123,11 @@ export function registerChangeRequestAgentFeature(
   const sweepTimer = setTimeout(() => {
     void service.sweep().catch((error: unknown) => {
       dependencies.log('warn', 'change request agent sweep failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+    void service.subscribeCommentedRuns().catch((error: unknown) => {
+      dependencies.log('warn', 'change request agent reply subscriptions failed', {
         error: error instanceof Error ? error.message : String(error),
       });
     });

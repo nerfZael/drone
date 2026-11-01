@@ -436,6 +436,11 @@ export class ResourceSubscriptionService {
     settleSeconds?: number | null;
     /** Workspace subscriptions: glob patterns of the files to hear about. */
     paths?: string[];
+    /**
+     * Change request subscriptions: only comments and edits in threads the subscriber wrote in, by the
+     * request's own chat or a person. Change request agents get these.
+     */
+    changeRequestRepliesOnly?: boolean;
   }): Promise<{ created: boolean; subscription: ResourceSubscription; idle?: boolean }> {
     const subscriber = normalizeSubscriber(input.subscriber);
     const resource = normalizeResource(input.provider, input.resourceType, input.resourceId);
@@ -510,6 +515,7 @@ export class ResourceSubscriptionService {
               requestNumber: changeRequestResource.number,
               droneId: changeRequestResource.droneId,
               stateVersion: changeRequestResource.stateVersion,
+              ...(input.changeRequestRepliesOnly ? { repliesOnly: true } : {}),
             },
           }
         : {}),

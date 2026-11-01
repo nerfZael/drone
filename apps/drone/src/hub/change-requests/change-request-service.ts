@@ -973,6 +973,15 @@ export class ChangeRequestService {
     );
   }
 
+  /** Chats with a live comment on the request. */
+  commentChatIds(requestNumber: unknown): Set<string> {
+    const ids = new Set<string>();
+    for (const comment of this.deps.repository.listComments(this.requiredRecord(requestNumber).id)) {
+      if (!comment.deleted && comment.author.kind === 'chat' && comment.author.id) ids.add(comment.author.id);
+    }
+    return ids;
+  }
+
   /** The stored request, without assessment; cheap enough to read on every agent start. */
   record(requestNumber: unknown): ChangeRequestRecord {
     return this.requiredRecord(requestNumber);
