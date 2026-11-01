@@ -583,6 +583,55 @@ export class ChangeRequestLandingService {
     ]);
   }
 
+  /**
+   * The change reached the destination some other way, such as a local commit pushed by hand:
+   * record a landing at the destination's tip and complete the request.
+   */
+  async landedOutside(
+    context: LandingContext,
+    input: { tipSha: string | null; how: 'detected' | 'marked' },
+  ): Promise<ChangeRequestLandingRecord> {
+    const now = this.deps.now();
+    const landing: ChangeRequestLandingRecord = {
+      id: crypto.randomUUID(),
+      requestId: context.record.id,
+      requestNumber: context.record.number,
+      revision: context.revision.number,
+      method: context.record.destination.location.kind === 'origin' ? 'merge' : 'commit',
+      location: context.record.destination.location,
+      branch: context.record.destination.branch,
+      beforeSha: input.tipSha,
+      afterSha: input.tipSha,
+      candidateTreeSha: null,
+      status: 'prepared',
+      completesRequest: true,
+      actor: normalizeChangeRequestActor(context.actor),
+      message: null,
+      error: null,
+      detail: {},
+      createdAt: now,
+      updatedAt: now,
+    };
+    await this.deps.repository.insertLanding(landing);
+    if (input.tipSha) await this.deps.reviewStore.setRef(context.store, reviewRefs.after(landing.id), input.tipSha);
+    await this.deps.repository.updateLanding(
+      landing.id,
+      { status: 'done', detail: { outside: input.how }, updatedAt: now },
+      (current) =>
+        current.status === 'open'
+          ? {
+              status: 'merged',
+              mergedBy: landing.actor,
+              mergeCommitSha: input.tipSha,
+              lastError: null,
+              mergedAt: now,
+              updatedAt: now,
+            }
+          : {},
+    );
+    return this.deps.repository.getLanding(landing.id)!;
+  }
+
   /** The destination already has every change: record it and complete the request. */
   private async completeWithoutChange(
     context: LandingContext,

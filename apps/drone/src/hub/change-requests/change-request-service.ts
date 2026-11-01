@@ -87,6 +87,7 @@ export type ChangeRequestServiceDependencies = ChangeRequestCheckoutDependencies
     ) => Promise<boolean>;
     /** Starts a stopped drone and waits until commands can run in it. */
     startDrone?: (droneId: string) => Promise<void>;
+    log?: (level: 'info' | 'warn', message: string, details?: Record<string, unknown>) => void;
     githubMirrorLifecycle?: {
       syncAfterNativeUpdate: (record: ChangeRequestRecord) => Promise<void>;
       closeAfterNativeCompletion: (record: ChangeRequestRecord) => Promise<void>;
@@ -152,7 +153,9 @@ export class ChangeRequestService {
   private readonly reviewWorkspaceService: ChangeRequestReviewWorkspaceService;
   private readonly agentCheckouts: ChangeRequestAgentCheckouts;
   private readonly comments: ChangeRequestComments;
-  private readonly assessmentCache = new Map<string, { conflicted: boolean; conflictFiles: string[] }>();
+  private readonly assessmentCache = new Map<string, ChangeRequestDestinationAssessment>();
+  // Requests whose "already in the destination" check is running, so views don't start it twice.
+  private readonly landedChecks = new Set<string>();
   /** Follow branch: the new tip each followed request saw, and since when, to wait out a burst of commits. */
   private readonly followSeen = new Map<string, { sha: string; since: number }>();
   private readonly lineStatsCache = new Map<string, ChangeRequestLineStats | null>();
@@ -550,6 +553,33 @@ export class ChangeRequestService {
         const reason = error instanceof Error ? error.message : String(error);
         await this.deps.repository.setFollowSource(id, { enabled: true, pausedReason: reason, pausedAtSha: source.tipSha }, this.deps.now());
         await this.deps.repository.emitEvent(id, 'change_request.updated', this.deps.now()).catch(() => {});
+      }
+    }
+  }
+
+  /**
+   * Reads each open request's origin destination again, once per branch, and completes the requests
+   * whose change is already there: landed without DroneHub, like a local commit pushed by hand.
+   */
+  async checkDestinationsLanded(): Promise<void> {
+    const fetched = new Set<string>();
+    for (const record of this.deps.repository.list({ status: 'open' })) {
+      if (record.destination.location.kind !== 'origin') continue;
+      try {
+        const revision = this.currentRevision(record);
+        const store = await this.storeFor(record);
+        const key = `${record.repositoryId}\u0000${record.destination.branch}`;
+        const tip = await this.destinations.tip(store, record.destination, { refresh: !fetched.has(key) });
+        fetched.add(key);
+        if (!tip.sha) continue;
+        const assessment = await this.assess(store, revision, tip.sha);
+        if (!this.alreadyLanded(assessment, revision, tip.sha, await this.lineStats(store, revision))) continue;
+        await this.completeOutside(record.id, 'detected', LANDED_OUTSIDE_ACTOR);
+      } catch (error) {
+        this.deps.log?.('warn', 'change request destination check failed', {
+          requestNumber: record.number,
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     }
   }
@@ -1401,6 +1431,7 @@ export class ChangeRequestService {
     }
     if (!tip.sha) return base;
     const assessment = await this.assess(store, revision, tip.sha);
+    if (this.alreadyLanded(assessment, revision, tip.sha, base.lineStats)) this.checkLandedOutside(record.id);
     return {
       ...base,
       stale: tip.sha !== revision.destinationSha,
@@ -1409,15 +1440,78 @@ export class ChangeRequestService {
     };
   }
 
+  /**
+   * The destination already holds every change of a non-empty revision, and has moved since the
+   * revision was captured: someone landed it without DroneHub, such as by pushing a local commit.
+   */
+  private alreadyLanded(
+    assessment: ChangeRequestDestinationAssessment,
+    revision: ChangeRequestRevisionRecord,
+    tipSha: string,
+    lineStats: ChangeRequestLineStats | null,
+  ): boolean {
+    return (
+      assessment.unchanged &&
+      tipSha !== revision.destinationSha &&
+      (lineStats?.files ?? 0) > 0
+    );
+  }
+
+  /** Completes a request whose destination turned out to have its change already, checking again under its lock. */
+  private checkLandedOutside(id: string): void {
+    if (this.landedChecks.has(id)) return;
+    this.landedChecks.add(id);
+    void this.completeOutside(id, 'detected', LANDED_OUTSIDE_ACTOR)
+      .catch((error: unknown) => {
+        this.deps.log?.('warn', 'change request landed-outside check failed', {
+          requestId: id,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      })
+      .finally(() => this.landedChecks.delete(id));
+  }
+
+  /** Someone landed the change without DroneHub and says so: complete the request as merged. */
+  async markMerged(requestNumberRaw: unknown, actorRaw: unknown): Promise<ChangeRequestView> {
+    const id = this.requiredRecord(requestNumberRaw).id;
+    this.requiredOpenRecord(id);
+    await this.completeOutside(id, 'marked', normalizeChangeRequestActor(actorRaw as ChangeRequestActor));
+    return await this.view(this.requiredRecord(id));
+  }
+
+  private async completeOutside(id: string, how: 'detected' | 'marked', actor: ChangeRequestActor): Promise<void> {
+    let landed: ChangeRequestLandingRecord | null = null;
+    await this.withLock(id, async () => {
+      const record = this.deps.repository.get(id);
+      if (!record || record.status !== 'open') {
+        if (how === 'marked') throw new ChangeRequestError('Only an open change request can be marked as merged.', 409);
+        return;
+      }
+      const revision = this.currentRevision(record);
+      const store = await this.storeFor(record);
+      const tip = await this.destinations.tip(store, record.destination, { refresh: false }).catch(() => null);
+      if (how === 'detected') {
+        if (!tip?.sha) return;
+        const assessment = await this.assess(store, revision, tip.sha);
+        if (!this.alreadyLanded(assessment, revision, tip.sha, await this.lineStats(store, revision))) return;
+      }
+      landed = await this.landing.landedOutside({ record, revision, store, actor }, { tipSha: tip?.sha ?? null, how });
+      const updated = this.requiredRecord(id);
+      if (updated.status === 'merged') await this.deps.githubMirrorLifecycle?.closeAfterNativeCompletion(updated);
+    });
+    // Requests stacked on this one move onto its destination, as after any landing.
+    if (landed) await this.updateStackAfterLanding(this.requiredRecord(id), landed);
+  }
+
   private async assess(
     store: ReviewStore,
     revision: ChangeRequestRevisionRecord,
     tipSha: string,
-  ): Promise<{ conflicted: boolean; conflictFiles: string[] }> {
+  ): Promise<ChangeRequestDestinationAssessment> {
     const key = `${store.repositoryId}:${revision.snapshotSha}:${tipSha}`;
     const cached = this.assessmentCache.get(key);
     if (cached) return cached;
-    let assessment: { conflicted: boolean; conflictFiles: string[] };
+    let assessment: ChangeRequestDestinationAssessment;
     try {
       const candidate = await prepareChangeRequestCandidate(this.deps.runHostCommand, {
         gitRoot: store.path,
@@ -1427,10 +1521,10 @@ export class ChangeRequestService {
       });
       assessment =
         candidate.status === 'conflicted'
-          ? { conflicted: true, conflictFiles: candidate.conflictFiles }
-          : { conflicted: false, conflictFiles: [] };
+          ? { conflicted: true, conflictFiles: candidate.conflictFiles, unchanged: false }
+          : { conflicted: false, conflictFiles: [], unchanged: !candidate.changed };
     } catch {
-      return { conflicted: false, conflictFiles: [] };
+      return { conflicted: false, conflictFiles: [], unchanged: false };
     }
     if (this.assessmentCache.size >= ASSESSMENT_CACHE_LIMIT) this.assessmentCache.clear();
     this.assessmentCache.set(key, assessment);
@@ -1598,6 +1692,10 @@ export class ChangeRequestService {
 
 /** Who adds the revisions Follow branch makes. */
 const FOLLOW_SOURCE_ACTOR: ChangeRequestActor = { kind: 'system', id: null, label: 'Follow branch' };
+const LANDED_OUTSIDE_ACTOR: ChangeRequestActor = { kind: 'system', id: null, label: 'DroneHub' };
+
+/** How the request's revision meets its destination's tip. unchanged: applying it changes nothing. */
+type ChangeRequestDestinationAssessment = { conflicted: boolean; conflictFiles: string[]; unchanged: boolean };
 
 function sameDestination(left: ChangeRequestDestination, right: ChangeRequestDestination): boolean {
   return (

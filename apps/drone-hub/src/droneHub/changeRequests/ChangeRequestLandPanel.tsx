@@ -10,6 +10,7 @@ import { UiPanelStatusStrip, UiToolbarButton } from '../../ui/components';
 import {
   landChangeRequest,
   listRepositoryCheckouts,
+  markChangeRequestMerged,
   publishChangeRequestMirror,
   syncChangeRequestMirror,
   type ChangeRequestLandResult,
@@ -78,6 +79,32 @@ export function ChangeRequestLandPanel({
   }, [droneId]);
 
   const option = options.find((candidate) => candidate.method === method);
+  const destinationLabel =
+    request.destination.location.kind === 'origin'
+      ? `${request.destination.branch} on origin`
+      : request.destination.branch;
+
+  const markMerged = async () => {
+    if (
+      !(await confirm({
+        title: 'Mark as merged?',
+        message: `Complete CR #${request.number} as merged, because ${destinationLabel} already has its change? DroneHub doesn't change any branch. Use this when it landed some other way and DroneHub hasn't noticed.`,
+        confirmLabel: 'Mark as merged',
+      }))
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      onChange(await markChangeRequestMerged(request.number));
+    } catch (cause: unknown) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const finish = (result: ChangeRequestLandResult) => {
     onChange(result.request);
@@ -95,7 +122,11 @@ export function ChangeRequestLandPanel({
       );
     } else if (landing.method === 'commit') {
       setNotice(
-        `Committed ${shortSha(landing.afterSha)} to ${landing.branch}.${landing.completesRequest ? ' The change request is merged.' : ' The change request stays open.'}`,
+        `Committed ${shortSha(landing.afterSha)} to ${landing.branch}.${
+          landing.completesRequest
+            ? ' The change request is merged.'
+            : ` The change request stays open until ${destinationLabel} has the change: it's marked merged when DroneHub sees it there.`
+        }`,
       );
     } else {
       setNotice(`Merged ${shortSha(landing.afterSha)} into ${landing.branch} on origin.`);
@@ -268,6 +299,15 @@ export function ChangeRequestLandPanel({
             : METHOD_LABELS[method]}
         </UiToolbarButton>
         {checkoutsError ? <span className="text-[var(--muted-dim)]">{checkoutsError}</span> : null}
+        {/* For a change that reached the destination some other way, such as a local commit pushed by hand. */}
+        <button
+          type="button"
+          className="ml-auto text-[var(--muted)] hover:text-[var(--fg-secondary)] hover:underline disabled:opacity-50"
+          disabled={busy || disabled}
+          onClick={() => void markMerged()}
+        >
+          Already landed? Mark as merged
+        </button>
       </div>
       {stopped ? (
         <UiPanelStatusStrip

@@ -390,6 +390,75 @@ test('review pins reject a merge after the destination moved', async () => {
   }
 });
 
+test('a change pushed to the destination outside DroneHub completes the request; unrelated pushes do not', async () => {
+  const f = await fixture();
+  try {
+    await featureInAlpha(f);
+    await f.service.create({ droneRef: 'alpha', title: 'Pushed by hand', destinationBranch: 'dev', actor: user });
+    await git(f.host, 'checkout', '-q', '-b', 'dev', 'origin/dev');
+    await commitFile(f.host, 'other.txt', 'someone else\n');
+    await git(f.host, 'push', '-q', 'origin', 'dev');
+    await f.service.refreshAssessment(1);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert.equal((await f.service.get(1)).status, 'open', 'an unrelated push leaves it open');
+
+    // The same change, committed locally and pushed by hand.
+    await commitFile(f.host, 'src/feature.txt', 'feature from feature\n', 'Pushed by hand (CR #1)');
+    const pushed = await git(f.host, 'rev-parse', 'HEAD');
+    await git(f.host, 'push', '-q', 'origin', 'dev');
+    await f.service.refreshAssessment(1);
+    let view = await f.service.get(1);
+    for (let i = 0; i < 50 && view.status === 'open'; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      view = await f.service.get(1);
+    }
+    assert.equal(view.status, 'merged');
+    assert.equal(view.mergeCommitSha, pushed.trim());
+    const landing = view.landings.at(-1)!;
+    assert.equal(landing.detail.outside, 'detected');
+    assert.equal(landing.completesRequest, true);
+    assert.equal(landing.actor.kind, 'system');
+  } finally {
+    await f.close();
+  }
+});
+
+test('the background destination check reads origin again and completes requests already there', async () => {
+  const f = await fixture();
+  try {
+    await featureInAlpha(f);
+    await f.service.create({ droneRef: 'alpha', title: 'Pushed by hand', destinationBranch: 'dev', actor: user });
+    await f.service.checkDestinationsLanded();
+    assert.equal((await f.service.get(1)).status, 'open', 'nothing landed yet');
+    await git(f.host, 'checkout', '-q', '-b', 'dev', 'origin/dev');
+    await commitFile(f.host, 'src/feature.txt', 'feature from feature\n', 'Pushed by hand (CR #1)');
+    await git(f.host, 'push', '-q', 'origin', 'dev');
+    // No refresh in between: the check reads origin itself.
+    await f.service.checkDestinationsLanded();
+    const view = await f.service.get(1);
+    assert.equal(view.status, 'merged');
+    assert.equal(view.landings.at(-1)!.detail.outside, 'detected');
+  } finally {
+    await f.close();
+  }
+});
+
+test('mark as merged completes an open request with the destination tip, once', async () => {
+  const f = await fixture();
+  try {
+    await featureInAlpha(f);
+    const request = await f.service.create({ droneRef: 'alpha', title: 'Landed elsewhere', destinationBranch: 'dev', actor: user });
+    const marked = await f.service.markMerged(1, user);
+    assert.equal(marked.status, 'merged');
+    assert.equal(marked.mergeCommitSha, request.destinationSha);
+    assert.equal(marked.landings.at(-1)!.detail.outside, 'marked');
+    assert.equal(marked.mergedBy?.kind, user.kind);
+    await assert.rejects(f.service.markMerged(1, user), /is merged/);
+  } finally {
+    await f.close();
+  }
+});
+
 test('a stopped destination drone keeps the last known tip; agents get checkout_unavailable, users can start it', async () => {
   const f = await fixture();
   try {

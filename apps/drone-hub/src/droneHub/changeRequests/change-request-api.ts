@@ -200,6 +200,11 @@ export function revertChangeRequest(requestNumber: number): Promise<ChangeReques
   return requestMutation(`${requestPath(requestNumber)}/revert`, 'POST', { actor: userActor() });
 }
 
+/** The change reached the destination without DroneHub: complete the request as merged. */
+export function markChangeRequestMerged(requestNumber: number): Promise<ChangeRequestView> {
+  return requestMutation(`${requestPath(requestNumber)}/mark-merged`, 'POST', { actor: userActor() });
+}
+
 export function closeChangeRequest(requestNumber: number): Promise<ChangeRequestView> {
   return requestMutation(`${requestPath(requestNumber)}/close`, 'POST', { actor: userActor() });
 }

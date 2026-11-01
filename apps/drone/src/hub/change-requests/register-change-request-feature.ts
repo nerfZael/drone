@@ -125,13 +125,35 @@ export function registerChangeRequestFeature(
       });
   }, FOLLOW_SOURCE_INTERVAL_MS);
   followTimer.unref?.();
+  // A change can reach a destination without DroneHub (a local commit pushed by hand): look for it now and then.
+  let checkingDestinations: Promise<void> | null = null;
+  const checkDestinations = () => {
+    if (checkingDestinations) return;
+    checkingDestinations = feature.service
+      .checkDestinationsLanded()
+      .catch((error: unknown) => {
+        dependencies.log('warn', 'change request destination check failed', {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      })
+      .finally(() => {
+        checkingDestinations = null;
+      });
+  };
+  const destinationTimer = setInterval(checkDestinations, DESTINATION_CHECK_INTERVAL_MS);
+  destinationTimer.unref?.();
+  const firstDestinationCheck = setTimeout(checkDestinations, DESTINATION_FIRST_CHECK_MS);
+  firstDestinationCheck.unref?.();
   return {
     handleOutboxEvent,
     service: feature.service,
     subscribeToChanges,
     stop: async () => {
       clearInterval(followTimer);
+      clearInterval(destinationTimer);
+      clearTimeout(firstDestinationCheck);
       await following;
+      await checkingDestinations;
       observers.clear();
     },
   };
@@ -140,3 +162,6 @@ export function registerChangeRequestFeature(
 /** How often followed branches are read, and how long one must stay put before its commits become a revision. */
 const FOLLOW_SOURCE_INTERVAL_MS = 15_000;
 const FOLLOW_SOURCE_SETTLE_MS = 30_000;
+/** How often open requests' origin destinations are read for changes that landed without DroneHub. */
+const DESTINATION_CHECK_INTERVAL_MS = 5 * 60_000;
+const DESTINATION_FIRST_CHECK_MS = 60_000;

@@ -268,7 +268,11 @@ test('running agents that commented before a Hub start are subscribed to replies
     assert.deepEqual(h.replySubscriptions.map((input) => input.chatName), ['Bugs']);
     // Turning it off ends the running chats' subscriptions; turning it back on restores them.
     await h.service.updateDefinition(waking.id, { name: 'Bugs', initialMessage: 'Find bugs', wakeOnReplies: false });
-    assert.deepEqual(h.replySubscriptions.slice(1), [{ cancelled: chatId('Bugs') }, { cancelled: chatId('Bugs 2') }]);
+    // Runs started in the same millisecond come back in either order.
+    assert.deepEqual(
+      h.replySubscriptions.slice(1).map((entry) => entry.cancelled).sort(),
+      [chatId('Bugs'), chatId('Bugs 2')].sort(),
+    );
     await h.service.updateDefinition(waking.id, { name: 'Bugs', initialMessage: 'Find bugs', wakeOnReplies: true });
     assert.deepEqual(h.replySubscriptions.slice(3).map((input) => input.chatName), ['Bugs']);
     h.replySubscriptions.splice(1);

@@ -104,6 +104,8 @@ export function changeRequestRouteLabel(request: ChangeRequestView): string {
 
 export function landingSummary(landing: ChangeRequestLanding, repoRoot?: string): string {
   const where = branchAtLocation(landing.branch, landing.location, repoRoot);
+  if (landing.detail.outside === 'detected') return `Found the change in ${where}, landed outside DroneHub`;
+  if (landing.detail.outside === 'marked') return `Marked as merged into ${where}`;
   const verb =
     landing.method === 'merge'
       ? 'Merged into'

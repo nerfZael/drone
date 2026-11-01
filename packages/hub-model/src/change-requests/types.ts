@@ -182,8 +182,11 @@ export type ChangeRequestLanding = {
   actor: ChangeRequestActor;
   message: string | null;
   error: string | null;
-  /** Staged or changed paths, or the PR URL for a publish. */
-  detail: { stagedFiles?: string[]; changedFiles?: string[]; url?: string };
+  /**
+   * Staged or changed paths, or the PR URL for a publish. outside: the change reached the destination
+   * without DroneHub; detected when the Hub saw it there, marked when someone said so.
+   */
+  detail: { stagedFiles?: string[]; changedFiles?: string[]; url?: string; outside?: 'detected' | 'marked' };
   createdAt: string;
   updatedAt: string;
 };

@@ -200,6 +200,13 @@ export function registerChangeRequestRoutes(
     json(200, { ok: true, request });
   });
 
+  // The change reached the destination without DroneHub (for instance a local commit pushed by hand).
+  route.post('/api/change-requests/:requestNumber/mark-merged', async ({ params, readJson, json }) => {
+    const body = (await readJson<Record<string, unknown>>().catch(() => null)) ?? {};
+    const request = await service().markMerged(params.requestNumber, requestActor(body.actor));
+    json(200, { ok: true, request });
+  });
+
   route.patch('/api/change-requests/:requestNumber/follow-source', async ({ params, readJson, json }) => {
     const body = await readJson<Record<string, unknown>>();
     const request = await service().setFollowSource(
