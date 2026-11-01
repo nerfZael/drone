@@ -343,8 +343,8 @@ function RequestLineStats({
   );
 }
 
-/** Open, merged, closed or draft, as the icon at the start of a row. */
-function RequestStateIcon({ state, label }: { state: UnifiedRequestState; label: string }) {
+/** Open, merged, closed or draft, as the icon at the start of a row or a title. */
+export function RequestStateIcon({ state, label }: { state: UnifiedRequestState; label: string }) {
   const color = state === 'merged' ? 'var(--accent)' : state === 'closed' ? 'var(--red)' : state === 'draft' ? 'var(--muted)' : 'var(--green)';
   return (
     <span className="flex h-4 w-4 shrink-0 items-center justify-center" style={{ color }} title={label} role="img" aria-label={label}>

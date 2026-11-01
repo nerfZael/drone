@@ -125,93 +125,76 @@ export function ChangeRequestAgentsSection({ request }: { request: ChangeRequest
   const groups = groupRunsByAgent(runs.filter((run) => run.status !== 'ended'));
   const ended = [...runs].filter((run) => run.status === 'ended').reverse();
   const renderRun = (run: ChangeRequestAgentRun) => (
-    <AgentRunRow key={run.id} run={run} onDelete={() => void deleteRun(run)} />
+    <AgentRunRow key={run.id} run={run} currentRevision={request.revision} onDelete={() => void deleteRun(run)} />
   );
+  const startMenu =
+    isOpen && agents && agents.length > MAX_START_BUTTONS ? (
+      <UiMenuSelect
+        variant="toolbar"
+        value=""
+        entries={agents.map((agent) => ({
+          value: agent.id,
+          label: agent.name,
+          title: agent.initialMessage,
+          searchText: `${agent.name} ${agent.initialMessage}`,
+        }))}
+        onValueChange={(id) => {
+          const agent = agents.find((candidate) => candidate.id === id);
+          if (agent) void start(agent);
+        }}
+        disabled={startingAgentId !== null}
+        searchable
+        searchPlaceholder="Find an agent"
+        triggerLabel={
+          <span className="flex items-center gap-1.5 text-[var(--fg-secondary)]">
+            <PlayIcon />
+            {startingAgentId ? 'Starting…' : 'Start agent'}
+          </span>
+        }
+        title={`Start one of ${agents.length} agents`}
+        panelClassName="left-auto right-0 w-72"
+        menuClassName="max-h-72 overflow-y-auto"
+      />
+    ) : null;
   return (
+    // Sits in the overview sidebar under the facts.
     <section
-      className="mt-6 overflow-hidden rounded-[var(--radius-large)] border border-[var(--border-subtle)]"
+      className="mt-4 border-t border-[var(--border-subtle)] pt-4"
       aria-labelledby={`change-request-${request.number}-agents`}
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2.5">
-        <h3
-          id={`change-request-${request.number}-agents`}
-          className="mr-auto text-10 font-[var(--weight-semibold)] text-[var(--fg-secondary)]"
-        >
+      <div className="flex min-w-0 items-center gap-2">
+        <h3 id={`change-request-${request.number}-agents`} className="mr-auto text-10 text-[var(--muted-dim)]">
           Agents
         </h3>
-        {isOpen && agents?.length === 0 ? (
-          <span className="text-9 text-[var(--muted-dim)]">Define agents in Settings → Change requests.</span>
-        ) : null}
-        {hasContainer ? (
-          // A rare, destructive action: quiet until pointed at, and it asks first.
-          <UiButton
-            size="small"
-            variant="ghost"
-            className="text-[var(--muted)] hover:text-[var(--red)]"
-            loading={deletingContainer}
-            disabled={anyStarting}
-            title={
-              anyStarting
-                ? 'Wait until the starting agents have started or failed.'
-                : 'Delete the agent container and its chats, for instance after changing the base image'
-            }
-            onClick={() => void deleteContainer()}
-          >
-            Delete container
-          </UiButton>
-        ) : null}
-        {isOpen && agents && agents.length > MAX_START_BUTTONS ? (
-          <UiMenuSelect
-            variant="toolbar"
-            value=""
-            entries={agents.map((agent) => ({
-              value: agent.id,
-              label: agent.name,
-              title: agent.initialMessage,
-              searchText: `${agent.name} ${agent.initialMessage}`,
-            }))}
-            onValueChange={(id) => {
-              const agent = agents.find((candidate) => candidate.id === id);
-              if (agent) void start(agent);
-            }}
-            disabled={startingAgentId !== null}
-            searchable
-            searchPlaceholder="Find an agent"
-            triggerLabel={
-              <span className="flex items-center gap-1.5 text-[var(--fg-secondary)]">
-                <PlayIcon />
-                {startingAgentId ? 'Starting…' : 'Start agent'}
-              </span>
-            }
-            title={`Start one of ${agents.length} agents`}
-            panelClassName="left-auto right-0 w-72"
-            menuClassName="max-h-72 overflow-y-auto"
-          />
-        ) : isOpen && agents?.length ? (
-          <div className="flex flex-wrap gap-1.5">
-            {agents.map((agent) => (
-              <UiButton
-                key={agent.id}
-                size="small"
-                loading={startingAgentId === agent.id}
-                leadingIcon={<PlayIcon />}
-                title={agent.initialMessage}
-                onClick={() => void start(agent)}
-              >
-                {agent.name}
-              </UiButton>
-            ))}
-          </div>
-        ) : null}
+        {startMenu}
       </div>
+      {isOpen && agents?.length === 0 ? (
+        <p className="mt-1 text-10 text-[var(--muted-dim)]">Define agents in Settings → Change requests.</p>
+      ) : null}
+      {isOpen && agents?.length && !startMenu ? (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {agents.map((agent) => (
+            <UiButton
+              key={agent.id}
+              size="small"
+              loading={startingAgentId === agent.id}
+              leadingIcon={<PlayIcon />}
+              title={agent.initialMessage}
+              onClick={() => void start(agent)}
+            >
+              {agent.name}
+            </UiButton>
+          ))}
+        </div>
+      ) : null}
       {error || loadError ? (
-        <p role="alert" className="px-3 pb-2 text-10 text-[var(--red)]">{error || loadError}</p>
+        <p role="alert" className="mt-2 break-words text-10 text-[var(--red)]">{error || loadError}</p>
       ) : null}
       {runs.length > 0 ? (
-        // However many agents ran, the list scrolls inside the card instead of pushing the conversation down.
-        <div className="max-h-80 overflow-y-auto border-t border-[var(--border-subtle)] text-10">
+        // However many agents ran, the list scrolls instead of growing the sidebar without end.
+        <div className="-mx-2 mt-2 max-h-96 overflow-y-auto text-10">
           {groups.length > 0 ? (
-            <ol className="divide-y divide-[var(--border-subtle)]">
+            <ol>
               {groups.map((group) =>
                 group.runs.length === 1 ? (
                   renderRun(group.runs[0]!)
@@ -222,25 +205,37 @@ export function ChangeRequestAgentsSection({ request }: { request: ChangeRequest
             </ol>
           ) : null}
           {ended.length > 0 ? (
-            <div className={groups.length > 0 ? 'border-t border-[var(--border-subtle)]' : undefined}>
+            <div>
               <button
                 type="button"
                 aria-expanded={showEndedRuns}
-                className="flex w-full items-center gap-1.5 px-3 py-1.5 text-left text-9 text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg-secondary)]"
+                title="Their container was deleted"
+                className="flex w-full items-center gap-1.5 rounded-[var(--radius-small)] px-2 py-1 text-left text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg-secondary)]"
                 onClick={() => setShowEndedRuns((value) => !value)}
               >
                 <Chevron open={showEndedRuns} />
                 {ended.length === 1 ? '1 earlier run' : `${ended.length} earlier runs`}
-                <span className="text-[var(--muted-dim)]">· container deleted</span>
               </button>
-              {showEndedRuns ? (
-                <ol className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)]">
-                  {ended.map(renderRun)}
-                </ol>
-              ) : null}
+              {showEndedRuns ? <ol className="pl-3">{ended.map(renderRun)}</ol> : null}
             </div>
           ) : null}
         </div>
+      ) : null}
+      {hasContainer ? (
+        // A rare, destructive action: quiet until pointed at, and it asks first.
+        <button
+          type="button"
+          className="mt-2 text-10 text-[var(--muted-dim)] hover:text-[var(--red)] hover:underline disabled:pointer-events-none disabled:opacity-50"
+          disabled={anyStarting || deletingContainer}
+          title={
+            anyStarting
+              ? 'Wait until the starting agents have started or failed.'
+              : 'Delete the agent container and its chats, for instance after changing the base image'
+          }
+          onClick={() => void deleteContainer()}
+        >
+          {deletingContainer ? 'Deleting container…' : 'Delete container'}
+        </button>
       ) : null}
     </section>
   );
@@ -282,24 +277,19 @@ function AgentRunGroup({
       <button
         type="button"
         aria-expanded={open}
-        className="flex w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left hover:bg-[var(--hover)]"
+        className="flex w-full min-w-0 items-center gap-2 rounded-[var(--radius-small)] px-2 py-1 text-left hover:bg-[var(--hover)]"
         onClick={() => setOpen((value) => !value)}
       >
         <StatusDot status={latest.status} />
-        <span className="min-w-0 truncate font-[var(--weight-medium)] text-[var(--fg-secondary)]">{latest.agentName}</span>
-        <span className="min-w-0 flex-1 truncate text-[var(--muted-dim)]">{summary}</span>
-        <span className="shrink-0 text-[var(--muted-dim)]" title={latest.createdAt}>
-          {relativeChangeRequestTime(latest.createdAt)}
+        <span className="min-w-0 flex-1 truncate">
+          <span className="font-[var(--weight-medium)] text-[var(--fg-secondary)]">{latest.agentName}</span>
+          <span className="text-[var(--muted-dim)]"> · {summary}</span>
         </span>
         <span className="flex h-5 w-5 shrink-0 items-center justify-center text-[var(--muted)]">
           <Chevron open={open} />
         </span>
       </button>
-      {open ? (
-        <ol className="divide-y divide-[var(--border-subtle)] border-t border-[var(--border-subtle)] bg-[var(--surface-softest)] pl-4">
-          {runs.map(renderRun)}
-        </ol>
-      ) : null}
+      {open ? <ol className="pl-3">{runs.map(renderRun)}</ol> : null}
     </li>
   );
 }
@@ -312,30 +302,53 @@ function Chevron({ open }: { open: boolean }) {
   );
 }
 
-function AgentRunRow({ run, onDelete }: { run: ChangeRequestAgentRun; onDelete: () => void }) {
+function AgentRunRow({
+  run,
+  currentRevision,
+  onDelete,
+}: {
+  run: ChangeRequestAgentRun;
+  currentRevision: number;
+  onDelete: () => void;
+}) {
   const canOpen = Boolean(run.droneId && run.chatName) && run.status !== 'ended';
   const name = run.chatName ?? run.agentName;
+  const detail = runDetail(run, currentRevision);
   return (
-    <li className="group flex min-w-0 items-center gap-2 px-3 py-1.5" data-change-request-agent-run={run.id}>
-      <StatusDot status={run.status} />
-      {canOpen ? (
-        <button
-          type="button"
-          className="min-w-0 truncate font-[var(--weight-medium)] text-[var(--fg-secondary)] hover:text-[var(--accent)] hover:underline"
-          title={`Open ${name}`}
-          onClick={() => requestOpenDroneChat(run.droneId!, run.chatName!)}
-        >
-          {name}
-        </button>
-      ) : (
-        <span className="min-w-0 truncate text-[var(--muted)]">{name}</span>
-      )}
-      <span className="min-w-0 flex-1 truncate text-[var(--muted-dim)]" title={run.error ?? undefined}>
-        {runDetail(run)}
+    <li
+      className="group flex min-w-0 items-start gap-2 rounded-[var(--radius-small)] px-2 py-1 hover:bg-[var(--hover)]"
+      data-change-request-agent-run={run.id}
+    >
+      <span className="flex h-5 shrink-0 items-center">
+        <StatusDot status={run.status} />
       </span>
-      <span className="shrink-0 text-[var(--muted-dim)]" title={run.createdAt}>
-        {relativeChangeRequestTime(run.createdAt)}
-      </span>
+      <div className="min-w-0 flex-1">
+        <div className="flex h-5 min-w-0 items-center gap-2">
+          {canOpen ? (
+            <button
+              type="button"
+              className="min-w-0 truncate font-[var(--weight-medium)] text-[var(--fg-secondary)] hover:text-[var(--accent)] hover:underline"
+              title={`Open ${name}`}
+              onClick={() => requestOpenDroneChat(run.droneId!, run.chatName!)}
+            >
+              {name}
+            </button>
+          ) : (
+            <span className="min-w-0 truncate text-[var(--muted)]">{name}</span>
+          )}
+          <span className="ml-auto shrink-0 text-[var(--muted-dim)]" title={run.createdAt}>
+            {relativeChangeRequestTime(run.createdAt)}
+          </span>
+        </div>
+        {detail ? (
+          <div
+            className={`truncate ${run.status === 'failed' ? 'text-[var(--red)]' : 'text-[var(--muted-dim)]'}`}
+            title={run.error ?? detail}
+          >
+            {detail}
+          </div>
+        ) : null}
+      </div>
       {run.status === 'starting' ? (
         <span className="h-5 w-5 shrink-0" aria-hidden="true" />
       ) : (
@@ -344,7 +357,7 @@ function AgentRunRow({ run, onDelete }: { run: ChangeRequestAgentRun; onDelete: 
           aria-label={`Delete ${name}`}
           title={`Delete ${name}`}
           onClick={onDelete}
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--radius-small)] text-[var(--muted-dim)] opacity-0 transition-opacity hover:bg-[var(--hover)] hover:text-[var(--red)] focus-visible:opacity-100 group-hover:opacity-100"
+          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--radius-small)] text-[var(--muted-dim)] opacity-0 transition-opacity hover:text-[var(--red)] focus-visible:opacity-100 group-hover:opacity-100"
         >
           <TrashIcon />
         </button>
@@ -353,12 +366,11 @@ function AgentRunRow({ run, onDelete }: { run: ChangeRequestAgentRun; onDelete: 
   );
 }
 
-function runDetail(run: ChangeRequestAgentRun): string {
-  const revision = run.revision !== null ? `revision ${run.revision}` : '';
+/** Only what the row's name and dot don't already say: progress, a failure, or an older revision. */
+function runDetail(run: ChangeRequestAgentRun, currentRevision: number): string {
   if (run.status === 'starting') return `${run.phase ?? 'Starting'}…`;
   if (run.status === 'failed') return `Failed: ${run.error ?? 'unknown error'}`;
-  if (run.status === 'ended') return revision ? `${revision} · container deleted` : 'Container deleted';
-  return revision;
+  return run.revision !== null && run.revision !== currentRevision ? `Started on revision ${run.revision}` : '';
 }
 
 function StatusDot({ status }: { status: ChangeRequestAgentRun['status'] }) {

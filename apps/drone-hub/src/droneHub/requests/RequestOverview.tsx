@@ -6,6 +6,10 @@ export type RequestOverviewFact = {
   label: string;
   value: string;
   mono?: boolean;
+  /** Drawn in place of `value`, which stays the hover title. */
+  content?: React.ReactNode;
+  /** Label and value on one line, for short values such as times. */
+  inline?: boolean;
   /** A control beside the value, such as a toggle for it. */
   action?: React.ReactNode;
 };
@@ -16,6 +20,7 @@ export function RequestOverview({
   description,
   facts,
   resolveImageSrc,
+  aside,
   children,
 }: {
   id: string;
@@ -24,6 +29,8 @@ export function RequestOverview({
   facts: RequestOverviewFact[];
   /** Rewrites image and video sources in the description, such as relative paths into a repository. */
   resolveImageSrc?: (src: string) => string | null;
+  /** Extra content in the sidebar under the facts. */
+  aside?: React.ReactNode;
   /** Extra content under the description, such as a timeline. */
   children?: React.ReactNode;
 }) {
@@ -35,7 +42,7 @@ export function RequestOverview({
       aria-labelledby={labelledBy}
       className="min-h-0 flex-1 overflow-auto px-4 py-5 sm:px-6"
     >
-      <div className="mx-auto grid w-full max-w-5xl gap-8 lg:grid-cols-[minmax(0,1fr)_15rem] lg:gap-10">
+      <div className="mx-auto grid w-full max-w-5xl gap-8 lg:grid-cols-[minmax(0,1fr)_17rem] lg:gap-10">
         <section className="min-w-0">
           {normalizedDescription ? (
             <MarkdownMessage
@@ -52,22 +59,30 @@ export function RequestOverview({
         </section>
 
         <aside className="min-w-0 border-t border-[var(--border-subtle)] pt-4 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
-          <dl className="divide-y divide-[var(--border-subtle)]">
-            {facts.map((fact) => (
-              <div key={fact.label} className="py-2.5 first:pt-0 last:pb-0">
-                <dt className="text-9 text-[var(--muted-dim)]">
-                  {fact.label}
-                </dt>
-                <dd
-                  className={`mt-0.5 flex items-baseline justify-between gap-2 break-words text-11 text-[var(--fg-secondary)] ${fact.mono ? 'font-mono text-10' : ''}`}
-                  title={fact.value}
-                >
-                  <span className="min-w-0">{fact.value || '—'}</span>
-                  {fact.action}
-                </dd>
-              </div>
-            ))}
+          <dl className="space-y-3">
+            {facts.map((fact) => {
+              const value = fact.content ?? <span className="min-w-0">{fact.value || '—'}</span>;
+              const valueClass = `break-words text-[var(--fg-secondary)] ${fact.mono ? 'font-mono text-10' : 'text-11'}`;
+              return fact.inline ? (
+                <div key={fact.label} className="flex min-w-0 items-baseline gap-2">
+                  <dt className="shrink-0 text-10 text-[var(--muted-dim)]">{fact.label}</dt>
+                  <dd className={`ml-auto flex min-w-0 items-baseline gap-2 text-right ${valueClass}`} title={fact.value}>
+                    {value}
+                    {fact.action}
+                  </dd>
+                </div>
+              ) : (
+                <div key={fact.label}>
+                  <dt className="text-10 text-[var(--muted-dim)]">{fact.label}</dt>
+                  <dd className={`mt-0.5 flex items-baseline justify-between gap-2 ${valueClass}`} title={fact.value}>
+                    {value}
+                    {fact.action}
+                  </dd>
+                </div>
+              );
+            })}
           </dl>
+          {aside}
         </aside>
       </div>
     </div>

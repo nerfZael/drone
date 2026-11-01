@@ -23,6 +23,9 @@ import {
 } from '../changes/DroneChangesDock';
 import { requestJson } from '../http';
 import { RequestOverview } from '../requests/RequestOverview';
+import { RequestStateIcon } from '../requests/UnifiedRequestList';
+import { chatPresence } from '../app/chat-identity';
+import { requestOpenDroneChat } from '../app/open-drone-chat-request';
 import { InlineMarkdown } from '../requests/request-text';
 import { ChangeRequestAgentsSection } from './ChangeRequestAgentsSection';
 import { ChangeRequestSourceUpdates } from './ChangeRequestSourceUpdates';
@@ -424,7 +427,8 @@ export function ChangeRequestDetail({
           title="Back to change requests"
           aria-label={`Back to change requests from #${request.number}: ${request.title}`}
         >
-          <span className="flex min-w-0 items-baseline gap-2">
+          <span className="flex min-w-0 items-center gap-2">
+            <RequestStateIcon state={request.status} label={request.status === 'open' ? 'Open' : request.status === 'merged' ? 'Merged' : 'Closed'} />
             <span className="truncate text-[16px] font-[var(--weight-bold)] text-[var(--fg)] group-hover:text-[var(--accent)]">
               {request.title ? <InlineMarkdown text={request.title} /> : 'Untitled change request'}
             </span>
@@ -434,6 +438,33 @@ export function ChangeRequestDetail({
           </span>
         </button>
         <div className="flex shrink-0 items-center gap-0.5">
+          {isOpen && (request.conflicted || request.stale) ? (
+            <span
+              className={`inline-flex h-5 items-center rounded-full border px-1.5 text-9 font-[var(--weight-semibold)] ${changeRequestStatusClasses(request)}`}
+            >
+              {changeRequestStatusLabel(request)}
+            </span>
+          ) : null}
+          <UiToolbarIconButton
+            size="xsmall"
+            label="GitHub mirror options"
+            title="GitHub mirror options"
+            icon={<GithubIcon />}
+            pressed={showMirror}
+            onClick={() => setShowMirror((value) => !value)}
+          />
+          {request.githubMirror?.htmlUrl ? (
+            <a
+              href={request.githubMirror.htmlUrl}
+              target="_blank"
+              rel="noreferrer"
+              title="Open externally"
+              aria-label="Open change request externally"
+              className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--radius-medium)] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg-secondary)]"
+            >
+              <ExternalLinkIcon />
+            </a>
+          ) : null}
           {revisions.length > 1 ? (
             <select
               aria-label="Change request revision"
@@ -492,31 +523,6 @@ export function ChangeRequestDetail({
                 Close
               </UiToolbarButton>
             </>
-          ) : null}
-          <span
-            className={`inline-flex h-5 items-center rounded-full border px-1.5 text-9 font-[var(--weight-semibold)] ${changeRequestStatusClasses(request)}`}
-          >
-            {changeRequestStatusLabel(request)}
-          </span>
-          <UiToolbarIconButton
-            size="xsmall"
-            label="GitHub mirror options"
-            title="GitHub mirror options"
-            icon={<GithubIcon />}
-            pressed={showMirror}
-            onClick={() => setShowMirror((value) => !value)}
-          />
-          {request.githubMirror?.htmlUrl ? (
-            <a
-              href={request.githubMirror.htmlUrl}
-              target="_blank"
-              rel="noreferrer"
-              title="Open externally"
-              aria-label="Open change request externally"
-              className="inline-flex h-6 w-6 items-center justify-center rounded-[var(--radius-medium)] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg-secondary)]"
-            >
-              <ExternalLinkIcon />
-            </a>
           ) : null}
         </div>
       </div>
@@ -732,12 +738,15 @@ export function ChangeRequestDetail({
           ]}
         />
         <div className="ml-auto flex h-8 shrink-0 items-center gap-1.5 pr-1.5">
-          <span
-            className="max-w-80 truncate px-1 font-mono text-9 text-[var(--muted-dim)]"
-            title={changeRequestRouteLabel(request)}
-          >
-            {changeRequestRouteLabel(request)}
-          </span>
+          {/* The overview's sidebar shows the branches in full. */}
+          {detailTab !== 'overview' ? (
+            <span
+              className="max-w-80 truncate px-1 font-mono text-9 text-[var(--muted-dim)]"
+              title={changeRequestRouteLabel(request)}
+            >
+              {changeRequestRouteLabel(request)}
+            </span>
+          ) : null}
           {controls}
         </div>
       </div>
@@ -962,6 +971,21 @@ function ChangeRequestOverview({
   onSetFollow: (enabled: boolean) => void;
 }) {
   const follow = request.followSource ?? { enabled: false, pausedReason: null };
+  // Read on every render: the drone summaries re-render the app, and with it this view.
+  const author = chatPresence(request.chatId, request.droneId);
+  const authorGoneLabel =
+    author.state === 'drone-gone' ? 'drone deleted' : author.state === 'chat-gone' ? 'chat deleted' : '';
+  // A deleted chat keeps its name in view, so it is clear which one is gone.
+  const showAuthorChat = showChatName || author.state === 'chat-gone';
+  const createdByText = showAuthorChat ? `${request.chatName} / ${request.droneName}` : request.droneName;
+  const sourceLabel = request.source
+    ? `${request.source.branch} @ ${checkoutShortLabel(request.source.checkout, request.repoRoot, requestDroneNames(request))}`
+    : 'None (revert)';
+  const destinationLabel = `${branchAtLocation(request.destination.branch, request.destination.location, request.repoRoot, requestDroneNames(request))}${
+    request.destination.createFrom && !request.destinationExists ? ` (new, from ${request.destination.createFrom})` : ''
+  }`;
+  const destinationReadLabel =
+    request.status === 'open' ? (request.destinationAsOf ? relativeChangeRequestTime(request.destinationAsOf) : 'never') : '';
   const resolveImageSrc = React.useMemo(
     () => changeRequestImageResolver(request.number, revision),
     [request.number, revision],
@@ -973,41 +997,62 @@ function ChangeRequestOverview({
       description={request.description}
       resolveImageSrc={resolveImageSrc}
       facts={[
-        { label: 'Created by', value: request.droneName },
-        ...(showChatName ? [{ label: 'Chat', value: request.chatName }] : []),
         {
-          label: 'Source',
-          value: request.source
-            ? `${request.source.branch} @ ${checkoutShortLabel(request.source.checkout, request.repoRoot, requestDroneNames(request))}`
-            : 'None (revert)',
-          mono: true,
+          label: 'Created by',
+          value: `${createdByText}${authorGoneLabel ? ` (${authorGoneLabel})` : ''}`,
+          content: (
+            <span className="min-w-0">
+              {author.state === 'present' ? (
+                <button
+                  type="button"
+                  className="text-left hover:text-[var(--accent)] hover:underline"
+                  title={`Open ${author.chatName}`}
+                  onClick={() => requestOpenDroneChat(author.droneId, author.chatName)}
+                >
+                  {showAuthorChat ? author.chatName : request.droneName}
+                </button>
+              ) : (
+                <span>{showAuthorChat ? request.chatName : request.droneName}</span>
+              )}
+              {showAuthorChat ? <span className="text-[var(--muted-dim)]"> / {request.droneName}</span> : null}
+              {authorGoneLabel ? <span className="text-[var(--muted-dim)]"> ({authorGoneLabel})</span> : null}
+            </span>
+          ),
         },
         {
-          label: 'Destination',
-          value: `${branchAtLocation(request.destination.branch, request.destination.location, request.repoRoot, requestDroneNames(request))}${
-            request.destination.createFrom && !request.destinationExists
-              ? ` (new, from ${request.destination.createFrom})`
-              : ''
-          }`,
+          label: 'Branches',
+          value: `${sourceLabel} → ${destinationLabel}${destinationReadLabel ? ` (destination read ${destinationReadLabel})` : ''}`,
           mono: true,
+          content: (
+            <span className="min-w-0">
+              <span className="block">{sourceLabel}</span>
+              <span className="block">
+                <span className="text-[var(--muted-dim)]">→ </span>
+                {destinationLabel}
+              </span>
+              {destinationReadLabel ? (
+                <span className="block font-sans text-10 text-[var(--muted-dim)]">
+                  Destination read {destinationReadLabel}
+                </span>
+              ) : null}
+            </span>
+          ),
         },
-        ...(request.status === 'open'
-          ? [
-              {
-                label: 'Destination as of',
-                value: request.destinationAsOf ? relativeChangeRequestTime(request.destinationAsOf) : 'never read',
-              },
-            ]
-          : []),
         ...(request.status === 'open' && request.source
           ? [
               {
                 label: 'Follow branch',
+                inline: true,
                 value: follow.enabled
                   ? follow.pausedReason
-                    ? 'Paused'
+                    ? `Paused: ${follow.pausedReason}`
                     : `On: new commits on ${request.source.branch} become revisions`
                   : 'Off',
+                content: (
+                  <span className={follow.enabled && follow.pausedReason ? 'text-[var(--yellow)]' : undefined}>
+                    {follow.enabled ? (follow.pausedReason ? 'Paused' : 'On') : 'Off'}
+                  </span>
+                ),
                 action: (
                   <UiToolbarButton
                     size="xsmall"
@@ -1026,14 +1071,22 @@ function ChangeRequestOverview({
               },
             ]
           : []),
-        { label: 'Revision', value: String(request.revision) },
-        { label: 'Created', value: formatDetailTime(request.createdAt) },
-        { label: 'Updated', value: formatDetailTime(request.updatedAt) },
+        {
+          label: 'Created',
+          inline: true,
+          value: formatDetailTime(request.createdAt),
+          content: <span>{relativeChangeRequestTime(request.createdAt)}</span>,
+        },
+        {
+          label: 'Updated',
+          inline: true,
+          value: formatDetailTime(request.updatedAt),
+          content: <span>{relativeChangeRequestTime(request.updatedAt)}</span>,
+        },
       ]}
-    >
-      {/* Keyed: its runs, errors and folds belong to one request. */}
-      <ChangeRequestAgentsSection key={request.number} request={request} />
-    </RequestOverview>
+      // Keyed: its runs, errors and folds belong to one request.
+      aside={<ChangeRequestAgentsSection key={request.number} request={request} />}
+    />
   );
 }
 

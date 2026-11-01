@@ -190,6 +190,22 @@ export function chatLocationForId(chatIdRaw: string | null | undefined): { drone
 }
 
 /**
+ * Whether a chat still exists, by its stable ID: 'unknown' until the first drone summaries
+ * arrive, so a chat is not reported gone while the app is still loading.
+ */
+export function chatPresence(
+  chatIdRaw: string | null | undefined,
+  droneIdRaw: string | null | undefined,
+): { state: 'present'; droneId: string; chatName: string } | { state: 'chat-gone' | 'drone-gone' | 'unknown' } {
+  const location = chatLocationForId(chatIdRaw);
+  if (location) return { state: 'present', ...location };
+  if (idsByDrone.size === 0 || !String(chatIdRaw ?? '').trim()) return { state: 'unknown' };
+  const droneId = String(droneIdRaw ?? '').trim();
+  if (!droneId) return { state: 'unknown' };
+  return idsByDrone.has(droneId) || localIdsByDrone.has(droneId) ? { state: 'chat-gone' } : { state: 'drone-gone' };
+}
+
+/**
  * The chat's segment in a hub route: its ID once known, so the request reaches
  * this chat even if it is renamed meanwhile; its name until then.
  */

@@ -189,12 +189,13 @@ function PullRequestOverview({ payload }: { payload: SuccessfulPullRequestChange
           value: `${payload.github.owner}/${payload.github.repo}`,
           mono: true,
         },
-        { label: 'Created', value: formatPullRequestDetailTime(pullRequest.createdAt) },
-        { label: 'Updated', value: formatPullRequestDetailTime(pullRequest.updatedAt) },
+        { label: 'Created', value: formatPullRequestDetailTime(pullRequest.createdAt), inline: true },
+        { label: 'Updated', value: formatPullRequestDetailTime(pullRequest.updatedAt), inline: true },
         {
           label: 'Lines',
           value: `+${payload.counts.additions} −${payload.counts.deletions}`,
           mono: true,
+          inline: true,
         },
       ]}
     />
