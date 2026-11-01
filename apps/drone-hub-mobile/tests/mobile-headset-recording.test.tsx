@@ -25,12 +25,16 @@ if (process.env.DRONE_HEADSET_RECORDING_CHILD !== '1') {
   let microphoneGranted = true;
   let permissionRequests = 0;
   let completeTranscript: (value: string) => void = () => {};
+  let durationMillis = 1000;
   const recorder = { uri: 'file:///recording.m4a', prepareToRecordAsync: async () => {},
     record: () => { starts++; }, pause: () => {}, stop: async () => {} };
-  mock.module('react-native', () => ({ AppState: appState, Platform: { OS: 'android', Version: 36 } }));
+  let notificationsGranted = false;
+  mock.module('react-native', () => ({ AppState: appState, Platform: { OS: 'android', Version: 36 }, PermissionsAndroid: {
+    PERMISSIONS: { POST_NOTIFICATIONS: 'android.permission.POST_NOTIFICATIONS' }, check: async () => notificationsGranted,
+  } }));
   mock.module('expo-audio', () => ({
     RecordingPresets: { HIGH_QUALITY: { android: {} } },
-    useAudioRecorder: () => recorder, useAudioRecorderState: () => ({ durationMillis: 1000 }),
+    useAudioRecorder: () => recorder, useAudioRecorderState: () => ({ durationMillis }),
     getRecordingPermissionsAsync: async () => ({ granted: microphoneGranted }),
     requestRecordingPermissionsAsync: async () => { permissionRequests++; return { granted: true }; },
     requestNotificationPermissionsAsync: async () => { permissionRequests++; return { granted: true }; },
@@ -94,6 +98,49 @@ if (process.env.DRONE_HEADSET_RECORDING_CHILD !== '1') {
       expect(starts).toBe(startsBeforeDenied);
       expect(errors.at(-1)).toContain('Microphone permission');
     } finally {
+      await act(async () => root?.unmount());
+      Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
+    }
+  });
+
+  test('recorder actions keep their identity while the recording duration ticks', async () => {
+    Object.defineProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT', { configurable: true, value: true });
+    let root!: ReactTestRenderer;
+    let voice!: ReturnType<typeof useMobileChatVoiceRecorder>;
+    const coordinator = new MobileMicrophoneCoordinator();
+    const onError = () => {};
+    function Capture() { voice = useMobileChatVoiceRecorder({ microphoneCoordinator: coordinator, onError }); return null; }
+    appState.currentState = 'background';
+    microphoneGranted = true;
+    durationMillis = 0;
+    try {
+      await act(async () => { root = create(<Capture />); });
+      await act(async () => { expect(await voice.startRecording('companion', { backgroundServiceArmed: true })).toBe(true); });
+      const { discardRecording, finishRecording } = voice;
+      // Companion's teardown effect is keyed on discardRecording; a new identity every
+      // 250 ms tick discarded the take and closed Companion.
+      durationMillis = 250;
+      await act(async () => { root.update(<Capture />); });
+      expect(voice.discardRecording).toBe(discardRecording);
+      expect(voice.finishRecording).toBe(finishRecording);
+      expect(voice.session.status).toBe('recording');
+      await act(async () => { await voice.discardRecording('companion'); });
+      expect(coordinator.getSnapshot()).toBeNull();
+      // A granted notification permission is not requested again: on Samsung the
+      // request opens a permission activity that backgrounds the app.
+      appState.currentState = 'active';
+      notificationsGranted = true;
+      const requestsBefore = permissionRequests;
+      await act(async () => { expect(await voice.startRecording('companion')).toBe(true); });
+      expect(permissionRequests).toBe(requestsBefore);
+      await act(async () => { await voice.discardRecording('companion'); });
+      notificationsGranted = false;
+      await act(async () => { expect(await voice.startRecording('companion')).toBe(true); });
+      expect(permissionRequests).toBe(requestsBefore + 1);
+      await act(async () => { await voice.discardRecording('companion'); });
+    } finally {
+      appState.currentState = 'background';
+      durationMillis = 1000;
       await act(async () => root?.unmount());
       Reflect.deleteProperty(globalThis, 'IS_REACT_ACT_ENVIRONMENT');
     }

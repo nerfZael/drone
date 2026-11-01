@@ -1,5 +1,5 @@
 import React from 'react';
-import { AppState, Platform } from 'react-native';
+import { AppState, PermissionsAndroid, Platform } from 'react-native';
 import {
   getRecordingPermissionsAsync,
   RecordingPresets,
@@ -81,7 +81,10 @@ async function ensureBackgroundRecordingPermission(): Promise<void> {
   await ensureMobileBackgroundRecordingPermission({
     platform: Platform.OS,
     platformVersion: Number(Platform.Version),
-    requestPermission: requestNotificationPermissionsAsync,
+    // Even an already-granted request opens a permission activity on Samsung, which
+    // briefly backgrounds the app on every recording start.
+    requestPermission: async () => await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS)
+      ? { granted: true } : requestNotificationPermissionsAsync(),
   });
 }
 
@@ -200,6 +203,10 @@ export function useMobileChatVoiceRecorder({
   );
   const recorder = useAudioRecorder(MOBILE_VOICE_RECORDING_OPTIONS, handleNativeStatus);
   const recorderState = useAudioRecorderState(recorder, 250);
+  // The duration updates every 250 ms while recording. Actions read it through a ref so
+  // they keep one identity per recording; effects keyed on them must not re-run mid-take.
+  const durationMillisRef = React.useRef(0);
+  durationMillisRef.current = Math.max(0, Number(recorderState.durationMillis) || 0);
 
   React.useLayoutEffect(() => {
     recorderRef.current = recorder;
@@ -230,7 +237,7 @@ export function useMobileChatVoiceRecorder({
     async (owner: MobileRecordedVoiceSessionOwner) => {
       if (sessionRef.current.kind !== owner) return;
       const previousStatus = sessionRef.current.status;
-      const recordedMillis = Math.max(0, Number(recorderState.durationMillis) || 0);
+      const recordedMillis = durationMillisRef.current;
       const pendingStart = startPromiseRef.current;
       const controller = transcribeAbortRef.current;
       generationRef.current += 1;
@@ -258,7 +265,7 @@ export function useMobileChatVoiceRecorder({
       setStatusValue('idle');
       onError('');
     },
-    [onError, recorder, recorderState.durationMillis, releaseMicrophone, setStatusValue],
+    [onError, recorder, releaseMicrophone, setStatusValue],
   );
 
   const startRecordingOperation = React.useCallback(
@@ -495,7 +502,7 @@ export function useMobileChatVoiceRecorder({
       const generation = generationRef.current + 1;
       generationRef.current = generation;
       let uri = recordingUriRef.current || recorder.uri || '';
-      const durationMillis = Math.max(0, Number(recorderState.durationMillis) || 0);
+      const durationMillis = durationMillisRef.current;
       try {
         if (status !== 'stopped') {
           setStatusValue('stopped');
@@ -521,7 +528,7 @@ export function useMobileChatVoiceRecorder({
         return null;
       }
     },
-    [onError, recorder, recorderState.durationMillis, releaseMicrophone, setStatusValue],
+    [onError, recorder, releaseMicrophone, setStatusValue],
   );
 
   const getSession = React.useCallback(() => sessionRef.current, []);
