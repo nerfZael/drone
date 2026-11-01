@@ -1,6 +1,5 @@
 import React from 'react';
 import type {
-  ChangeRequestCheckoutView,
   ChangeRequestLandingMethod,
   ChangeRequestView,
 } from '@drone/hub-model/change-requests';
@@ -9,13 +8,14 @@ import { useAppConfirmDialog } from '../../ui/AppConfirmDialog';
 import { UiPanelStatusStrip, UiToolbarButton } from '../../ui/components';
 import {
   landChangeRequest,
-  listRepositoryCheckouts,
   markChangeRequestMerged,
   publishChangeRequestMirror,
   syncChangeRequestMirror,
   type ChangeRequestLandResult,
 } from './change-request-api';
 import { checkoutRefId } from './change-request-presentation';
+import { ChangeRequestCheckoutPicker } from './ChangeRequestCheckoutPicker';
+import { useRepositoryCheckouts } from './use-repository-checkouts';
 
 const METHOD_LABELS: Record<ChangeRequestLandingMethod, string> = {
   merge: 'Merge to origin',
@@ -46,8 +46,7 @@ export function ChangeRequestLandPanel({
   const options = request.landingOptions;
   const firstAllowed = options.find((option) => option.allowed)?.method ?? 'stage';
   const [method, setMethod] = React.useState<ChangeRequestLandingMethod>(firstAllowed);
-  const [checkouts, setCheckouts] = React.useState<ChangeRequestCheckoutView[]>([]);
-  const [checkoutsError, setCheckoutsError] = React.useState<string | null>(null);
+  const { checkouts, loading: checkoutsLoading, error: checkoutsError } = useRepositoryCheckouts(droneId);
   const destinationCheckout =
     request.destination.location.kind === 'checkout' ? checkoutRefId(request.destination.location.checkout) : '';
   const [commitCheckout, setCommitCheckout] = React.useState(destinationCheckout);
@@ -60,23 +59,12 @@ export function ChangeRequestLandPanel({
   const [notice, setNotice] = React.useState<string | null>(null);
   const [stopped, setStopped] = React.useState<StoppedDrone | null>(null);
 
+  // Until something is chosen, default to this machine's main checkout once the list has it.
   React.useEffect(() => {
-    let cancelled = false;
-    listRepositoryCheckouts(droneId)
-      .then((loaded) => {
-        if (cancelled) return;
-        setCheckouts(loaded);
-        const main = loaded.find((checkout) => checkout.checkout.runtime === 'host' && checkout.isMainCheckout);
-        setStageCheckout((current) => current || main?.id || loaded[0]?.id || '');
-        setCommitCheckout((current) => current || main?.id || '');
-      })
-      .catch((cause: unknown) => {
-        if (!cancelled) setCheckoutsError(errorMessage(cause));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [droneId]);
+    const main = checkouts.find((checkout) => checkout.checkout.runtime === 'host' && checkout.isMainCheckout);
+    setStageCheckout((current) => current || main?.id || checkouts[0]?.id || '');
+    setCommitCheckout((current) => current || main?.id || '');
+  }, [checkouts]);
 
   const option = options.find((candidate) => candidate.method === method);
   const destinationLabel =
@@ -178,17 +166,16 @@ export function ChangeRequestLandPanel({
     }
   };
 
-  const checkoutOptions = (selected: string) => (
-    <>
-      {checkouts.length === 0 && selected ? <option value={selected}>{selected}</option> : null}
-      {checkouts.map((checkout) => (
-        <option key={checkout.id} value={checkout.id}>
-          {checkout.label}
-          {checkout.branch ? ` (${checkout.branch})` : ''}
-          {checkout.available ? '' : ' (stopped)'}
-        </option>
-      ))}
-    </>
+  const checkoutPicker = (value: string, onChange: (next: string) => void, label: string) => (
+    <ChangeRequestCheckoutPicker
+      className="mt-1"
+      ariaLabel={label}
+      value={value}
+      onChange={onChange}
+      checkouts={checkouts}
+      loading={checkoutsLoading}
+      error={checkoutsError}
+    />
   );
 
   const field =
@@ -237,29 +224,21 @@ export function ChangeRequestLandPanel({
           <div className="text-[var(--muted)] md:col-span-2">{option.reason}</div>
         ) : null}
         {method === 'stage' ? (
-          <label className="min-w-0 text-9 text-[var(--muted-dim)] md:col-span-2">
+          <div className="min-w-0 text-9 text-[var(--muted-dim)] md:col-span-2">
             Checkout
-            <select value={stageCheckout} onChange={(event) => setStageCheckout(event.target.value)} className={field}>
-              {checkoutOptions(stageCheckout)}
-            </select>
+            {checkoutPicker(stageCheckout, setStageCheckout, 'Checkout to stage in')}
             <span className="mt-1 block">
               Puts the result in the checkout's index on its current branch. Nothing is committed or pushed, and
               unrelated local changes stay.
             </span>
-          </label>
+          </div>
         ) : null}
         {method === 'commit' ? (
           <>
-            <label className="min-w-0 text-9 text-[var(--muted-dim)]">
+            <div className="min-w-0 text-9 text-[var(--muted-dim)]">
               Checkout
-              <select
-                value={commitCheckout || destinationCheckout}
-                onChange={(event) => setCommitCheckout(event.target.value)}
-                className={field}
-              >
-                {checkoutOptions(commitCheckout || destinationCheckout)}
-              </select>
-            </label>
+              {checkoutPicker(commitCheckout || destinationCheckout, setCommitCheckout, 'Checkout to commit in')}
+            </div>
             <label className="min-w-0 text-9 text-[var(--muted-dim)]">
               Branch
               <input value={branch} onChange={(event) => setBranch(event.target.value)} className={`${field} font-mono`} />
@@ -298,7 +277,6 @@ export function ChangeRequestLandPanel({
               : 'Open pull request'
             : METHOD_LABELS[method]}
         </UiToolbarButton>
-        {checkoutsError ? <span className="text-[var(--muted-dim)]">{checkoutsError}</span> : null}
         {/* For a change that reached the destination some other way, such as a local commit pushed by hand. */}
         <button
           type="button"

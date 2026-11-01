@@ -1,7 +1,6 @@
 import React from 'react';
 import type {
   ChangeRequestChanges,
-  ChangeRequestCheckoutView,
   ChangeRequestRevisionView,
   ChangeRequestThreadView,
   ChangeRequestView,
@@ -28,6 +27,8 @@ import { chatPresence } from '../app/chat-identity';
 import { requestOpenDroneChat } from '../app/open-drone-chat-request';
 import { InlineMarkdown } from '../requests/request-text';
 import { ChangeRequestAgentsSection } from './ChangeRequestAgentsSection';
+import { ChangeRequestCheckoutPicker } from './ChangeRequestCheckoutPicker';
+import { useRepositoryCheckouts } from './use-repository-checkouts';
 import { ChangeRequestSourceUpdates } from './ChangeRequestSourceUpdates';
 import { ChangeRequestTimeline } from './ChangeRequestTimeline';
 import { ChangeRequestGithubMirrorPanel } from './ChangeRequestGithubMirrorPanel';
@@ -40,7 +41,6 @@ import {
   changeRequestImageResolver,
   closeChangeRequest,
   getRepositoryChangeRequestByNumber,
-  listRepositoryCheckouts,
   loadChangeRequestChanges,
   loadChangeRequestDiff,
   loadChangeRequestRevisions,
@@ -105,7 +105,7 @@ export function ChangeRequestDetail({
   const [draftDestination, setDraftDestination] = React.useState(request.destinationBranch);
   const [draftLocation, setDraftLocation] = React.useState(destinationLocationId(request));
   const [draftCreateFrom, setDraftCreateFrom] = React.useState(request.destination.createFrom ?? '');
-  const [checkouts, setCheckouts] = React.useState<ChangeRequestCheckoutView[]>([]);
+  const checkoutList = useRepositoryCheckouts(droneId, editing);
   const [githubMergeMethod, setGithubMergeMethod] = React.useState(readPullRequestMergeMethod);
   const [changes, setChanges] = React.useState<ChangesPayload | null>(null);
   const [changesLoading, setChangesLoading] = React.useState(false);
@@ -161,20 +161,6 @@ export function ChangeRequestDetail({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [droneId, request.number]);
 
-  React.useEffect(() => {
-    if (!editing) return;
-    let cancelled = false;
-    listRepositoryCheckouts(droneId)
-      .then((loaded) => {
-        if (!cancelled) setCheckouts(loaded);
-      })
-      .catch(() => {
-        if (!cancelled) setCheckouts([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [droneId, editing]);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -538,25 +524,19 @@ export function ChangeRequestDetail({
               className="mt-1 h-8 w-full rounded-[var(--radius-medium)] border border-[var(--field-border)] bg-[var(--field-bg)] px-2.5 text-11 text-[var(--field-fg)] focus:border-[var(--accent-muted)] focus:outline-none"
             />
           </label>
-          <label className="min-w-0 text-9 text-[var(--muted-dim)]">
+          <div className="min-w-0 text-9 text-[var(--muted-dim)]">
             Destination location
-            <select
+            <ChangeRequestCheckoutPicker
+              className="mt-1"
+              ariaLabel="Destination location"
+              includeOrigin
               value={draftLocation}
-              onChange={(event) => setDraftLocation(event.target.value)}
-              className="mt-1 h-8 w-full rounded-[var(--radius-medium)] border border-[var(--field-border)] bg-[var(--field-bg)] px-2 text-11 text-[var(--field-fg)] focus:border-[var(--accent-muted)] focus:outline-none"
-            >
-              <option value="origin">origin</option>
-              {checkouts.map((checkout) => (
-                <option key={checkout.id} value={checkout.id}>
-                  {checkout.label}
-                  {checkout.available ? '' : ' (stopped)'}
-                </option>
-              ))}
-              {draftLocation !== 'origin' && !checkouts.some((checkout) => checkout.id === draftLocation) ? (
-                <option value={draftLocation}>{draftLocation}</option>
-              ) : null}
-            </select>
-          </label>
+              onChange={setDraftLocation}
+              checkouts={checkoutList.checkouts}
+              loading={checkoutList.loading}
+              error={checkoutList.error}
+            />
+          </div>
           <DestinationBranchPicker
             value={draftDestination}
             options={draftLocation === 'origin' ? branchOptions : []}

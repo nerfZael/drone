@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import type { RunResult } from '../../host/dvm';
+import { isHiddenDroneEntry } from '../hidden-drones';
 import { ChangeRequestError } from './change-request-error';
 import type { RunHostCommand } from './change-request-git';
 import type {
@@ -242,23 +243,33 @@ export class ChangeRequestCheckouts {
   }
 
   /** Every checkout of a repository: host worktrees plus each attached drone's checkouts. */
+  /**
+   * Every checkout of the repository: the host's worktrees, then each drone's. Git runs in up to
+   * CHECKOUT_LIST_CONCURRENCY checkouts at once; one at a time took ~9 s with a hundred drones.
+   * Change request agent containers are left out: they are the Hub's, not places to land work.
+   */
   async list(repoRoot: string): Promise<ChangeRequestCheckoutView[]> {
-    const views: ChangeRequestCheckoutView[] = [];
     const hostDrones = new Map<string, { id: string; name: string }>();
-    const drones = await this.deps.listDrones();
-    const attached: Array<{ id: string; drone: any }> = [];
-    for (const entry of drones) {
-      const repoPath = String(entry.drone?.repoPath ?? '').trim();
-      if (!repoPath) continue;
-      let root: string;
-      try {
-        root = await this.hostRepositoryRoot(repoPath);
-      } catch {
-        continue;
+    const drones = (await this.deps.listDrones()).filter((entry) => !isHiddenDroneEntry(entry.drone));
+    // Drones of one repository share a path; resolve each path once.
+    const roots = new Map<string, Promise<string | null>>();
+    const rootOf = (repoPath: string) => {
+      let root = roots.get(repoPath);
+      if (!root) {
+        root = this.hostRepositoryRoot(repoPath).catch(() => null);
+        roots.set(repoPath, root);
       }
-      if (root !== repoRoot) continue;
+      return root;
+    };
+    const resolved = await mapWithConcurrency(drones, CHECKOUT_LIST_CONCURRENCY, async (entry) => {
+      const repoPath = String(entry.drone?.repoPath ?? '').trim();
+      return repoPath && (await rootOf(repoPath)) === repoRoot ? entry : null;
+    });
+    const attached: Array<{ id: string; drone: any }> = [];
+    for (const entry of resolved) {
+      if (!entry) continue;
       if (droneRuntime(entry.drone) === 'host') {
-        hostDrones.set(path.resolve(repoPath), { id: entry.id, name: droneName(entry) });
+        hostDrones.set(path.resolve(String(entry.drone.repoPath).trim()), { id: entry.id, name: droneName(entry) });
       } else {
         attached.push(entry);
       }
@@ -270,34 +281,42 @@ export class ChangeRequestCheckouts {
       'list',
       '--porcelain',
     ]);
-    for (const worktree of parseWorktreeList(hostWorktrees.stdout)) {
-      if (worktree.bare) continue;
-      const checkout: ChangeRequestCheckoutRef = { runtime: 'host', path: path.resolve(worktree.path) };
-      const owner = hostDrones.get(checkout.path) ?? null;
-      views.push({
-        id: checkoutId(checkout),
-        checkout,
-        label: owner ? `${owner.name} (host)` : hostLabel(checkout.path, repoRoot),
-        droneId: owner?.id ?? null,
-        droneName: owner?.name ?? null,
-        available: true,
-        branch: worktree.branch,
-        headSha: worktree.head,
-        clean: await this.hostClean(checkout.path),
-        isMainCheckout: checkout.path === repoRoot,
-      });
-    }
-    for (const entry of attached) {
-      const name = droneName(entry);
-      const mainPath = containerRepoPath(entry.drone);
-      const runtime = this.containerRuntime(
-        { runtime: 'container', droneId: entry.id, path: mainPath },
-        entry.drone,
-      );
-      const listed = await runtime.git(['worktree', 'list', '--porcelain'], { timeoutMs: 15_000 });
-      if (listed.code !== 0) {
-        const checkout: ChangeRequestCheckoutRef = { runtime: 'container', droneId: entry.id, path: mainPath };
-        views.push({
+    const hostViews = await mapWithConcurrency(
+      parseWorktreeList(hostWorktrees.stdout).filter((worktree) => !worktree.bare),
+      CHECKOUT_LIST_CONCURRENCY,
+      async (worktree): Promise<ChangeRequestCheckoutView> => {
+        const checkout: ChangeRequestCheckoutRef = { runtime: 'host', path: path.resolve(worktree.path) };
+        const owner = hostDrones.get(checkout.path) ?? null;
+        return {
+          id: checkoutId(checkout),
+          checkout,
+          label: owner ? `${owner.name} (host)` : hostLabel(checkout.path, repoRoot),
+          droneId: owner?.id ?? null,
+          droneName: owner?.name ?? null,
+          available: true,
+          branch: worktree.branch,
+          headSha: worktree.head,
+          clean: await this.hostClean(checkout.path),
+          isMainCheckout: checkout.path === repoRoot,
+        };
+      },
+    );
+    const droneViews = await mapWithConcurrency(attached, CHECKOUT_LIST_CONCURRENCY, (entry) =>
+      this.containerCheckouts(entry),
+    );
+    return [...hostViews, ...droneViews.flat()];
+  }
+
+  /** A container drone's checkouts: its repository and the worktrees in it, or the repository marked unavailable. */
+  private async containerCheckouts(entry: { id: string; drone: any }): Promise<ChangeRequestCheckoutView[]> {
+    const name = droneName(entry);
+    const mainPath = containerRepoPath(entry.drone);
+    const runtime = this.containerRuntime({ runtime: 'container', droneId: entry.id, path: mainPath }, entry.drone);
+    const listed = await runtime.git(['worktree', 'list', '--porcelain'], { timeoutMs: 15_000 });
+    if (listed.code !== 0) {
+      const checkout: ChangeRequestCheckoutRef = { runtime: 'container', droneId: entry.id, path: mainPath };
+      return [
+        {
           id: checkoutId(checkout),
           checkout,
           label: name,
@@ -308,21 +327,20 @@ export class ChangeRequestCheckouts {
           headSha: null,
           clean: null,
           isMainCheckout: true,
-        });
-        continue;
-      }
-      for (const worktree of parseWorktreeList(listed.stdout)) {
-        if (worktree.bare || worktree.path.includes('/.dronehub-change-request-reviews/')) continue;
-        const checkout: ChangeRequestCheckoutRef = {
-          runtime: 'container',
-          droneId: entry.id,
-          path: worktree.path,
-        };
-        const worktreeRuntime = this.containerRuntime(checkout, entry.drone);
-        const status = await worktreeRuntime.git(['status', '--porcelain', '--untracked-files=no'], {
-          timeoutMs: 15_000,
-        });
-        views.push({
+        },
+      ];
+    }
+    const worktrees = parseWorktreeList(listed.stdout).filter(
+      (worktree) => !worktree.bare && !worktree.path.includes('/.dronehub-change-request-reviews/'),
+    );
+    return await Promise.all(
+      worktrees.map(async (worktree): Promise<ChangeRequestCheckoutView> => {
+        const checkout: ChangeRequestCheckoutRef = { runtime: 'container', droneId: entry.id, path: worktree.path };
+        const status = await this.containerRuntime(checkout, entry.drone).git(
+          ['status', '--porcelain', '--untracked-files=no'],
+          { timeoutMs: 15_000 },
+        );
+        return {
           id: checkoutId(checkout),
           checkout,
           label: worktree.path === mainPath ? name : `${name}: ${path.posix.basename(worktree.path)}`,
@@ -333,10 +351,9 @@ export class ChangeRequestCheckouts {
           headSha: worktree.head,
           clean: status.code === 0 ? !status.stdout.trim() : null,
           isMainCheckout: worktree.path === mainPath,
-        });
-      }
-    }
-    return views;
+        };
+      }),
+    );
   }
 
   async label(checkout: ChangeRequestCheckoutRef, repoRoot: string): Promise<string> {
@@ -502,4 +519,22 @@ export function parseWorktreeList(output: string): Array<{
         },
       ];
     });
+}
+
+/** How many checkouts the list reads at once. */
+const CHECKOUT_LIST_CONCURRENCY = 8;
+
+/** Maps items with at most `limit` running at once, keeping their order. */
+async function mapWithConcurrency<T, R>(items: readonly T[], limit: number, map: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await map(items[index]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }

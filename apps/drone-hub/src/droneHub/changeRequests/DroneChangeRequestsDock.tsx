@@ -1,7 +1,6 @@
 import React from 'react';
 import type {
   ChangeRequestAgentRun,
-  ChangeRequestCheckoutView,
   ChangeRequestView,
 } from '@drone/hub-model/change-requests';
 
@@ -15,12 +14,13 @@ import {
 import { confirmDialog } from '../../ui/AppConfirmDialog';
 import { UnifiedRequestList, type UnifiedRequestListItem } from '../requests/UnifiedRequestList';
 import { ChangeRequestDetail } from './ChangeRequestDetail';
+import { ChangeRequestCheckoutPicker } from './ChangeRequestCheckoutPicker';
+import { useRepositoryCheckouts } from './use-repository-checkouts';
 import {
   changeRequestEventsUrl,
   closeChangeRequest,
   createChangeRequest,
   listRepositoryChangeRequests,
-  listRepositoryCheckouts,
 } from './change-request-api';
 import { isChangeRequestAgentChatBusy, useChangeRequestAgentActivity } from './agent-chat-activity';
 import { listChangeRequestAgentRunsFor } from './change-request-agents-api';
@@ -71,7 +71,7 @@ export function DroneChangeRequestsDock({
   const [createDestination, setCreateDestination] = React.useState('');
   const [createLocation, setCreateLocation] = React.useState('origin');
   const [createFrom, setCreateFrom] = React.useState('');
-  const [checkouts, setCheckouts] = React.useState<ChangeRequestCheckoutView[]>([]);
+  const checkoutList = useRepositoryCheckouts(droneId, showCreate);
   const requestedNumberRef = React.useRef<number | null>(null);
   // Agent runs of the open requests, for each row's review status.
   const [agentRuns, setAgentRuns] = React.useState<Record<number, ChangeRequestAgentRun[]>>({});
@@ -287,20 +287,6 @@ export function DroneChangeRequestsDock({
     return () => events.close();
   }, [disabled, droneId, loadRequests, repoAttached]);
 
-  React.useEffect(() => {
-    if (!showCreate) return;
-    let cancelled = false;
-    listRepositoryCheckouts(droneId)
-      .then((loaded) => {
-        if (!cancelled) setCheckouts(loaded);
-      })
-      .catch(() => {
-        if (!cancelled) setCheckouts([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [droneId, showCreate]);
 
   const openCreatedRequest = React.useCallback((request: ChangeRequestView) => {
     setRequests((current) => [request, ...current.filter((candidate) => candidate.number !== request.number)]);
@@ -380,20 +366,15 @@ export function DroneChangeRequestsDock({
               placeholder="Destination branch (optional)"
               className="h-8 w-full rounded-[var(--radius-medium)] border border-transparent bg-[var(--surface-inset)] px-2.5 font-mono text-10 text-[var(--fg)] focus:border-[var(--accent-muted)] focus:outline-none"
             />
-            <select
-              aria-label="Destination location"
+            <ChangeRequestCheckoutPicker
+              ariaLabel="Destination location"
+              includeOrigin
               value={createLocation}
-              onChange={(event) => setCreateLocation(event.target.value)}
-              className="h-8 w-full rounded-[var(--radius-medium)] border border-transparent bg-[var(--surface-inset)] px-2 text-11 text-[var(--fg)] focus:border-[var(--accent-muted)] focus:outline-none"
-            >
-              <option value="origin">Destination: origin</option>
-              {checkouts.map((checkout) => (
-                <option key={checkout.id} value={checkout.id}>
-                  Destination: {checkout.label}
-                  {checkout.available ? '' : ' (stopped)'}
-                </option>
-              ))}
-            </select>
+              onChange={setCreateLocation}
+              checkouts={checkoutList.checkouts}
+              loading={checkoutList.loading}
+              error={checkoutList.error}
+            />
             <input
               value={createFrom}
               onChange={(event) => setCreateFrom(event.target.value)}
