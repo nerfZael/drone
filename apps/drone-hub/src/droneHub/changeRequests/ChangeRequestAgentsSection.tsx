@@ -138,7 +138,6 @@ export function ChangeRequestAgentsSection({ request }: { request: ChangeRequest
         again={again}
         starting={startingAgentId === agent.id}
         disabled={startingAgentId !== null}
-        title={agent.initialMessage}
         onStart={() => void start(agent)}
       />
     ) : (
@@ -161,7 +160,6 @@ export function ChangeRequestAgentsSection({ request }: { request: ChangeRequest
         entries={agents.map((agent) => ({
           value: agent.id,
           label: agent.name,
-          title: agent.initialMessage,
           searchText: `${agent.name} ${agent.initialMessage}`,
         }))}
         onValueChange={(id) => {
@@ -177,7 +175,6 @@ export function ChangeRequestAgentsSection({ request }: { request: ChangeRequest
             {startingAgentId ? 'Starting…' : 'Start agent'}
           </span>
         }
-        title={`Start one of ${agents.length} agents`}
         panelClassName="left-auto right-0 w-72"
         menuClassName="max-h-72 overflow-y-auto"
       />
@@ -215,7 +212,7 @@ export function ChangeRequestAgentsSection({ request }: { request: ChangeRequest
             {idleAgents.map((agent) => (
               <li key={agent.id} className="flex min-w-0 items-center gap-2 rounded-[var(--radius-small)] px-2 py-1 hover:bg-[var(--hover)]">
                 <span aria-label="Not started" className="h-2 w-2 shrink-0 rounded-full border border-[var(--muted-dim)]" />
-                <span className="min-w-0 flex-1 truncate text-[var(--muted)]" title={agent.initialMessage}>
+                <span className="min-w-0 flex-1 truncate text-[var(--muted)]">
                   {agent.name}
                 </span>
                 {startButton(agent, false)}
@@ -228,7 +225,6 @@ export function ChangeRequestAgentsSection({ request }: { request: ChangeRequest
               <button
                 type="button"
                 aria-expanded={showEndedRuns}
-                title="Their container was deleted"
                 className="flex w-full items-center gap-1.5 rounded-[var(--radius-small)] px-2 py-1 text-left text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg-secondary)]"
                 onClick={() => setShowEndedRuns((value) => !value)}
               >
@@ -246,11 +242,6 @@ export function ChangeRequestAgentsSection({ request }: { request: ChangeRequest
           type="button"
           className="mt-2 text-10 text-[var(--muted-dim)] hover:text-[var(--red)] hover:underline disabled:pointer-events-none disabled:opacity-50"
           disabled={anyStarting || deletingContainer}
-          title={
-            anyStarting
-              ? 'Wait until the starting agents have started or failed.'
-              : 'Delete the agent container and its chats, for instance after changing the base image'
-          }
           onClick={() => void deleteContainer()}
         >
           {deletingContainer ? 'Deleting container…' : 'Delete container'}
@@ -304,11 +295,11 @@ function AgentRunGroup({
           onClick={toggle}
         >
           <StatusDot status={latest.status} />
-          <span className="min-w-0 flex-1 truncate" title={`${latest.agentName} · ${summary}`}>
+          <span className="min-w-0 flex-1 truncate">
             <span className="font-[var(--weight-medium)] text-[var(--fg-secondary)]">{latest.agentName}</span>
             <span className="text-[var(--muted-dim)]"> · {summary}</span>
           </span>
-          <span className="shrink-0 text-[var(--muted-dim)]" title={latest.createdAt}>
+          <span className="shrink-0 text-[var(--muted-dim)]">
             {relativeChangeRequestTime(latest.createdAt)}
           </span>
         </button>
@@ -337,14 +328,12 @@ function StartButton({
   again,
   starting,
   disabled,
-  title,
   onStart,
 }: {
   name: string;
   again: boolean;
   starting: boolean;
   disabled: boolean;
-  title: string;
   onStart: () => void;
 }) {
   const label = again ? `Start another ${name}` : `Start ${name}`;
@@ -352,7 +341,6 @@ function StartButton({
     <button
       type="button"
       aria-label={label}
-      title={title ? `${label}: ${title}` : label}
       disabled={disabled}
       onClick={onStart}
       className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--radius-small)] text-[var(--muted)] hover:text-[var(--green)] disabled:pointer-events-none ${starting ? 'animate-pulse text-[var(--accent)]' : 'disabled:opacity-40'}`}
@@ -399,22 +387,20 @@ function AgentRunRow({
             <button
               type="button"
               className="min-w-0 truncate font-[var(--weight-medium)] text-[var(--fg-secondary)] hover:text-[var(--accent)] hover:underline"
-              title={`Open ${name}`}
-              onClick={() => requestOpenDroneChat(run.droneId!, run.chatName!)}
+              onClick={() => requestOpenDroneChat(run.droneId!, run.chatName!, { keepWorkspace: true })}
             >
               {name}
             </button>
           ) : (
             <span className="min-w-0 truncate text-[var(--muted)]">{name}</span>
           )}
-          <span className="ml-auto shrink-0 text-[var(--muted-dim)]" title={run.createdAt}>
+          <span className="ml-auto shrink-0 text-[var(--muted-dim)]">
             {relativeChangeRequestTime(run.createdAt)}
           </span>
         </div>
         {detail ? (
           <div
-            className={`truncate ${run.status === 'failed' ? 'text-[var(--red)]' : 'text-[var(--muted-dim)]'}`}
-            title={run.error ?? detail}
+            className={run.status === 'failed' ? 'break-words text-[var(--red)]' : 'truncate text-[var(--muted-dim)]'}
           >
             {detail}
           </div>
@@ -427,7 +413,6 @@ function AgentRunRow({
         <button
           type="button"
           aria-label={`Delete ${name}`}
-          title={`Delete ${name}`}
           onClick={onDelete}
           className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--radius-small)] text-[var(--muted-dim)] opacity-0 transition-opacity hover:text-[var(--red)] focus-visible:opacity-100 group-hover:opacity-100"
         >

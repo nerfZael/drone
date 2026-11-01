@@ -29,6 +29,8 @@ import { ChatWindowTab } from './ChatWindowTab';
 
 export type DetachedChatWindowsProps = {
   drones: DroneSummary[];
+  /** Every drone by ID, hidden ones included, so a window can show a change request agent's chat. */
+  droneById?: Record<string, DroneSummary>;
   currentDroneId: string | null;
   visible: boolean;
   activeChatAgent?: { droneId: string; chatName: string; agent: { kind: string; id?: string } } | null;
@@ -129,7 +131,7 @@ function DetachedPanel({ params }: IDockviewPanelProps<{ chatKey: string }>) {
   const contextMenu = useChatContextMenu(`Actions for ${chat?.chatName ?? 'chat'}`,
     () => chat ? openDesktopChatMenuItems(chat.droneId, chat.chatName) : [], chat);
   if (!chat?.open) return null;
-  const drone = context.drones.find((item) => item.id === chat.droneId);
+  const drone = context.droneById?.[chat.droneId] ?? context.drones.find((item) => item.id === chat.droneId);
   const foreign = context.currentDroneId !== chat.droneId;
   const available = drone && [...drone.chats, ...(drone.workflowChats ?? [])].includes(chat.chatName);
   const content = (
@@ -183,7 +185,7 @@ const noWatermark = () => null;
 function DesktopChatWindows({ context }: { context: DetachedChatWindowsProps }) {
   const windows = useDesktopChatRequests((state) => state.windows);
   return <>{Object.entries(windows).map(([key, chat]) => {
-    const drone = context.drones.find((item) => item.id === chat.droneId);
+    const drone = context.droneById?.[chat.droneId] ?? context.drones.find((item) => item.id === chat.droneId);
     const available = drone && [...drone.chats, ...(drone.workflowChats ?? []), ...(drone.sideChats ?? []).map((sideChat) => sideChat.name)].includes(chat.chatName);
     return <DesktopChatWindow key={key} chatKey={key} chatTarget={available ? chat : undefined} title={`${drone?.name ?? 'Drone'} · ${chat.chatName}`}
       request={chat.request} onClose={() => useDesktopChatRequests.getState().close(key)}>

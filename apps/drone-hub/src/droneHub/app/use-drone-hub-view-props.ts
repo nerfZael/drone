@@ -538,6 +538,7 @@ export function useDroneHubWorkspaceContentProps(args: any): DroneHubWorkspaceCo
     chatContextActions: args.chatContextActions,
     detachedChatWindowsProps: {
       drones,
+      droneById,
       onRenameChat: renameCanvasChat,
       activeChatAgent: args.detachedChatAgent,
       onAutoRenameChatFromFirstPrompt: handleAutoRenameChatFromFirstPrompt,

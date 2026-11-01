@@ -1017,7 +1017,7 @@ function ChangeRequestOverview({
                   type="button"
                   className="text-left hover:text-[var(--accent)] hover:underline"
                   title={`Open ${author.chatName}`}
-                  onClick={() => requestOpenDroneChat(author.droneId, author.chatName)}
+                  onClick={() => requestOpenDroneChat(author.droneId, author.chatName, { keepWorkspace: true })}
                 >
                   {showAuthorChat ? author.chatName : request.droneName}
                 </button>

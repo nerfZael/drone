@@ -2346,12 +2346,20 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     showShortcutToast,
     visibleToolTabs,
   ]);
+  const currentDroneIdRef = React.useRef(currentDroneId);
+  currentDroneIdRef.current = currentDroneId;
   React.useEffect(() => {
     const open = (event: Event) => {
       const detail = (event as CustomEvent<OpenDroneChatRequest>).detail;
       if (!detail?.droneId) return;
+      const chatName = detail.chatName || 'default';
+      if (detail.keepWorkspace && currentDroneIdRef.current && detail.droneId !== currentDroneIdRef.current) {
+        // Switching drones would replace the workspace the link sits in.
+        useDetachedChatStore.getState().detach(detail.droneId, chatName);
+        return;
+      }
       expandGroupsForDroneIds([detail.droneId]);
-      selectDroneChat(detail.droneId, detail.chatName || 'default');
+      selectDroneChat(detail.droneId, chatName);
     };
     window.addEventListener(OPEN_DRONE_CHAT_EVENT, open);
     return () => window.removeEventListener(OPEN_DRONE_CHAT_EVENT, open);

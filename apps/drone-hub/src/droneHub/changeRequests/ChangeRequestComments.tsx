@@ -139,7 +139,7 @@ export function CommentAuthor({ author }: { author: ChangeRequestActor }) {
           type="button"
           className="min-w-0 truncate font-[var(--weight-semibold)] text-[var(--fg)] hover:text-[var(--accent)] hover:underline"
           title={`Open ${label}`}
-          onClick={() => requestOpenDroneChat(location.droneId, location.chatName)}
+          onClick={() => requestOpenDroneChat(location.droneId, location.chatName, { keepWorkspace: true })}
         >
           {label}
         </button>

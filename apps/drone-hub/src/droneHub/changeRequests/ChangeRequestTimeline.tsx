@@ -350,7 +350,7 @@ function AgentRunName({ run }: { run: ChangeRequestAgentRun }) {
     <button
       type="button"
       className="font-[var(--weight-semibold)] text-[var(--fg)] hover:text-[var(--accent)] hover:underline"
-      onClick={() => requestOpenDroneChat(run.droneId!, run.chatName!)}
+      onClick={() => requestOpenDroneChat(run.droneId!, run.chatName!, { keepWorkspace: true })}
     >
       {name}
     </button>
