@@ -9,7 +9,9 @@ import { usePendingEvents, questionPendingDeliveryStatus } from '../chat/use-pen
 import { ChatUsageBadge } from '../usage/ChatUsageBadge';
 import { SideChatControls } from './SideChatControls';
 import { DisplacedMainChat } from './DisplacedMainChat';
-import { DetachedChatContent } from './DetachedChatWindows';
+import { DetachedChatContent, type DetachedChatWindowsProps } from './DetachedChatWindows';
+import { VisitedChat } from './VisitedChat';
+import { useVisitedChatStore } from './visited-chat-store';
 import type { DroneChatsPaneOptions } from './DroneChatsDock';
 import type { PaneKey } from './pane-key';
 import { detachChatMenuItems } from './DetachedChatIndicator';
@@ -590,6 +592,8 @@ type SelectedDroneWorkspaceProps = {
     activeDroneId: string | null;
     previewVisible: boolean;
   }) => void;
+  /** What a visited chat (another drone's, shown in the main chat's place) needs to render and send. */
+  visitedChatContext?: DetachedChatWindowsProps;
 };
 
 type ChatScrollSnapshot = {
@@ -711,6 +715,7 @@ export function SelectedDroneWorkspace({
   renderRightPanelTabContent,
   fileWindows,
   onPersistentPreviewHostChange,
+  visitedChatContext,
 }: SelectedDroneWorkspaceProps) {
   const {
     sidebarCollapsed,
@@ -732,6 +737,20 @@ export function SelectedDroneWorkspace({
     () => explicitSelectedChat || resolveChatNameForDrone(currentDrone, selectedChat),
     [currentDrone, explicitSelectedChat, selectedChat],
   );
+  // Another drone's chat opened from a link in this workspace (a change request agent's) replaces the
+  // main chat until the drone or the main chat changes, or Back.
+  const visit = useVisitedChatStore((state) => state.visit);
+  React.useEffect(() => {
+    if (!visit) return;
+    const store = useVisitedChatStore.getState();
+    if (visit.hostDroneId !== currentDrone.id) store.close();
+    else if (visit.hostChatName === null) store.setHostChat(activeChatName);
+    else if (visit.hostChatName !== activeChatName) store.close();
+  }, [activeChatName, currentDrone.id, visit]);
+  const visitedChatContent =
+    visit && visitedChatContext && visit.hostDroneId === currentDrone.id ? (
+      <VisitedChat visit={visit} context={visitedChatContext} onBack={() => useVisitedChatStore.getState().close()} />
+    ) : null;
   const loadTranscriptActivity = React.useCallback(
     (turnId: string, signal: AbortSignal) =>
       fetchDroneChatTurnActivity({
@@ -2519,6 +2538,7 @@ export function SelectedDroneWorkspace({
       <DockableDroneWorkspace
         sideChats={sideChatWorkspace.sideChats}
         mainChatName={activeChatName}
+        visitedChat={visitedChatContent && visit ? { droneId: visit.droneId, chatName: visit.chatName } : null}
         displacedMainChatName={displacedMainChatName}
         onRestoreMainChat={() => { if (displacedMainChatName) setSelectedChat(displacedMainChatName); }}
         renderDisplacedMainChat={(chatName) => (
@@ -2611,7 +2631,7 @@ export function SelectedDroneWorkspace({
         onPreviewHostChange={onPersistentPreviewHostChange}
         onBeforeWorkspaceMouseDown={captureWorkspaceChatScroll}
         onAfterToolPanelRemove={restoreWorkspaceChatScroll}
-        chatContent={(
+        chatContent={visitedChatContent ?? (
           <SideChatForkProvider value={{
             droneId: currentDrone.id,
             chatName: activeChatName,

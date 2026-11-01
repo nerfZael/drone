@@ -93,6 +93,11 @@ export function DroneHubWorkspaceContent({
       <SelectedDroneWorkspace
         {...selectedDroneWorkspaceProps}
         onPersistentPreviewHostChange={setPreviewHostState}
+        visitedChatContext={{
+          ...detachedChatWindowsProps,
+          currentDroneId: selectedDroneWorkspaceProps.currentDrone.id,
+          visible: true,
+        }}
       />
     ) : (
       <NoDroneSelectedState {...noDroneSelectedStateProps} />

@@ -10,6 +10,7 @@ import { ChatWindowLayoutController } from './droneHub/chat-layout/ChatWindowLay
 import { focusedChatIdentity } from './droneHub/chat/focused-chat-window';
 import { prewarmShellTerminal } from './droneHub/terminal/terminal-open-request';
 import { useDetachedChatStore } from './droneHub/app/detached-chat-store';
+import { useVisitedChatStore } from './droneHub/app/visited-chat-store';
 import { recordUiAction } from './ui-diagnostics';
 import { beginDesktopWorkspaceLoad, desktopWorkspaceLoads } from './droneHub/files/workspace-load-telemetry';
 import { prepareWorkspaceFileOpen } from './droneHub/files/prepare-workspace-file-open';
@@ -2354,8 +2355,13 @@ export function useDroneHubAppModel(): DroneHubAppModel {
       if (!detail?.droneId) return;
       const chatName = detail.chatName || 'default';
       if (detail.keepWorkspace && currentDroneIdRef.current && detail.droneId !== currentDroneIdRef.current) {
-        // Switching drones would replace the workspace the link sits in.
-        useDetachedChatStore.getState().detach(detail.droneId, chatName);
+        // Switching drones would replace the workspace the link sits in: show the chat in the main chat's place.
+        useVisitedChatStore.getState().open({
+          hostDroneId: currentDroneIdRef.current,
+          hostChatName: null,
+          droneId: detail.droneId,
+          chatName,
+        });
         return;
       }
       expandGroupsForDroneIds([detail.droneId]);
