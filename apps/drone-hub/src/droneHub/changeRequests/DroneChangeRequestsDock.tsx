@@ -12,10 +12,12 @@ import {
   UiPanel,
   UiPanelStatusStrip,
 } from '../../ui/components';
+import { confirmDialog } from '../../ui/AppConfirmDialog';
 import { UnifiedRequestList, type UnifiedRequestListItem } from '../requests/UnifiedRequestList';
 import { ChangeRequestDetail } from './ChangeRequestDetail';
 import {
   changeRequestEventsUrl,
+  closeChangeRequest,
   createChangeRequest,
   listRepositoryChangeRequests,
   listRepositoryCheckouts,
@@ -58,6 +60,10 @@ export function DroneChangeRequestsDock({
   const [creating, setCreating] = React.useState(false);
   const [showCreate, setShowCreate] = React.useState(false);
   const [checkedNumbers, setCheckedNumbers] = React.useState<Set<number>>(() => new Set());
+  // Closing the checked requests: how many are done so far, for the button.
+  const [bulkClose, setBulkClose] = React.useState<{ total: number; done: number } | null>(null);
+  // Kept apart from error, which every refresh clears: what the last bulk close did.
+  const [bulkResult, setBulkResult] = React.useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
   const [query, setQuery] = React.useState('');
   const [statusFilter, setStatusFilter] = React.useState<ChangeRequestFilter>('open');
   const [createTitle, setCreateTitle] = React.useState('');
@@ -188,6 +194,52 @@ export function DroneChangeRequestsDock({
     },
     [droneId],
   );
+
+  // Success fades on its own; a failure stays until the selection changes.
+  React.useEffect(() => {
+    if (bulkResult?.tone !== 'success') return;
+    const timer = window.setTimeout(() => setBulkResult(null), 6_000);
+    return () => window.clearTimeout(timer);
+  }, [bulkResult]);
+
+  const closeChecked = async () => {
+    const numbers = [...checkedNumbers].sort((a, b) => a - b);
+    if (numbers.length === 0 || bulkClose) return;
+    const one = numbers.length === 1;
+    const confirmed = await confirmDialog({
+      title: one ? `Close change request #${numbers[0]}?` : `Close ${numbers.length} change requests?`,
+      message: `${one ? 'Closes it' : `Closes all ${numbers.length}`} without merging. Their agents' containers are deleted.`,
+      confirmLabel: one ? 'Close request' : `Close ${numbers.length}`,
+      destructive: true,
+    });
+    if (!confirmed) return;
+    setBulkResult(null);
+    setBulkClose({ total: numbers.length, done: 0 });
+    const failures: string[] = [];
+    // One at a time, in order: closing a request can restack the ones on it.
+    for (const number of numbers) {
+      try {
+        await closeChangeRequest(number);
+      } catch (cause) {
+        failures.push(`#${number}: ${cause instanceof Error ? cause.message : String(cause)}`);
+      }
+      setBulkClose((current) => (current ? { ...current, done: current.done + 1 } : current));
+    }
+    // Reloading announces the change, so the header's open count follows.
+    await loadRequests(true, true);
+    setBulkClose(null);
+    const closed = numbers.length - failures.length;
+    // Failed ones stay checked, to retry.
+    setCheckedNumbers(new Set(numbers.filter((number) => failures.some((failure) => failure.startsWith(`#${number}:`)))));
+    setBulkResult(
+      failures.length > 0
+        ? {
+            tone: 'danger',
+            text: `${closed > 0 ? `Closed ${closed}. ` : ''}Couldn't close ${failures.join('; ')}`,
+          }
+        : { tone: 'success', text: `Closed ${closed} change request${closed === 1 ? '' : 's'}.` },
+    );
+  };
 
   React.useEffect(() => {
     setSelectedNumber(null);
@@ -375,6 +427,7 @@ export function DroneChangeRequestsDock({
         </div>
       ) : null}
       {error ? <UiPanelStatusStrip tone="danger">{error}</UiPanelStatusStrip> : null}
+      {bulkResult && !selected ? <UiPanelStatusStrip tone={bulkResult.tone}>{bulkResult.text}</UiPanelStatusStrip> : null}
       {!repoAttached ? (
         <UiPaneState
           kind="unavailable"
@@ -388,7 +441,11 @@ export function DroneChangeRequestsDock({
           ariaLabel="Change requests"
           items={listItems}
           selectedNumbers={checkedNumbers}
-          onSelectedNumbersChange={setCheckedNumbers}
+          onSelectedNumbersChange={(next) => {
+            // Choosing again starts a new action; the last one's result goes.
+            setBulkResult(null);
+            setCheckedNumbers(next);
+          }}
           onOpenRequest={setSelectedNumber}
           query={query}
           onQueryChange={setQuery}
@@ -427,10 +484,12 @@ export function DroneChangeRequestsDock({
             disabled: true,
           }}
           closeAction={{
-            label: 'Close',
-            title: 'Bulk change-request closing is coming soon',
+            label: bulkClose ? `Closing ${bulkClose.done + 1}/${bulkClose.total}` : 'Close',
+            title: 'Close the selected change requests without merging',
             tone: 'danger',
-            disabled: true,
+            disabled: !repoAttached || disabled || checkedNumbers.size === 0 || Boolean(bulkClose),
+            loading: Boolean(bulkClose),
+            onClick: () => void closeChecked(),
           }}
         />
       )}
