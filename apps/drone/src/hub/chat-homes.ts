@@ -24,6 +24,8 @@ export type ChatHome = {
   droneId: string;
   chatName: string;
   root: string;
+  /** Its chat is in the trash: the home stays until the chat is purged. */
+  trashed?: boolean;
 };
 
 export function chatHomesDirectory(): string {
@@ -76,7 +78,15 @@ export class ChatHomes {
     const byId = new Map(result.chats.map((chat) => [chat.chatId, chat]));
     return folders.flatMap((chatId) => {
       const chat = byId.get(chatId);
-      return chat ? [{ chatId, droneId: chat.droneId, chatName: chat.chatName, root: chatHomeRoot(chatId, this.directory()) }] : [];
+      return chat
+        ? [{
+            chatId,
+            droneId: chat.droneId,
+            chatName: chat.chatName,
+            root: chatHomeRoot(chatId, this.directory()),
+            ...(chat.trashed ? { trashed: true } : {}),
+          }]
+        : [];
     });
   }
 

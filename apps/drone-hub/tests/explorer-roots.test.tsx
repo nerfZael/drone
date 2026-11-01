@@ -81,10 +81,19 @@ describe('explorer roots', () => {
     addExplorerRoot('homes-a', pin('host:guides'));
     addExplorerRoot('homes-a', home('c2'));
     addExplorerRoot('homes-b', home('c1'));
+    // The first look only notes which chats are active.
+    closeGoneChatHomes(new Set(['c1', 'c2', 'c3']));
+    expect(explorerRootsState('homes-a').pinned.map((item) => item.id)).toEqual(['host:chat-home-c1', 'host:guides', 'host:chat-home-c2']);
+    // c1 is deleted or trashed: its home leaves every explorer.
     closeGoneChatHomes(new Set(['c2', 'c3']));
     expect(explorerRootsState('homes-a').pinned.map((item) => item.id)).toEqual(['host:guides', 'host:chat-home-c2']);
     expect(explorerRootsState('homes-a').open).toEqual({ 'host:guides': true, 'host:chat-home-c2': true });
     expect(explorerRootsState('homes-b').pinned).toEqual([]);
+    // Opened again on purpose while its chat is in the trash, it stays through later updates.
+    addExplorerRoot('homes-a', home('c1'));
+    closeGoneChatHomes(new Set(['c2', 'c3']));
+    closeGoneChatHomes(new Set(['c2', 'c3', 'c4']));
+    expect(explorerRootsState('homes-a').pinned.map((item) => item.id)).toContain('host:chat-home-c1');
   });
 });
 

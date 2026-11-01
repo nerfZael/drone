@@ -118,7 +118,7 @@ export function buildHostWorkspaces(
       id,
       workspaceId: id.slice('host:'.length),
       // Chat names repeat across drones (every drone has a "default"), so the drone tells them apart.
-      name: `${item.chatName} home (${droneName})`,
+      name: `${item.chatName} home (${droneName})${item.trashed ? ' (in trash)' : ''}`,
       path: path.resolve(item.root),
       repository: false,
       chatHome: { chatId: item.chatId, droneId: item.droneId, chatName: item.chatName, droneName },

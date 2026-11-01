@@ -58,6 +58,9 @@ describe('chat homes follow their chats', () => {
         });
         expect(listChatIdentitiesFromStore().chats.find((chat) => chat.chatId === ids['d1/b'])?.trashed).toBe(true);
         expect(await homes.sweep()).toEqual([]);
+        // Listed while trashed, and marked so pickers and explorers can say so.
+        expect((await homes.list()).find((home) => home.chatId === ids['d1/b'])?.trashed).toBe(true);
+        expect((await homes.list()).find((home) => home.chatId === ids['d1/a'])?.trashed).toBeUndefined();
         await restoreTrashedChatInStore({ droneId: 'd1', trashedChatName: 'b' });
         expect(await homes.sweep()).toEqual([]);
         await trashChatInStore({
