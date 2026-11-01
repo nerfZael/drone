@@ -1,3 +1,4 @@
+import { CHANGE_REQUEST_AUTHOR_SUBSCRIPTION_INTENT } from '../change-requests/change-request-author-subscription';
 import { subscriptionRunCapacitySql } from './subscription-run-capacity';
 import { readPendingSubscriptionDeliveries } from './pending-subscription-deliveries';
 import { hubChangeEvents } from '../hub-change-events';
@@ -250,6 +251,26 @@ export const RESOURCE_SUBSCRIPTION_MIGRATIONS: readonly HubDatabaseMigration[] =
         SET pause_reasons_json = replace(pause_reasons_json, '_archived"', '_trashed"')
         WHERE pause_reasons_json LIKE '%archived%';
       `);
+    },
+  },  {
+    version: 7,
+    name: 'change request authors hear about comment edits',
+    migrate(connection) {
+      // Subscriptions a change request's own chat got: they gain the edit event, and the intent that names it.
+      const rows = connection
+        .prepare(
+          `SELECT id, events_json FROM resource_subscriptions
+           WHERE provider = 'drone-hub' AND resource_type = 'change_request' AND intent LIKE 'You created this change request.%'`,
+        )
+        .all() as Array<{ id: string; events_json: string }>;
+      const update = connection.prepare('UPDATE resource_subscriptions SET events_json = ?, intent = ? WHERE id = ?');
+      for (const row of rows) {
+        const events = parseEvents(row.events_json);
+        if (!events.includes('change_request.comment.created') || events.includes('change_request.comment.edited')) continue;
+        const next = [...events];
+        next.splice(next.indexOf('change_request.comment.created') + 1, 0, 'change_request.comment.edited');
+        update.run(JSON.stringify(next), CHANGE_REQUEST_AUTHOR_SUBSCRIPTION_INTENT, row.id);
+      }
     },
   },
 ];
@@ -1757,10 +1778,10 @@ export class ResourceSubscriptionRepository {
   }
 }
 
-/** A chat is never told about comments it wrote itself. */
+/** A chat is never told about comments it wrote or edited itself. */
 function isOwnChangeRequestComment(row: SubscriptionRow, event: ResourceEvent): boolean {
   return (
-    event.eventType === 'change_request.comment.created' &&
+    (event.eventType === 'change_request.comment.created' || event.eventType === 'change_request.comment.edited') &&
     typeof event.providerContent.authorChatId === 'string' &&
     event.providerContent.authorChatId === row.subscriber_chat_id
   );
@@ -1771,8 +1792,8 @@ function isChangeRequestEventAtOrBeforeBaseline(
   event: ResourceEvent,
 ): boolean {
   if (event.provider !== 'drone-hub' || event.resourceType !== 'change_request') return false;
-  // Comments don't advance the request's state version; each one is new.
-  if (event.eventType === 'change_request.comment.created') return false;
+  // Comments and their edits don't advance the request's state version; each one is new.
+  if (event.eventType === 'change_request.comment.created' || event.eventType === 'change_request.comment.edited') return false;
   const baseline = Number(parseObject(row.resource_config_json).stateVersion);
   const eventVersion = Number(event.providerContent.stateVersion);
   return (

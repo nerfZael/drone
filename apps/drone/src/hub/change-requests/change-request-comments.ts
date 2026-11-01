@@ -11,6 +11,7 @@ import { ChangeRequestReviewStore, type ReviewStore } from './change-request-rev
 import type {
   ChangeRequestActor,
   ChangeRequestCommentAnchor,
+  ChangeRequestCommentVersion,
   ChangeRequestCommentInput,
   ChangeRequestRecord,
   ChangeRequestRevisionRecord,
@@ -132,12 +133,45 @@ export class ChangeRequestComments {
     return { threadId: commentId, commentId };
   }
 
-  async edit(record: ChangeRequestRecord, commentId: string, bodyRaw: string, actor: ChangeRequestActor): Promise<void> {
+  async edit(
+    record: ChangeRequestRecord,
+    commentId: string,
+    bodyRaw: string,
+    actor: ChangeRequestActor,
+    options: { refuseAfterReplies?: boolean } = {},
+  ): Promise<void> {
     const comment = this.ownComment(record, commentId, actor);
     const body = String(bodyRaw ?? '').trim();
     if (!body) throw new ChangeRequestError('comment body is required');
     if (body.length > MAX_BODY_LENGTH) throw new ChangeRequestError('comment is too long');
+    if (options.refuseAfterReplies) {
+      const answered = this.deps.repository
+        .listComments(record.id)
+        .some(
+          (other) =>
+            other.threadId === comment.threadId &&
+            !other.deleted &&
+            other.id !== comment.id &&
+            other.createdAt >= comment.createdAt &&
+            !sameAuthor(other.author, comment.author),
+        );
+      if (answered) {
+        throw new ChangeRequestError(
+          `Someone has replied since this comment was written, so it can't be edited: reply in its thread instead (comment_on_change_request with replyTo "${comment.threadId}").`,
+          409,
+          'comment_has_replies',
+        );
+      }
+    }
     await this.deps.repository.updateComment(comment.id, { body, at: this.deps.now() });
+  }
+
+  versions(record: ChangeRequestRecord, idRaw: string): ChangeRequestCommentVersion[] {
+    const comment = this.deps.repository.getComment(String(idRaw ?? '').trim());
+    if (!comment || comment.requestId !== record.id) {
+      throw new ChangeRequestError(`unknown comment on CR #${record.number}`, 404, 'comment_not_found');
+    }
+    return this.deps.repository.listCommentVersions(comment.id);
   }
 
   async remove(record: ChangeRequestRecord, commentId: string, actor: ChangeRequestActor): Promise<void> {

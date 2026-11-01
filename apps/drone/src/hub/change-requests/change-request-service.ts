@@ -45,6 +45,7 @@ import type {
   ChangeRequestCheckoutRef,
   ChangeRequestCheckoutView,
   ChangeRequestCommentInput,
+  ChangeRequestCommentVersion,
   ChangeRequestCreateInput,
   ChangeRequestDestination,
   ChangeRequestFileChange,
@@ -1057,8 +1058,19 @@ export class ChangeRequestService {
     return { thread: threads.find((thread) => thread.threadId === added.threadId)! };
   }
 
-  async editComment(requestNumberRaw: unknown, commentId: string, body: string, actor: ChangeRequestActor): Promise<void> {
-    await this.comments.edit(this.requiredRecord(requestNumberRaw), commentId, body, actor);
+  async editComment(
+    requestNumberRaw: unknown,
+    commentId: string,
+    body: string,
+    actor: ChangeRequestActor,
+    options: { refuseAfterReplies?: boolean } = {},
+  ): Promise<void> {
+    await this.comments.edit(this.requiredRecord(requestNumberRaw), commentId, body, actor, options);
+  }
+
+  /** Every version of a comment, oldest first, ending with the current text. */
+  commentVersions(requestNumberRaw: unknown, commentId: string): ChangeRequestCommentVersion[] {
+    return this.comments.versions(this.requiredRecord(requestNumberRaw), commentId);
   }
 
   async deleteComment(requestNumberRaw: unknown, commentId: string, actor: ChangeRequestActor): Promise<void> {

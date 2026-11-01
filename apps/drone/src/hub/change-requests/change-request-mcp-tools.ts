@@ -499,7 +499,7 @@ export function registerChangeRequestMcpTools(
     'edit_change_request_comment',
     {
       title: 'Edit change request comment',
-      description: 'Change the text of a comment this chat wrote.',
+      description: 'Change the text of a comment this chat wrote. The earlier text is kept as a version, and chats subscribed to change_request.comment.edited are told.',
       inputSchema: {
         requestNumber: z.number().int().positive(),
         commentId: z.string().min(1),
@@ -510,7 +510,11 @@ export function registerChangeRequestMcpTools(
       toolResult(
         await requestJson(requestPath(args.requestNumber, `/comments/${encodeURIComponent(args.commentId)}`), {
           method: 'PATCH',
-          body: JSON.stringify({ body: args.body, actor: changeRequestActor(context) }),
+          body: JSON.stringify({
+            body: args.body,
+            actor: changeRequestActor(context),
+            ...(chatPrincipal(context)?.changeRequestAgent ? { refuseAfterReplies: true } : {}),
+          }),
         }),
       ),
   );

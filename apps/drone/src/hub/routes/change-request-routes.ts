@@ -313,9 +313,18 @@ export function registerChangeRequestRoutes(
           params.commentId,
           String(body.body ?? ''),
           requestActor(body.actor),
+          // Change request agents: once someone answered, a new finding goes in a reply, where the thread keeps it.
+          { refuseAfterReplies: body.refuseAfterReplies === true },
         );
       }
       json(200, { ok: true });
+    },
+  );
+
+  route.get(
+    '/api/change-requests/:requestNumber/comments/:commentId/versions',
+    async ({ params, json }) => {
+      json(200, { ok: true, versions: service().commentVersions(params.requestNumber, params.commentId) });
     },
   );
 

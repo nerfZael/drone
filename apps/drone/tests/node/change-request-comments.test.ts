@@ -140,7 +140,7 @@ test('comment events reach subscribers but never their author, and ignore the ve
     assert.deepEqual(bodies(reviewerSubscription), ['comment c2']);
     assert.deepEqual(changeRequests.commentCounts(request.id), { openThreads: 1, comments: 2, updatedAt: at });
 
-    // Resolving and editing tell open views to reload, but reach no subscriber.
+    // Resolving and editing tell open views to reload; the edit's own event reaches only chats subscribed to edits.
     const later = '2026-10-29T11:00:00.000Z';
     await changeRequests.setThreadResolved('c1', {
       resolved: true,
@@ -155,7 +155,11 @@ test('comment events reach subscribers but never their author, and ignore the ve
       seen.push(event.eventType);
       await service.publishChangeRequest(event);
     }).drainOnce();
-    assert.deepEqual(seen, ['change_request.comments.changed', 'change_request.comments.changed']);
+    assert.deepEqual(seen, [
+      'change_request.comments.changed',
+      'change_request.comments.changed',
+      'change_request.comment.edited',
+    ]);
     assert.equal(
       database.read(
         (connection) =>
@@ -165,6 +169,147 @@ test('comment events reach subscribers but never their author, and ignore the ve
     );
     assert.deepEqual(changeRequests.commentCounts(request.id), { openThreads: 0, comments: 2, updatedAt: later });
     assert.equal(changeRequests.getComment('c2')!.editedAt, later);
+  } finally {
+    close();
+  }
+});
+
+test('edits keep earlier versions, tell other subscribers with old and new text, and deletes drop them', async () => {
+  const { database, close } = memoryHubDatabase();
+  try {
+    const changeRequests = new SqliteChangeRequestRepository(database);
+    const outbox = new HubOutboxRepository(database);
+    const subscriptions = new ResourceSubscriptionRepository(database);
+    const request = await changeRequests.insert(
+      {
+        id: 'request-1',
+        status: 'open',
+        repositoryId: 'repo_1',
+        repoRoot: '/repo',
+        droneId: 'drone-a',
+        droneName: 'A',
+        chatId: 'author-chat',
+        chatName: 'default',
+        source: null,
+        destination: { location: { kind: 'origin' }, branch: 'main', createFrom: null },
+        destinationBranch: 'main',
+        revision: 1,
+        title: 'Feature',
+        description: '',
+        createdBy: { kind: 'chat', id: 'author-chat', label: 'drone-a/default' },
+        mergedBy: null,
+        mergeCommitSha: null,
+        lastError: null,
+        createdAt: at,
+        updatedAt: at,
+        mergedAt: null,
+        closedAt: null,
+        githubMirror: null,
+      },
+      {
+        number: 1,
+        origin: { kind: 'revert', revertsRequest: 0 },
+        sourceHeadSha: 'a'.repeat(40),
+        destinationBranch: 'main',
+        destinationSha: 'b'.repeat(40),
+        baseSha: 'b'.repeat(40),
+        snapshotSha: 'c'.repeat(40),
+        snapshotRef: 'refs/drone/cr/request-1/rev/1',
+        sourceRef: 'refs/drone/cr/request-1/source/1',
+        createdBy: { kind: 'user', id: null, label: 'User' },
+        createdAt: at,
+      },
+    );
+    const subscribe = async (chatId: string) =>
+      (
+        await subscriptions.upsert({
+          subscriber: { chatId, droneId: 'drone-a', chatName: chatId },
+          provider: 'drone-hub',
+          resourceType: 'change_request',
+          resourceId: String(request.number),
+          resourceConfig: { requestNumber: request.number, droneId: 'drone-a', stateVersion: request.stateVersion },
+          events: ['change_request.comment.edited'],
+          intent: 'Answer comments.',
+          maxActive: 50,
+        })
+      ).subscription.id;
+    const authorSubscription = await subscribe('author-chat');
+    const reviewerSubscription = await subscribe('reviewer-chat');
+    const service = new ResourceSubscriptionService({
+      repository: subscriptions,
+      readChatStatus: async () => ({ idle: true, reason: 'idle', latest: null }),
+      wakePromptQueue: () => {},
+      resolveChangeRequest: (number) => changeRequests.getByNumber(number),
+      resolveChangeRequests: (numbers) => changeRequests.getByNumbers(numbers),
+      readSettings: async () => DEFAULT_RESOURCE_SUBSCRIPTION_SETTINGS,
+      log: () => {},
+    });
+    const comment = (id: string, chatId: string, body: string) => ({
+      id,
+      requestId: request.id,
+      threadId: id,
+      replyTo: null,
+      body,
+      author: { kind: 'chat' as const, id: chatId, label: chatId },
+      createdAt: at,
+      editedAt: null,
+      deleted: false,
+    });
+    await changeRequests.insertComment({
+      thread: { threadId: 'r1', requestId: request.id, revision: 1, anchor: { kind: 'request' }, createdAt: at },
+      comment: comment('r1', 'reviewer-chat', 'Four findings.'),
+    });
+    await changeRequests.insertComment({
+      thread: { threadId: 'a1', requestId: request.id, revision: 1, anchor: { kind: 'request' }, createdAt: at },
+      comment: comment('a1', 'author-chat', 'Note.'),
+    });
+    const t1 = '2026-10-29T11:00:00.000Z';
+    const t2 = '2026-10-29T12:00:00.000Z';
+    await changeRequests.updateComment('r1', { body: 'Re-reviewed: one finding.', at: t1 });
+    await changeRequests.updateComment('r1', { body: 'Re-reviewed: one finding.', at: t2 });
+    await changeRequests.updateComment('r1', { body: 'Re-reviewed again.', at: t2 });
+    await changeRequests.updateComment('a1', { body: 'Note, edited.', at: t1 });
+
+    assert.deepEqual(changeRequests.listCommentVersions('r1'), [
+      { body: 'Four findings.', writtenAt: at, replacedAt: t1 },
+      { body: 'Re-reviewed: one finding.', writtenAt: t1, replacedAt: t2 },
+      { body: 'Re-reviewed again.', writtenAt: t2, replacedAt: null },
+    ]);
+    // An edit that leaves the text as it was is not a version.
+    assert.equal(changeRequests.listComments(request.id).find((item) => item.id === 'r1')!.editCount, 2);
+
+    await new HubOutboxDispatcher(outbox, async (item) => {
+      const event = changeRequestEventFromOutbox(item);
+      if (event) await service.publishChangeRequest(event);
+    }).drainOnce();
+    const delivered = (subscription: string) =>
+      database.read(
+        (connection) =>
+          connection
+            .prepare(
+              `SELECT e.provider_content_json AS content, e.summary AS summary FROM subscription_deliveries d
+               JOIN resource_events e ON e.id = d.event_id WHERE d.subscription_id = ? ORDER BY e.occurred_at`,
+            )
+            .all(subscription) as Array<{ content: string; summary: string }>,
+      );
+    const toAuthor = delivered(authorSubscription);
+    assert.deepEqual(
+      toAuthor.map((row) => [JSON.parse(row.content).comment.previousBody, JSON.parse(row.content).comment.body]),
+      [
+        ['Four findings.', 'Re-reviewed: one finding.'],
+        ['Re-reviewed: one finding.', 'Re-reviewed again.'],
+      ],
+      'each edit is its own event, and the author never hears about its own edit',
+    );
+    assert.match(toAuthor[0]!.summary, /reviewer-chat edited a comment in change request #1/);
+    assert.deepEqual(
+      delivered(reviewerSubscription).map((row) => JSON.parse(row.content).comment.body),
+      ['Note, edited.'],
+    );
+
+    await changeRequests.updateComment('r1', { body: '', at: t2, deleted: true });
+    assert.deepEqual(changeRequests.listCommentVersions('r1'), []);
+    assert.equal(changeRequests.listComments(request.id).find((item) => item.id === 'r1')!.editCount, undefined);
   } finally {
     close();
   }

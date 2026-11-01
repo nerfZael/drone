@@ -20,6 +20,7 @@ import type {
   ChangeRequestActor,
   ChangeRequestComment,
   ChangeRequestCommentAnchor,
+  ChangeRequestCommentVersion,
   ChangeRequestDestination,
   ChangeRequestFollowSource,
   ChangeRequestGithubMirrorRecord,
@@ -225,8 +226,14 @@ export interface ChangeRequestRepository {
   listComments(requestId: string): ChangeRequestCommentRecord[];
   getComment(id: string): ChangeRequestCommentRecord | null;
   getThread(threadId: string): ChangeRequestThreadRecord | null;
-  /** Edits or deletes a comment (deleting keeps editedAt) and queues change_request.comments.changed. */
+  /**
+   * Edits or deletes a comment (deleting keeps editedAt) and queues change_request.comments.changed.
+   * An edit that changes the text keeps the old text as a version and queues change_request.comment.edited;
+   * a delete drops the versions with the text.
+   */
   updateComment(id: string, patch: { body: string; at: string; deleted?: boolean }): Promise<void>;
+  /** Every version of a comment, oldest first, ending with the current text. */
+  listCommentVersions(id: string): ChangeRequestCommentVersion[];
   /** Resolves or reopens a thread and queues change_request.comments.changed. */
   setThreadResolved(
     threadId: string,
@@ -473,6 +480,25 @@ const CHANGE_REQUEST_MIGRATIONS: readonly HubDatabaseMigration[] = [
       `);
     },
   },
+  {
+    version: 12,
+    name: 'change request comment edit history',
+    migrate(connection) {
+      connection.exec(`
+        CREATE TABLE change_request_comment_edits (
+          id TEXT PRIMARY KEY,
+          comment_id TEXT NOT NULL,
+          request_id TEXT NOT NULL,
+          body TEXT NOT NULL,
+          written_at TEXT NOT NULL,
+          replaced_at TEXT NOT NULL,
+          FOREIGN KEY (comment_id) REFERENCES change_request_comments(id) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_change_request_comment_edits_comment
+          ON change_request_comment_edits (comment_id, replaced_at);
+      `);
+    },
+  },
 ];
 
 type ChangeRequestThreadRow = {
@@ -497,6 +523,7 @@ type ChangeRequestCommentRow = {
   created_at: string;
   edited_at: string | null;
   deleted: number;
+  edit_count?: number;
 };
 
 function threadRecord(row: ChangeRequestThreadRow): ChangeRequestThreadRecord {
@@ -524,6 +551,7 @@ function commentRecord(row: ChangeRequestCommentRow): ChangeRequestCommentRecord
     createdAt: row.created_at,
     editedAt: row.edited_at,
     deleted: row.deleted === 1,
+    ...(row.edit_count ? { editCount: row.edit_count } : {}),
   };
 }
 
@@ -1288,7 +1316,10 @@ export class SqliteChangeRequestRepository implements ChangeRequestRepository {
     return this.database.read((connection) =>
       (
         connection
-          .prepare('SELECT * FROM change_request_comments WHERE request_id = ? ORDER BY created_at, id')
+          .prepare(
+            `SELECT c.*, (SELECT COUNT(*) FROM change_request_comment_edits e WHERE e.comment_id = c.id) AS edit_count
+             FROM change_request_comments c WHERE c.request_id = ? ORDER BY c.created_at, c.id`,
+          )
           .all(requestId) as ChangeRequestCommentRow[]
       ).map(commentRecord),
     );
@@ -1314,6 +1345,22 @@ export class SqliteChangeRequestRepository implements ChangeRequestRepository {
 
   async updateComment(id: string, patch: { body: string; at: string; deleted?: boolean }): Promise<void> {
     await this.database.writeTransaction('update change request comment', (connection) => {
+      const before = connection.prepare('SELECT * FROM change_request_comments WHERE id = ?').get(id) as
+        | ChangeRequestCommentRow
+        | undefined;
+      if (!before) return;
+      const edited = !patch.deleted && before.deleted !== 1 && before.body !== patch.body;
+      if (!patch.deleted && !edited) return;
+      if (patch.deleted) {
+        connection.prepare('DELETE FROM change_request_comment_edits WHERE comment_id = ?').run(id);
+      } else {
+        connection
+          .prepare(
+            `INSERT INTO change_request_comment_edits (id, comment_id, request_id, body, written_at, replaced_at)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+          )
+          .run(crypto.randomUUID(), id, before.request_id, before.body, before.edited_at ?? before.created_at, patch.at);
+      }
       connection
         .prepare(
           `UPDATE change_request_comments
@@ -1321,10 +1368,43 @@ export class SqliteChangeRequestRepository implements ChangeRequestRepository {
            WHERE id = ?`,
         )
         .run(patch.body, patch.deleted ? 1 : 0, patch.at, patch.deleted ? 1 : 0, id);
-      const row = connection
-        .prepare('SELECT request_id, thread_id FROM change_request_comments WHERE id = ?')
-        .get(id) as { request_id: string; thread_id: string } | undefined;
-      if (row) this.touchThread(connection, row.request_id, row.thread_id, patch.at);
+      this.touchThread(connection, before.request_id, before.thread_id, patch.at);
+      if (!edited) return;
+      const request = this.readRow(connection, before.request_id);
+      const thread = connection
+        .prepare('SELECT * FROM change_request_threads WHERE id = ?')
+        .get(before.thread_id) as ChangeRequestThreadRow | undefined;
+      if (!request || !thread) return;
+      const comment = commentRecord(before);
+      appendChangeRequestOutboxEvent(connection, {
+        ...createChangeRequestDomainEvent(request, 'change_request.comment.edited', patch.at),
+        comment: {
+          commentId: comment.id,
+          threadId: comment.threadId,
+          replyTo: comment.replyTo,
+          revision: thread.revision,
+          anchor: threadRecord(thread).anchor,
+          body: patch.body,
+          previousBody: before.body,
+          author: comment.author,
+        },
+      });
+    });
+  }
+
+  listCommentVersions(id: string): ChangeRequestCommentVersion[] {
+    return this.database.read((connection) => {
+      const current = connection.prepare('SELECT * FROM change_request_comments WHERE id = ?').get(id) as
+        | ChangeRequestCommentRow
+        | undefined;
+      if (!current || current.deleted === 1) return [];
+      const earlier = connection
+        .prepare('SELECT body, written_at, replaced_at FROM change_request_comment_edits WHERE comment_id = ? ORDER BY replaced_at, rowid')
+        .all(id) as Array<{ body: string; written_at: string; replaced_at: string }>;
+      return [
+        ...earlier.map((row) => ({ body: row.body, writtenAt: row.written_at, replacedAt: row.replaced_at })),
+        { body: current.body, writtenAt: current.edited_at ?? current.created_at, replacedAt: null },
+      ];
     });
   }
 

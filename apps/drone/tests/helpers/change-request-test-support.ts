@@ -204,6 +204,10 @@ export class MemoryChangeRequestRepository implements ChangeRequestRepository {
 
   async updateComment(): Promise<void> {}
 
+  listCommentVersions(): [] {
+    return [];
+  }
+
   async setThreadResolved(): Promise<void> {}
 
   commentCounts() {

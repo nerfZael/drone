@@ -2,6 +2,7 @@ import type {
   ChangeRequestActivity,
   ChangeRequestChanges,
   ChangeRequestCheckoutView,
+  ChangeRequestCommentVersion,
   ChangeRequestLanding,
   ChangeRequestPolicyView,
   ChangeRequestRevisionView,
@@ -171,6 +172,16 @@ export async function editChangeRequestComment(
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ ...input, actor: userActor() }),
   });
+}
+
+/** Every version of an edited comment, oldest first, ending with the current text. */
+export function loadChangeRequestCommentVersions(
+  requestNumber: number,
+  commentId: string,
+): Promise<ChangeRequestCommentVersion[]> {
+  return requestJson<{ ok: true; versions: ChangeRequestCommentVersion[] }>(
+    `${requestPath(requestNumber)}/comments/${encodeURIComponent(commentId)}/versions`,
+  ).then((payload) => payload.versions);
 }
 
 export async function resolveChangeRequestThread(

@@ -10,6 +10,7 @@ export const CHANGE_REQUEST_SUBSCRIPTION_EVENTS = [
   'change_request.merged',
   'change_request.closed',
   'change_request.comment.created',
+  'change_request.comment.edited',
   'change_request.stack_updated',
 ] as const;
 
@@ -54,7 +55,9 @@ export function changeRequestSubscriptionEvent(event: ChangeRequestDomainEvent):
   return {
     id: event.id,
     providerEventId: event.comment
-      ? `drone-hub:change-request:${event.requestNumber}:comment:${event.comment.commentId}`
+      ? `drone-hub:change-request:${event.requestNumber}:comment:${event.comment.commentId}${
+          event.eventType === 'change_request.comment.edited' ? `:edited:${event.occurredAt}` : ''
+        }`
       : `drone-hub:change-request:${event.requestNumber}:v${event.stateVersion}:${event.eventType}`,
     provider: 'drone-hub',
     resourceType: 'change_request',
@@ -67,7 +70,7 @@ export function changeRequestSubscriptionEvent(event: ChangeRequestDomainEvent):
       ...(event.comment
         ? {
             comment: event.comment,
-            // The chat that wrote the comment; it is not told about its own comments.
+            // The chat that wrote the comment; it is not told about its own comments or edits.
             authorChatId: event.comment.author.kind === 'chat' ? event.comment.author.id : null,
           }
         : {}),
@@ -113,6 +116,10 @@ function changeRequestEventSummary(event: ChangeRequestDomainEvent): string {
           ? ` on ${anchor.path}`
           : '';
     return `${author.label} ${replyTo ? 'replied' : 'commented'}${where} in change request #${requestNumber}.`;
+  }
+  if (event.eventType === 'change_request.comment.edited' && event.comment) {
+    const { author, replyTo } = event.comment;
+    return `${author.label} edited ${replyTo ? 'a reply' : 'a comment'} in change request #${requestNumber}.`;
   }
   if (event.eventType === 'change_request.stack_updated' && event.stack) {
     const { reason, otherRequest, revision } = event.stack;

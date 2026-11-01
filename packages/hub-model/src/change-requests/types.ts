@@ -355,6 +355,17 @@ export type ChangeRequestComment = {
   createdAt: string;
   editedAt: string | null;
   deleted: boolean;
+  /** How many earlier versions an edit kept; list them with the comment's versions route. */
+  editCount?: number;
+};
+
+/** One version of an edited comment, oldest first; the last is the current text. */
+export type ChangeRequestCommentVersion = {
+  body: string;
+  /** When this text was written: the comment's creation, or the edit that wrote it. */
+  writtenAt: string;
+  /** When an edit replaced it; null for the current text. */
+  replacedAt: string | null;
 };
 
 export type ChangeRequestThreadView = {

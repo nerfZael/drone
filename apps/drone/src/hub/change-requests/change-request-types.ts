@@ -6,6 +6,7 @@ export type {
   ChangeRequestChanges,
   ChangeRequestComment,
   ChangeRequestCommentAnchor,
+  ChangeRequestCommentVersion,
   ChangeRequestCommentInput,
   ChangeRequestCheckoutRef,
   ChangeRequestCheckoutView,

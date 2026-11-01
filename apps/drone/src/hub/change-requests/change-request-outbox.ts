@@ -19,8 +19,11 @@ export function appendChangeRequestOutboxEvent(
     payload: event,
     occurredAt: event.occurredAt,
     // Comments don't change the request's state version, so they need keys of their own.
+    // Each edit of a comment is its own event.
     deduplicationKey: event.comment
-      ? `change-request:${event.requestNumber}:comment:${event.comment.commentId}`
+      ? `change-request:${event.requestNumber}:comment:${event.comment.commentId}${
+          event.eventType === 'change_request.comment.edited' ? `:edited:${event.id}` : ''
+        }`
       : event.eventType === 'change_request.comments.changed'
         ? `change-request:${event.requestNumber}:comments:${event.id}`
         : event.stack

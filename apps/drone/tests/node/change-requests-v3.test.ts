@@ -935,6 +935,19 @@ test('comments: anchors, threads that move or go outdated across revisions, and 
 
     const reply = await f.service.addComment(1, { body: 'Done.', replyTo: touched.thread.threadId }, chatActor);
     assert.equal(reply.thread.comments.length, 2);
+    // A change request agent's edit is refused once someone answered; anyone else can still edit, and the old text is kept.
+    await assert.rejects(
+      f.service.editComment(1, touched.thread.threadId, 'Lines 2-4 need work.', reviewer, { refuseAfterReplies: true }),
+      (error: any) => error.code === 'comment_has_replies' && /replyTo/.test(error.message),
+    );
+    await f.service.editComment(1, reply.thread.comments[1]!.id, 'Done, in a later commit.', chatActor, {
+      refuseAfterReplies: true,
+    });
+    await f.service.editComment(1, touched.thread.threadId, 'Lines 2-4 need work.', reviewer);
+    assert.deepEqual(
+      f.service.commentVersions(1, touched.thread.threadId).map((version) => version.body),
+      ['Lines 2-3 need work.', 'Lines 2-4 need work.'],
+    );
     await f.service.resolveThread(1, touched.thread.threadId, true, chatActor);
     let view = await f.service.get(1);
     assert.equal(view.openThreadCount, 3);

@@ -2,6 +2,7 @@ import React from 'react';
 import type {
   ChangeRequestActor,
   ChangeRequestComment,
+  ChangeRequestCommentVersion,
   ChangeRequestThreadView,
 } from '@drone/hub-model/change-requests';
 
@@ -16,6 +17,7 @@ import {
   changeRequestImageResolver,
   editChangeRequestComment,
   listChangeRequestComments,
+  loadChangeRequestCommentVersions,
   resolveChangeRequestThread,
 } from './change-request-api';
 import { relativeChangeRequestTime } from './change-request-presentation';
@@ -252,6 +254,7 @@ function CommentItem({
   );
   const confirm = useAppConfirmDialog();
   const [editing, setEditing] = React.useState(false);
+  const [showVersions, setShowVersions] = React.useState(false);
   // The Hub UI writes as the user; only those comments are editable here.
   const own = comment.author.kind === 'user' && comment.author.id === null && !comment.deleted;
   return (
@@ -262,8 +265,23 @@ function CommentItem({
           <CommentAuthor author={comment.author} />
           <span className="shrink-0 text-[var(--muted-dim)]" title={comment.createdAt}>
             {relativeChangeRequestTime(comment.createdAt)}
-            {comment.editedAt ? ' · edited' : ''}
+            {comment.editedAt && !comment.editCount ? ' · edited' : ''}
           </span>
+          {comment.editedAt && comment.editCount && !comment.deleted ? (
+            // Edits keep the earlier text; the author's replies may answer a version that's gone from view.
+            <span className="flex shrink-0 gap-1 text-[var(--muted-dim)]">
+              <span aria-hidden="true">·</span>
+              <button
+                type="button"
+                aria-expanded={showVersions}
+                className="hover:text-[var(--fg-secondary)] hover:underline"
+                onClick={() => setShowVersions((value) => !value)}
+              >
+                edited {relativeChangeRequestTime(comment.editedAt)}
+                {comment.editCount === 1 ? '' : ` (${comment.editCount}×)`}
+              </button>
+            </span>
+          ) : null}
           {own && !editing ? (
             <span className="ml-auto flex shrink-0 gap-2">
               <button type="button" className="text-[var(--muted)] hover:text-[var(--fg-secondary)]" onClick={() => setEditing(true)}>
@@ -317,8 +335,63 @@ function CommentItem({
             resolveImageSrc={resolveImageSrc}
           />
         )}
+        {showVersions && !comment.deleted ? (
+          <CommentVersions
+            // A new edit reloads the list.
+            key={comment.editedAt ?? ''}
+            requestNumber={requestNumber}
+            commentId={comment.id}
+            resolveImageSrc={resolveImageSrc}
+          />
+        ) : null}
       </div>
     </div>
+  );
+}
+
+/** A comment's earlier text, oldest first, under the current text. */
+function CommentVersions({
+  requestNumber,
+  commentId,
+  resolveImageSrc,
+}: {
+  requestNumber: number;
+  commentId: string;
+  resolveImageSrc: (src: string) => string | null;
+}) {
+  const [versions, setVersions] = React.useState<ChangeRequestCommentVersion[] | null>(null);
+  const [error, setError] = React.useState('');
+  React.useEffect(() => {
+    let cancelled = false;
+    loadChangeRequestCommentVersions(requestNumber, commentId)
+      .then((next) => !cancelled && setVersions(next))
+      .catch((cause) => !cancelled && setError(cause instanceof Error ? cause.message : String(cause)));
+    return () => {
+      cancelled = true;
+    };
+  }, [commentId, requestNumber]);
+  if (error) return <p role="alert" className="text-10 text-[var(--red)]">{error}</p>;
+  if (!versions) return <p className="text-10 text-[var(--muted-dim)]">Loading earlier versions…</p>;
+  const earlier = versions.slice(0, -1);
+  return (
+    <ol className="mt-1 grid gap-3" aria-label="Earlier versions">
+      {earlier.map((version, index) => (
+        <li key={`${version.writtenAt}:${index}`} className="border-l-2 border-[var(--border-subtle)] pl-3">
+          <div className="mb-1 text-10 text-[var(--muted-dim)]">
+            {index === 0 ? 'Original' : `Version ${index + 1}`}, written {relativeChangeRequestTime(version.writtenAt)}
+            {version.replacedAt ? `, replaced ${relativeChangeRequestTime(version.replacedAt)}` : ''}
+          </div>
+          <CollapsibleMarkdown
+            text={version.body}
+            className="dh-markdown max-w-[var(--chat-prose-max)] !text-[length:var(--type-ui)] !leading-[1.6] text-[var(--muted)]"
+            fadeTo={THREAD_BACKGROUND}
+            maxHeightPx={200}
+            collapseAfterLines={12}
+            resolveImageSrc={resolveImageSrc}
+          />
+        </li>
+      ))}
+    </ol>
   );
 }
 

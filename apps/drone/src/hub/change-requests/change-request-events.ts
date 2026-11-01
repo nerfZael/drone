@@ -14,6 +14,8 @@ export const CHANGE_REQUEST_DOMAIN_EVENT_TYPES = [
   'change_request.merged',
   'change_request.closed',
   'change_request.comment.created',
+  // Someone changed the text of their comment; the event carries the old and the new text.
+  'change_request.comment.edited',
   // A revision the stack caused: a parent refreshed after a child landed, or a child moved after its parent landed.
   'change_request.stack_updated',
   // Internal: a comment was edited or deleted, or a thread resolved. Refreshes open views; never a subscription event.
@@ -30,7 +32,7 @@ export type ChangeRequestDomainEvent = {
   occurredAt: string;
   request: ChangeRequestRecord &
     Partial<ChangeRequestAssessment> & { lineStats?: ChangeRequestLineStats | null };
-  /** Set on change_request.comment.created. */
+  /** Set on change_request.comment.created and change_request.comment.edited. */
   comment?: ChangeRequestCommentEventDetail;
   /** Set on change_request.stack_updated. */
   stack?: ChangeRequestStackEventDetail;
@@ -52,6 +54,8 @@ export type ChangeRequestCommentEventDetail = {
   revision: number;
   anchor: ChangeRequestCommentAnchor;
   body: string;
+  /** Set on change_request.comment.edited: the text the edit replaced. */
+  previousBody?: string;
   author: ChangeRequestActor;
 };
 
