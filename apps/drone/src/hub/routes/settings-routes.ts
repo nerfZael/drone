@@ -1,5 +1,10 @@
 import crypto from 'node:crypto';
-import { upsertNamingProvider, resolveAiGatewayApiKeySettings, aiGatewayKeySettingsResponse } from '../hub-settings';
+import {
+  upsertNamingProvider,
+  resolveAiGatewayApiKeySettings,
+  aiGatewayKeySettingsResponse,
+  resolveClaudeCodeOAuthTokenSettings,
+} from '../hub-settings';
 import { loadOpenRouterCatalog, refreshOpenRouterCatalog } from '../openrouter-model-catalog';
 
 import type { HubRouter } from '../hub-router';
@@ -163,6 +168,8 @@ export function registerSettingsRoutes(
   const resolveProviderSettings = async (provider: ProviderSettingsRouteId) =>
     provider === 'ai-gateway'
       ? await resolveAiGatewayApiKeySettings()
+      : provider === 'claude-code'
+      ? await resolveClaudeCodeOAuthTokenSettings()
       : provider === 'groq'
       ? await resolveGroqApiKeySettings()
       : provider === 'exa'
@@ -181,11 +188,12 @@ export function registerSettingsRoutes(
     { path: '/api/settings/groq', provider: 'groq' },
     { path: '/api/settings/exa', provider: 'exa' },
     { path: '/api/settings/ai-gateway', provider: 'ai-gateway' },
+    { path: '/api/settings/claude-code', provider: 'claude-code' },
   ];
   for (const { path: providerPath, provider } of providerSettingsRoutes) {
     apiRouter.get(providerPath, async ({ url, method, json: respond }) => {
       const resolved = await resolveProviderSettings(provider);
-      if (!resolved.apiKey && provider !== 'ai-gateway' && provider !== 'groq' && provider !== 'exa') {
+      if (!resolved.apiKey && provider !== 'ai-gateway' && provider !== 'claude-code' && provider !== 'groq' && provider !== 'exa') {
         await logProviderApiKeyResolution(
           'warn',
           'settings provider lookup resolved without API key',
@@ -195,7 +203,7 @@ export function registerSettingsRoutes(
       }
       respond(200, {
         ok: true,
-        ...(provider === 'ai-gateway' ? aiGatewayKeySettingsResponse(resolved) : providerKeySettingsResponse(resolved, {
+        ...(provider === 'ai-gateway' || provider === 'claude-code' ? aiGatewayKeySettingsResponse(resolved) : providerKeySettingsResponse(resolved, {
           includeApiKey: provider !== 'codex' && url.searchParams.get('reveal') === '1',
         })),
       });
@@ -214,8 +222,8 @@ export function registerSettingsRoutes(
       await upsertStoredProviderApiKey(provider, apiKey);
       respond(200, {
         ok: true,
-        ...(provider === 'ai-gateway'
-          ? aiGatewayKeySettingsResponse(await resolveAiGatewayApiKeySettings())
+        ...(provider === 'ai-gateway' || provider === 'claude-code'
+          ? aiGatewayKeySettingsResponse(await resolveProviderSettings(provider))
           : providerKeySettingsResponse(await resolveProviderSettings(provider))),
       });
     });
@@ -230,8 +238,8 @@ export function registerSettingsRoutes(
       await clearStoredProviderApiKey(provider);
       respond(200, {
         ok: true,
-        ...(provider === 'ai-gateway'
-          ? aiGatewayKeySettingsResponse(await resolveAiGatewayApiKeySettings())
+        ...(provider === 'ai-gateway' || provider === 'claude-code'
+          ? aiGatewayKeySettingsResponse(await resolveProviderSettings(provider))
           : providerKeySettingsResponse(await resolveProviderSettings(provider))),
       });
     });

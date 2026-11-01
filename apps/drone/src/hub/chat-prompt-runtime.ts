@@ -1,3 +1,5 @@
+import { claudeCodeContainerEnv } from './hub-settings';
+import { ensureCodexContainerAuth } from './codex-container-auth';
 import { codexModelRoute } from '../codex-model-routing';
 import { codexChatSessionKey } from '../codex-session-identity';
 import { getUsageJournal, type ExternalUsageWatch } from './usage/UsageJournal';
@@ -1045,6 +1047,8 @@ export function createChatPromptRuntime(deps: ChatPromptRuntimeDependencies) {
             : approvalPolicy === 'none'
               ? 'never'
               : 'untrusted';
+        // The host's login, unable to refresh, so this container can't log the others out.
+        if (runtime === 'container') await ensureCodexContainerAuth(containerName);
         const forkThreadId = pendingChatForkSourceSessionId(chat, 'codex');
         const existingThreadId = forkThreadId ? '' : readBuiltinTranscriptSessionId(chat, 'codex');
         const stableChatId = String((chat as any)?.id ?? '').trim();
@@ -1152,6 +1156,8 @@ export function createChatPromptRuntime(deps: ChatPromptRuntimeDependencies) {
           ...managedEnvLines,
           ...managedChatMcpEnvLines,
           ...claudeSandboxEnvironmentLines(runtime),
+          // A copied login breaks once any copy refreshes it; the Hub's long-lived token doesn't.
+          ...(runtime === 'container' ? buildEnvExportLines(await claudeCodeContainerEnv()) : []),
           `mkdir -p ${bashQuote(cwd)} 2>/dev/null || true`,
           cdCommand,
           ...(forkMessageId

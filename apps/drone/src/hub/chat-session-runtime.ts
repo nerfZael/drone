@@ -1,3 +1,5 @@
+import { claudeCodeContainerEnv } from './hub-settings';
+import { ensureCodexContainerAuth } from './codex-container-auth';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -1806,12 +1808,18 @@ export function createChatSessionRuntime(dependencies: ChatSessionRuntimeDepende
   }) {
     const sessionName = hubChatSessionName(opts.chatName || 'default');
     const agentCmd = String(opts.command || '').trim() || resolveHubAgentCommand();
+    // Claude in a container uses the Hub's long-lived token when one is set: a login copied in
+    // through the base image breaks once any copy refreshes it.
+    const claudeEnv = /^(\S*\/)?claude(\s|$)/.test(agentCmd) ? await claudeCodeContainerEnv() : {};
+    // Codex uses the host's login, unable to refresh, so this container can't log the others out.
+    if (/^(\S*\/)?codex(\s|$)/.test(agentCmd)) await ensureCodexContainerAuth(opts.containerName);
+    const envVars = opts.envVars || Object.keys(claudeEnv).length > 0 ? { ...(opts.envVars ?? {}), ...claudeEnv } : null;
     return await ensureHubSessionRunning({
       containerName: opts.containerName,
       sessionName,
       command: agentCmd,
       cwd: String(opts.cwd ?? '').trim() || '/dvm-data',
-      envVars: opts.envVars ?? null,
+      envVars,
     });
   }
 

@@ -74,7 +74,7 @@ export function hubLog(level: 'info' | 'warn' | 'error', message: string, meta?:
 }
 
 export type LlmProviderId = 'openai' | 'gemini' | 'codex' | 'openrouter' | 'cerebras';
-export type StoredApiKeyProviderId = 'openai' | 'gemini' | 'openrouter' | 'cerebras' | 'groq' | 'exa' | 'ai-gateway';
+export type StoredApiKeyProviderId = 'openai' | 'gemini' | 'openrouter' | 'cerebras' | 'groq' | 'exa' | 'ai-gateway' | 'claude-code';
 export type ApiKeySettingsSource = 'settings' | 'environment' | 'codex-cli' | null;
 export type EffectiveProviderApiKeySettings = {
   apiKey: string | null;
@@ -227,7 +227,7 @@ export const VOICE_INPUT_CUSTOM_SILENCE_MILLIS_MAX = 10_000;
 export const VOICE_INPUT_LIVE_SILENCE_MILLIS_MIN = 500;
 export const VOICE_INPUT_LIVE_SILENCE_MILLIS_MAX = 30_000;
 export const LLM_PROVIDER_IDS = ['openai', 'gemini', 'codex', 'openrouter', 'cerebras'] as const satisfies readonly LlmProviderId[];
-export const STORED_API_KEY_PROVIDER_IDS = ['openai', 'gemini', 'openrouter', 'cerebras', 'groq', 'exa', 'ai-gateway'] as const satisfies readonly StoredApiKeyProviderId[];
+export const STORED_API_KEY_PROVIDER_IDS = ['openai', 'gemini', 'openrouter', 'cerebras', 'groq', 'exa', 'ai-gateway', 'claude-code'] as const satisfies readonly StoredApiKeyProviderId[];
 
 export const VOICE_INPUT_SILENCE_MILLIS_BY_PRESET: Record<
   Exclude<VoiceInputEndThoughtPreset, 'custom'>,
@@ -546,7 +546,7 @@ export function providerDisplayName(provider: LlmProviderId): string {
 
 async function getStoredProviderApiKey(provider: StoredApiKeyProviderId): Promise<{ apiKey: string; updatedAt: string | null } | null> {
   // These providers have no legacy registry entry to migrate.
-  const record = provider === 'cerebras' || provider === 'ai-gateway'
+  const record = provider === 'cerebras' || provider === 'ai-gateway' || provider === 'claude-code'
     ? (await getHubSettingsRepository()).get<{ apiKey: string }>(SETTING_KEYS.providerApiKey(provider))
     : await getCanonicalSetting<{ apiKey: string }>(SETTING_KEYS.providerApiKey(provider), (reg) => {
     const block = provider === 'openai'
@@ -691,6 +691,47 @@ async function refreshCodexCliAuthFile(authPath: string, parsed: any, refreshTok
   return { apiKey: refreshed.access, updatedAt };
 }
 
+/**
+ * Codex in containers: the host's login is the only copy allowed to refresh. A ChatGPT refresh token
+ * works once; when copies share it, the first to refresh logs out every other copy, the host's too.
+ * Containers get the host's file with the refresh token blanked, so they can't refresh, and the Hub
+ * keeps the host's login fresh well before Codex would refresh a copy (about 8 days).
+ */
+const CODEX_CONTAINER_REFRESH_AGE_MS = 6 * 24 * 60 * 60 * 1000;
+const CODEX_CONTAINER_MIN_ACCESS_MS = 2 * 24 * 60 * 60 * 1000;
+let codexFreshness: Promise<void> | null = null;
+
+async function ensureFreshCodexCliAuth(): Promise<void> {
+  const authPath = codexAuthFilePath();
+  const parsed = JSON.parse(await fs.readFile(authPath, 'utf8'));
+  const credentials = codexCredentialsFromAuthJson(parsed);
+  if (!credentials) return;
+  const lastRefresh = credentials.lastRefresh ? Date.parse(credentials.lastRefresh) : NaN;
+  const stale = !Number.isFinite(lastRefresh) || Date.now() - lastRefresh > CODEX_CONTAINER_REFRESH_AGE_MS;
+  const expiring = credentials.expires !== null && credentials.expires - Date.now() < CODEX_CONTAINER_MIN_ACCESS_MS;
+  if (stale || expiring) await refreshCodexCliAuthFile(authPath, parsed, credentials.refresh);
+}
+
+/** The host's Codex login for a container: fresh, with the refresh token blanked. Null without a login. */
+export async function codexAuthJsonForContainers(): Promise<string | null> {
+  if (!codexFreshness) {
+    codexFreshness = ensureFreshCodexCliAuth()
+      .catch(() => {})
+      .finally(() => {
+        codexFreshness = null;
+      });
+  }
+  await codexFreshness;
+  try {
+    const parsed = JSON.parse(await fs.readFile(codexAuthFilePath(), 'utf8'));
+    if (!codexCredentialsFromAuthJson(parsed)) return null;
+    // Codex needs the field present; an empty one can't refresh.
+    return JSON.stringify({ ...parsed, tokens: { ...parsed.tokens, refresh_token: '' } }, null, 2);
+  } catch {
+    return null;
+  }
+}
+
 async function resolveCodexCliAuthSettings(): Promise<EffectiveProviderApiKeySettings> {
   const authPath = codexAuthFilePath();
   try {
@@ -758,6 +799,24 @@ export async function resolveAiGatewayApiKeySettings(): Promise<EffectiveProvide
 
 export function aiGatewayKeySettingsResponse(settings: EffectiveProviderApiKeySettings) {
   return { hasKey: Boolean(settings.apiKey), source: settings.source, updatedAt: settings.updatedAt, keyHint: null };
+}
+
+/**
+ * A long-lived Claude Code token (from `claude setup-token`) for Claude in container drones. A login
+ * copied into containers through a base image breaks: each refresh replaces the refresh token, so
+ * the first copy to refresh logs every other copy out. This token never refreshes.
+ */
+export async function resolveClaudeCodeOAuthTokenSettings(): Promise<EffectiveProviderApiKeySettings> {
+  const stored = await getStoredProviderApiKey('claude-code');
+  if (stored) return { apiKey: stored.apiKey, source: 'settings', updatedAt: stored.updatedAt };
+  const token = normalizeApiKey(process.env.CLAUDE_CODE_OAUTH_TOKEN);
+  return { apiKey: token || null, source: token ? 'environment' : null, updatedAt: null };
+}
+
+/** Environment for Claude Code in a container: the token above, when one is set. */
+export async function claudeCodeContainerEnv(): Promise<Record<string, string>> {
+  const { apiKey } = await resolveClaudeCodeOAuthTokenSettings().catch(() => ({ apiKey: null }));
+  return apiKey ? { CLAUDE_CODE_OAUTH_TOKEN: apiKey } : {};
 }
 
 export async function resolveGroqApiKeySettings(): Promise<EffectiveProviderApiKeySettings> {

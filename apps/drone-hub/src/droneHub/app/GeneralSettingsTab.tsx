@@ -1,4 +1,5 @@
 import { AiGatewayKeySettings } from './AiGatewayKeySettings';
+import { ClaudeCodeTokenSettings } from './ClaudeCodeTokenSettings';
 import { CerebrasKeySettings } from './CerebrasKeySettings';
 import React from 'react';
 import { UiButton, UiMenuSelect, UiSegmentedControl, UiSlider, UiSwitch } from '../../ui/components';
@@ -579,6 +580,7 @@ export function GeneralSettingsTab({
 
         <CerebrasKeySettings />
         <AiGatewayKeySettings />
+        <ClaudeCodeTokenSettings />
 
         <ApiKeySettingsCard
           title="OpenRouter API key"

@@ -154,6 +154,11 @@ export async function dvmLs(): Promise<string[]> {
   return await dvm.listContainerNames({ all: true });
 }
 
+/** Containers that are running now. */
+export async function dvmLsRunning(): Promise<string[]> {
+  return await dvm.listContainerNames({ all: false });
+}
+
 export async function dvmExec(
   container: string,
   cmd: string,

@@ -93,6 +93,7 @@ import {
   dvmCopyToContainer,
   dvmExec,
   dvmLs,
+  dvmLsRunning,
   dvmPorts,
   dvmRepoHeadSha,
   dvmRepoExport,
@@ -406,6 +407,7 @@ import { ChannelService } from './channels/channel-service';
 import { registerChannelRoutes } from './channels/channel-routes';
 import { registerChangeRequestFeature } from './change-requests/register-change-request-feature';
 import { registerChangeRequestAgentFeature } from './change-requests/agents/register-change-request-agent-feature';
+import { sweepCodexContainerAuth } from './codex-container-auth';
 import {
   CHANGE_REQUEST_AGENT_REPLY_EVENTS,
   CHANGE_REQUEST_AGENT_REPLY_INTENT,
@@ -1663,6 +1665,8 @@ async function importBundleHeadToDroneRef(opts: {
 
 const NON_REPO_HOME_CWD = '/dvm-data/home';
 const CONTAINER_MANAGED_HOME_DIR = '/root';
+/** After start-up settles: when running containers get the Codex login without its refresh token. */
+const CODEX_AUTH_SWEEP_DELAY_MS = 30_000;
 
 function containerManagedHomeDir(drone: any): string {
   void drone;
@@ -6196,6 +6200,15 @@ async function startDroneHubApiServerWithLifecycle(
     log: hubLog,
   });
   registerBackgroundResource('change request agents', changeRequestAgentFeature.stop);
+  // Containers made before Codex logins were copied without their refresh token still hold one.
+  const codexAuthSweep = setTimeout(() => {
+    void sweepCodexContainerAuth(dvmLsRunning).catch((error: unknown) => {
+      hubLog('warn', 'codex container login sweep failed', {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    });
+  }, CODEX_AUTH_SWEEP_DELAY_MS);
+  codexAuthSweep.unref?.();
   registerChatReadRoutes(
     apiRouter,
     new ChatReadService(readChatSnapshot, (droneId, chatName) =>
