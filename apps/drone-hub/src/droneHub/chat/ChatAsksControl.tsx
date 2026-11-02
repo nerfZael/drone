@@ -11,6 +11,7 @@ import {
   type ChatAsk,
   type ChatAsksState,
 } from './chat-asks';
+import { formatClockTime, formatShortDate } from '../app/date-format';
 
 type Filter = 'all' | AskKind;
 const FILTERS: Array<{ id: Filter; label: string }> = [
@@ -36,10 +37,10 @@ function statusTone(ask: ChatAsk): string {
 function formatTime(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  const time = date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const time = formatClockTime(date);
   return date.toDateString() === new Date().toDateString()
     ? time
-    : `${date.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`;
+    : `${formatShortDate(date)}, ${time}`;
 }
 
 /** The nearest rendered copy of a chat message: the chat window holding this panel comes first. */

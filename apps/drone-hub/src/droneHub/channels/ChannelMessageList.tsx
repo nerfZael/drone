@@ -4,6 +4,7 @@ import { MarkdownMessage } from '../chat/MarkdownMessage';
 import { ChatMessageCopyAction } from '../chat/ChatMessageCopyAction';
 import { UiSpinner } from '../../ui/components';
 import type { ChannelAuthor, ChannelMember, ChannelMessage } from './channels-api';
+import { formatClockTime, formatLongDay } from '../app/date-format';
 import { authorDisplay, avatarInitial, avatarTone, groupChannelMessages, plainPreview } from './channel-presentation';
 import { IconReply } from './channel-icons';
 
@@ -33,7 +34,7 @@ export function ChannelAvatar({ author, size = 'large' }: { author: ChannelAutho
 }
 
 function clockTime(at: string): string {
-  return new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return formatClockTime(at);
 }
 
 function dayLabel(at: string): string {
@@ -42,7 +43,7 @@ function dayLabel(at: string): string {
   const yesterday = new Date(Date.now() - 86_400_000);
   if (date.toDateString() === today.toDateString()) return 'Today';
   if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
-  return date.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: date.getFullYear() === today.getFullYear() ? undefined : 'numeric' });
+  return formatLongDay(date, today);
 }
 
 function AuthorName({ author, onOpenChat }: { author: ChannelAuthor; onOpenChat: (droneId: string, chatName: string) => void }) {
@@ -98,7 +99,7 @@ type Props = {
  * The channel's messages, newest at the bottom. Follows new messages while scrolled to the
  * end and keeps the reading position when older messages load above.
  */
-export function ChannelMessageList({
+export const ChannelMessageList = React.memo(function ChannelMessageList({
   channelName,
   messages,
   members,
@@ -276,5 +277,5 @@ export function ChannelMessageList({
       })}
     </div>
   );
-}
+});
 

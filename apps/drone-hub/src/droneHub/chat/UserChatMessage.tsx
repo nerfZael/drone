@@ -4,6 +4,7 @@ import { ChatMessageBody, type ChatMessageImage } from './ChatMessageBody';
 import { ChatMessageCopyAction } from './ChatMessageCopyAction';
 import { ChatMessageFrame } from './ChatMessageFrame';
 import type { MarkdownFileReference, MarkdownTextMentionLink } from './MarkdownMessage';
+import { formatClockTime } from '../app/date-format';
 
 export type UserChatMessageFollowUp = {
   key: string;
@@ -16,9 +17,7 @@ export type UserChatMessageFollowUp = {
 };
 
 function messageClockTime(at: string | undefined): string {
-  const date = new Date(String(at ?? ''));
-  if (!Number.isFinite(date.getTime())) return '';
-  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return formatClockTime(at);
 }
 
 export function UserChatMessage({

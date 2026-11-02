@@ -290,7 +290,7 @@ function ChannelView({
     channel.lastSeq > channel.userLastReadSeq ? channel.userLastReadSeq + 1 : null,
   );
   const beingRead = useBeingRead(rootRef);
-  const members = detail.data?.members ?? [];
+  const members = detail.data?.members ?? NO_MEMBERS;
 
   // Older pages count only while they still meet the newest page; a burst of more new messages
   // than one page would leave a gap, so the list then starts again from the newest page.
@@ -371,6 +371,25 @@ function ChannelView({
       busyChatIds={busyChatIds}
     />
   );
+  // Stable props, so the message list (memoized) does not re-render with every parent render,
+  // which re-rendered every message's timestamp on each chat switch.
+  const handleLoadOlder = React.useCallback(() => void loadOlder(), [loadOlder]);
+  const openChatRef = React.useRef(onOpenChat);
+  openChatRef.current = onOpenChat;
+  const stableOpenChat = React.useCallback<typeof onOpenChat>((...args) => openChatRef.current(...args), []);
+  const emptyState = React.useMemo(() => (
+      <div className="px-4 pt-8">
+        <div className="flex h-12 w-12 items-center justify-center rounded-[12px] bg-[var(--accent-subtle)] text-[var(--accent)]">
+          <IconHash className="h-6 w-6" />
+        </div>
+        <div className="mt-3 text-[20px] font-[var(--weight-semibold)] text-[var(--fg-strong)]">Welcome to #{channel.name}</div>
+        <p className="mt-1 max-w-[34rem] text-12 leading-relaxed text-[var(--muted)]">
+          {members.length
+            ? 'Member chats can read and post here through the DroneHub MCP server. @mention a chat to wake it; replying to its message works too.'
+            : 'Add agent chats from the members panel, then @mention them to get their attention. They read and post here through the DroneHub MCP server.'}
+        </p>
+      </div>
+  ), [channel.name, members.length]);
   const loadError = detail.error ?? latest.error;
   return (
     // The composer takes the chat shortcuts (Q records, S sends) anywhere in the channel.
@@ -420,23 +439,11 @@ function ChannelView({
             members={members}
             hasMore={hasMore}
             loadingOlder={loadingOlder}
-            onLoadOlder={() => void loadOlder()}
+            onLoadOlder={handleLoadOlder}
             firstUnreadSeq={firstUnreadSeq}
             onReply={setReplyTo}
-            onOpenChat={onOpenChat}
-            emptyState={
-              <div className="px-4 pt-8">
-                <div className="flex h-12 w-12 items-center justify-center rounded-[12px] bg-[var(--accent-subtle)] text-[var(--accent)]">
-                  <IconHash className="h-6 w-6" />
-                </div>
-                <div className="mt-3 text-[20px] font-[var(--weight-semibold)] text-[var(--fg-strong)]">Welcome to #{channel.name}</div>
-                <p className="mt-1 max-w-[34rem] text-12 leading-relaxed text-[var(--muted)]">
-                  {members.length
-                    ? 'Member chats can read and post here through the DroneHub MCP server. @mention a chat to wake it; replying to its message works too.'
-                    : 'Add agent chats from the members panel, then @mention them to get their attention. They read and post here through the DroneHub MCP server.'}
-                </p>
-              </div>
-            }
+            onOpenChat={stableOpenChat}
+            emptyState={emptyState}
           />
         )}
         <ChannelComposer
@@ -470,6 +477,8 @@ function ChannelView({
  * Channels: chat rooms shared by the user and agent chats from any drone. The window
  * belongs to the Hub, not a drone, so switching drones leaves it as it is.
  */
+const NO_MEMBERS: never[] = [];
+
 export function ChannelsDock({ droneById, onOpenChat }: Props) {
   const rootRef = React.useRef<HTMLDivElement>(null);
   const width = useElementWidth(rootRef);
