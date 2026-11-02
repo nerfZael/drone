@@ -1,6 +1,6 @@
 import React from 'react';
 import { createPortal } from 'react-dom';
-import ReactMarkdown, { defaultUrlTransform } from 'react-markdown';
+import Markdown, { defaultUrlTransform } from 'react-markdown';
 import remarkBreaks from 'remark-breaks';
 import remarkGfm from 'remark-gfm';
 import { rehypeStatusIcons } from './status-icons.js';
@@ -1192,7 +1192,7 @@ function StableMarkdownImage({ node: _node, src, alt, ...props }: React.Componen
 // renderer in it module-stable so a timer or data poll cannot replace unchanged
 // Markdown DOM nodes and destroy the user's browser text selection.
 const STABLE_MARKDOWN_COMPONENTS: NonNullable<
-  React.ComponentProps<typeof ReactMarkdown>['components']
+  React.ComponentProps<typeof Markdown>['components']
 > = {
   p: StableMarkdownParagraph,
   li: StableMarkdownListItem,
@@ -1214,6 +1214,41 @@ const STABLE_MARKDOWN_COMPONENTS: NonNullable<
 
 const MARKDOWN_REMARK_PLUGINS = [remarkGfm, remarkBreaks];
 const MARKDOWN_REHYPE_PLUGINS = [rehypeStatusIcons];
+
+/**
+ * Parsed messages, kept across mounts. Parsing is most of the cost of opening a chat (a long
+ * transcript re-parses every message each time it is shown), and the element tree depends only on
+ * the text and the URL transform: the components are stable and everything else comes from context.
+ */
+const PARSED_MARKDOWN_CACHE = new Map<string, React.ReactElement>();
+const PARSED_MARKDOWN_CACHE_MAX_CHARS = 8_000_000;
+let parsedMarkdownCacheChars = 0;
+
+function parsedMarkdown(text: string, linkAware: boolean): React.ReactElement {
+  const key = `${linkAware ? '1' : '0'}${text}`;
+  const cached = PARSED_MARKDOWN_CACHE.get(key);
+  if (cached) {
+    // Most recently used last, so the oldest goes first.
+    PARSED_MARKDOWN_CACHE.delete(key);
+    PARSED_MARKDOWN_CACHE.set(key, cached);
+    return cached;
+  }
+  const element = Markdown({
+    remarkPlugins: MARKDOWN_REMARK_PLUGINS,
+    rehypePlugins: MARKDOWN_REHYPE_PLUGINS,
+    components: STABLE_MARKDOWN_COMPONENTS,
+    urlTransform: linkAware ? markdownUrlTransform : defaultUrlTransform,
+    children: text,
+  });
+  PARSED_MARKDOWN_CACHE.set(key, element);
+  parsedMarkdownCacheChars += key.length;
+  for (const oldest of PARSED_MARKDOWN_CACHE.keys()) {
+    if (parsedMarkdownCacheChars <= PARSED_MARKDOWN_CACHE_MAX_CHARS || PARSED_MARKDOWN_CACHE.size <= 1) break;
+    PARSED_MARKDOWN_CACHE.delete(oldest);
+    parsedMarkdownCacheChars -= oldest.length;
+  }
+  return element;
+}
 
 export function MarkdownMessage({
   text,
@@ -1254,6 +1289,8 @@ export function MarkdownMessage({
     [onOpenLink, preferOpenLinkBeforeModifiedClick],
   );
   const normalizedText = React.useMemo(() => normalizeLooseNestedBullets(text), [text]);
+  const linkAware = Boolean(onOpenFileReference || onOpenLink);
+  const parsedContent = React.useMemo(() => parsedMarkdown(normalizedText, linkAware), [linkAware, normalizedText]);
   const preparedTextMentionLinks = React.useMemo(() => prepareTextMentionLinks(textMentionLinks), [textMentionLinks]);
   const renderMentionChildren = React.useCallback(
     (children: React.ReactNode) => renderTextMentionChildren(children, preparedTextMentionLinks, onOpenTextMention),
@@ -1329,14 +1366,7 @@ export function MarkdownMessage({
     <>
       <div className={`dh-markdown ${className ?? ''}`}>
         <MarkdownCodeRenderContext.Provider value={codeRenderContext}>
-          <ReactMarkdown
-            remarkPlugins={MARKDOWN_REMARK_PLUGINS}
-            rehypePlugins={MARKDOWN_REHYPE_PLUGINS}
-            components={STABLE_MARKDOWN_COMPONENTS}
-            urlTransform={onOpenFileReference || onOpenLink ? markdownUrlTransform : defaultUrlTransform}
-          >
-            {normalizedText}
-          </ReactMarkdown>
+          {parsedContent}
         </MarkdownCodeRenderContext.Provider>
       </div>
       {expandedTable ? (

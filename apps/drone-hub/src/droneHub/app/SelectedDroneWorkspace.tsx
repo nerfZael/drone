@@ -463,6 +463,8 @@ type SelectedDroneWorkspaceProps = {
   loadingSession: boolean;
   sessionError: string | null;
   loadingTranscript: boolean;
+  /** A cached transcript is shown while its current turn and queue are still being fetched. */
+  refreshingTranscript?: boolean;
   transcriptError: string | null;
   chatInfoError: string | null;
   loadingChatInfo: boolean;
@@ -612,6 +614,7 @@ export function SelectedDroneWorkspace({
   loadingSession,
   sessionError,
   loadingTranscript,
+  refreshingTranscript = false,
   transcriptError,
   chatInfoError,
   loadingChatInfo,
@@ -1737,6 +1740,14 @@ export function SelectedDroneWorkspace({
         });
       }
     }
+  }
+  if (refreshingTranscript) {
+    externalTranscriptItems.push({
+      key: 'chat-refreshing',
+      kind: 'status',
+      latestActivityEligible: false,
+      content: <ChatRefreshingRow />,
+    });
   }
   const lastTimelineGroup = externalTimelineGroups[externalTimelineGroups.length - 1];
   const nextActionsAnchor =
@@ -2989,5 +3000,28 @@ export function SelectedDroneWorkspace({
         )}
       />
     </>
+  );
+}
+
+/**
+ * Shown under a transcript from the last visit while the chat's current turn and queued messages
+ * are still being fetched, so they do not appear out of nowhere. It fades in only after a moment:
+ * a quick refresh never shows it.
+ */
+function ChatRefreshingRow() {
+  return (
+    <div
+      role="status"
+      data-chat-refreshing="true"
+      className="flex items-center gap-2 px-1 py-1 text-11 text-[var(--muted)] opacity-0 animate-[fade-in_200ms_ease-out_300ms_forwards]"
+    >
+      {/* Spin the HTML wrapper, not the svg: an animated svg cannot run on the compositor. */}
+      <span className="inline-flex h-3 w-3 animate-[spin_1.6s_linear_infinite] text-[var(--info)]" aria-hidden="true">
+        <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+          <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+        </svg>
+      </span>
+      Loading the latest messages…
+    </div>
   );
 }

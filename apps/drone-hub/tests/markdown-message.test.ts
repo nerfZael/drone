@@ -33,13 +33,25 @@ describe('MarkdownMessage', () => {
       'utf8',
     );
 
-    expect(markdownSource).toContain('components={STABLE_MARKDOWN_COMPONENTS}');
+    expect(markdownSource).toContain('components: STABLE_MARKDOWN_COMPONENTS');
     expect(markdownSource).not.toContain('components={{');
     expect(outlineSource).toContain('components={HEADING_MARKDOWN_COMPONENTS}');
     expect(outlineSource).not.toContain('components={{');
     expect(editorSource).toContain('const monacoOptions = React.useMemo');
     expect(editorSource).toContain('options={monacoOptions}');
     expect(editorSource).toContain('onChange={handleEditorChange}');
+  });
+
+  test('a message parsed once renders the same from the cache, link handling included', () => {
+    const text = `# Title\n\nSee [the docs](https://example.com) and \`src/app.ts\`.\n\n| a | b |\n|---|---|\n| 1 | 2 |`;
+    const plain = renderMarkdown(text);
+    expect(renderMarkdown(text)).toBe(plain);
+    // Link-aware rendering is cached apart from plain rendering.
+    const linkAware = renderMarkdown(text, { onOpenLink: () => true });
+    expect(renderMarkdown(text, { onOpenLink: () => true })).toBe(linkAware);
+    expect(renderMarkdown(text)).toBe(plain);
+    expect(plain).toContain('<h1');
+    expect(plain).toContain('<table');
   });
 
   test('renders GFM lists and tables', () => {

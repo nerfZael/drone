@@ -247,6 +247,8 @@ export function useChatRuntimeOrchestration({
   const [stopResponseError, setStopResponseError] = React.useState<string | null>(null);
   const [cliTypingChatKey, setCliTypingChatKey] = React.useState<string | null>(null);
   const [pendingRespForChat, setPendingRespForChat] = React.useState<PendingPromptResponseForChat | null>(null);
+  /** The chat whose state was fetched since it was opened; until then a cached view may be behind. */
+  const [refreshedChatKey, setRefreshedChatKey] = React.useState<string | null>(null);
   const cliTypingTimerRef = React.useRef<any>(null);
   const sessionOffsetRef = React.useRef<number | null>(null);
   const screenLoadedRef = React.useRef(false);
@@ -629,7 +631,9 @@ export function useChatRuntimeOrchestration({
   }, [pendingResp, selectedChatCacheKey]);
 
   const pendingPrompts: PendingPrompt[] = React.useMemo(() => {
-    const cachedPending = readFreshChatRuntimeCache(selectedChatCacheKey)?.pending;
+    // Shown from the same snapshot as the cached transcript: a transcript from the last visit with
+    // its current turn and queue missing until the refresh lands made them pop in seconds later.
+    const cachedPending = readChatRuntimeSnapshot(selectedChatCacheKey)?.pending;
     const server =
       pendingRespForChat?.key === selectedChatCacheKey
         ? pendingRespForChat.pending
@@ -969,6 +973,7 @@ export function useChatRuntimeOrchestration({
         });
         if (!mounted) return;
         stateEtag = data.etag;
+        setRefreshedChatKey(selectedChatCacheKey);
         if (data.notModified) {
           setTranscriptError(null);
           consecutiveTransientFailures = 0;
@@ -1010,6 +1015,7 @@ export function useChatRuntimeOrchestration({
         if (!chatConfigResolved) onChatInfoRejectedFromStateRef.current(e);
         if (isNotFoundError(e)) {
           stateEtag = null;
+          setRefreshedChatKey(selectedChatCacheKey);
           // Treat 404 as "no transcript yet" to avoid a scary error state for brand new chats.
           const currentChatInfo =
             selectedChatInfoRef.current.key === selectedChatCacheKey
@@ -1315,6 +1321,12 @@ export function useChatRuntimeOrchestration({
     chatUiMode,
     loadingSession: selectedLoadingSession,
     loadingTranscript: selectedLoadingTranscript,
+    // A cached transcript is on screen but its current turn and queue are still being checked.
+    refreshingTranscript:
+      chatUiMode === 'transcript' &&
+      selectedTranscripts !== null &&
+      !selectedTranscriptError &&
+      refreshedChatKey !== selectedChatCacheKey,
     promptError,
     requestCancelPendingPrompt,
     requestResolvePendingPromptInterruption,
