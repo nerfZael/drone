@@ -314,7 +314,7 @@ describe('desktop sidebar drone presentation', () => {
     expect(html).toContain('text-[var(--yellow)]');
   });
 
-  test('uses operation-specific progress indicators for trash and delete', () => {
+  test('shows trash and delete progress as a plain blue spinner', () => {
     const trashHtml = renderToStaticMarkup(
       createElement(SidebarItemStateIndicator, { state: 'trashing' }),
     );
@@ -322,18 +322,15 @@ describe('desktop sidebar drone presentation', () => {
       createElement(SidebarItemStateIndicator, { state: 'deleting' }),
     );
 
-    expect(trashHtml).toContain('data-sidebar-operation-indicator="trashing"');
-    expect(trashHtml).toContain('text-[var(--info)]');
-    expect(trashHtml).toContain('data-sidebar-operation-spinner="true"');
-    expect(trashHtml).toContain('h-[6px] w-[6px]');
-    expect(trashHtml).toContain('M6 1.25v5');
-    expect(deleteHtml).toContain('data-sidebar-operation-indicator="deleting"');
-    expect(deleteHtml).toContain('text-[var(--red)]');
-    expect(deleteHtml).toContain('data-sidebar-operation-spinner="true"');
-    expect(deleteHtml).toContain('h-[6px] w-[6px]');
-    expect(deleteHtml).toContain('M2.25 3.25h7.5');
-    expect(trashHtml).toContain('M21 12a9 9 0 1 1-6.219-8.56');
-    expect(deleteHtml).toContain('M21 12a9 9 0 1 1-6.219-8.56');
+    for (const [html, operation] of [[trashHtml, 'trashing'], [deleteHtml, 'deleting']] as const) {
+      expect(html).toContain(`data-sidebar-operation-indicator="${operation}"`);
+      expect(html).toContain('text-[var(--info)]');
+      expect(html).toContain('data-sidebar-operation-spinner="true"');
+      expect(html).toContain('M21 12a9 9 0 1 1-6.219-8.56');
+      // No icon drawn inside the ring: at this size it read as overlapping the spinner.
+      expect(html).not.toContain('h-[6px] w-[6px]');
+      expect(html).not.toContain('text-[var(--red)]');
+    }
   });
 
   test('shows the delete indicator on drone rows with multiple chats', () => {

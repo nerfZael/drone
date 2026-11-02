@@ -259,49 +259,22 @@ export function SidebarMutedStatusIndicator({ className = 'h-3 w-3' }: { classNa
   );
 }
 
+/**
+ * Deleting and trashing show a plain blue spinner. An icon drawn inside the ring
+ * crowded it at this size and read as overlapping it.
+ */
 export function SidebarTrashStatusIndicator() {
   return (
-    <span
-      data-sidebar-operation-indicator="trashing"
-      className="relative block h-3 w-3 text-[var(--info)]"
-      aria-hidden="true"
-    >
+    <span data-sidebar-operation-indicator="trashing" className="relative block h-3 w-3 text-[var(--info)]" aria-hidden="true">
       <SidebarOperationSpinnerRing />
-      <svg
-        className="absolute left-1/2 top-1/2 h-[6px] w-[6px] -translate-x-1/2 -translate-y-1/2"
-        viewBox="0 0 12 12"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path d="M1.5 4.5h9v6h-9z" />
-        <path d="M6 1.25v5M3.9 4.25 6 6.35l2.1-2.1" />
-      </svg>
     </span>
   );
 }
 
 export function SidebarDeletingStatusIndicator() {
   return (
-    <span
-      data-sidebar-operation-indicator="deleting"
-      className="relative block h-3 w-3 text-[var(--info)]"
-      aria-hidden="true"
-    >
+    <span data-sidebar-operation-indicator="deleting" className="relative block h-3 w-3 text-[var(--info)]" aria-hidden="true">
       <SidebarOperationSpinnerRing />
-      <svg
-        className="absolute left-1/2 top-1/2 h-[6px] w-[6px] -translate-x-1/2 -translate-y-1/2 text-[var(--red)]"
-        viewBox="0 0 12 12"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path d="M2.25 3.25h7.5M4.25 3.25V1.75h3.5v1.5M3.15 3.25l.5 7h4.7l.5-7M5 5.25v3M7 5.25v3" />
-      </svg>
     </span>
   );
 }

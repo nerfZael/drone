@@ -1,5 +1,5 @@
 import { deletableChatNames as planChatDeletion } from '@drone/hub-model/sidebar';
-import { useChatDeleting } from './chat-deletion-store';
+import { useChatDeleting, useChatDeletionStore } from './chat-deletion-store';
 import { DetachedChatIndicator, detachChatMenuItems } from './DetachedChatIndicator';
 import React from 'react';
 import { SIDEBAR_CHAT_GROUP_REQUEST_EVENT } from './sidebar-group-draft-events';
@@ -8,6 +8,7 @@ import { isUngroupedGroupName } from '../../domain';
 import {
   DroneCard,
   SidebarApprovalStatusIndicator,
+  SidebarDeletingStatusIndicator,
   SidebarItemStateIndicator,
   SidebarMutedStatusIndicator,
   SidebarWorkingStatusIndicator,
@@ -609,11 +610,11 @@ type GroupedSidebarChatRowProps = {
   depth?: number;
 };
 
-/** Trailing spinner on a chat row while the chat is being deleted, from any surface. */
-function SidebarChatDeletingIndicator({ chatName }: { chatName: string }) {
+/** The blue deleting spinner, in a row's status spot or after a group's name. */
+function SidebarDeletingSpinner({ label }: { label: string }) {
   return (
-    <span className="flex flex-shrink-0 items-center text-[var(--red)]" role="status" aria-label={`Deleting ${chatName}`} title="Deleting…">
-      <IconSpinner className="opacity-90" />
+    <span className="inline-flex h-3 w-3 flex-shrink-0 items-center justify-center" role="status" aria-label={label} title="Deleting…">
+      <SidebarDeletingStatusIndicator />
     </span>
   );
 }
@@ -664,7 +665,7 @@ const GroupedSidebarChatRowDnd = React.memo(function GroupedSidebarChatRowDnd({ 
     y: number;
   } | null>(null);
   const chatNodeId = createCanvasChatNodeId(drone.id, chatName);
-  const deleting = useChatDeleting(drone.id, chatName);
+  const deleting = useChatDeleting(drone.id, chatName) || Boolean(deletingChats[`${drone.id}:${chatName}`]);
   const locallyRequiredApproval = useChatApprovalRequired(chatNodeId);
   const approvalRequired =
     droneChatRequiresApproval(drone, chatName) || locallyRequiredApproval;
@@ -859,7 +860,9 @@ const GroupedSidebarChatRowDnd = React.memo(function GroupedSidebarChatRowDnd({ 
             role="img"
             aria-label={chatStateLabel}
           >
-            {muted ? (
+            {deleting ? (
+              <SidebarDeletingSpinner label={`Deleting ${chatName}`} />
+            ) : muted ? (
               <SidebarMutedStatusIndicator />
             ) : (
               <SidebarItemStateIndicator
@@ -872,7 +875,6 @@ const GroupedSidebarChatRowDnd = React.memo(function GroupedSidebarChatRowDnd({ 
           </span>
           <span className={`${sidebarChatLabelClass} ${deleting ? 'opacity-45' : ''}`}>{chatName}</span>
           <DetachedChatIndicator droneId={drone.id} chatName={chatName} />
-          {deleting ? <SidebarChatDeletingIndicator chatName={chatName} /> : null}
           {draft ? (
             <span className="flex-shrink-0 rounded border border-[var(--accent-muted)] px-1 py-0.5 text-8 font-[var(--weight-semibold)] uppercase tracking-wide text-[var(--accent)]">
               Draft
@@ -991,10 +993,12 @@ const GroupedSidebarChatRowStatic = React.memo(function GroupedSidebarChatRowSta
     shouldSuppressClick,
     effectiveMutedDroneIdSet,
     effectiveMutedChatIdSet,
+    deletingChats,
   } = useGroupedSidebarTreeContext();
   const densityClasses = sidebarDensityClasses(sidebarDensityMode);
   const chatNodeId = createCanvasChatNodeId(drone.id, chatName);
-  const deleting = useChatDeleting(drone.id, chatName);
+  // In a batch, chats still waiting their turn spin too.
+  const deleting = useChatDeleting(drone.id, chatName) || Boolean(deletingChats[`${drone.id}:${chatName}`]);
   const locallyRequiredApproval = useChatApprovalRequired(chatNodeId);
   const approvalRequired =
     droneChatRequiresApproval(drone, chatName) || locallyRequiredApproval;
@@ -1035,7 +1039,9 @@ const GroupedSidebarChatRowStatic = React.memo(function GroupedSidebarChatRowSta
             role="img"
             aria-label={chatStateLabel}
           >
-            {muted ? (
+            {deleting ? (
+              <SidebarDeletingSpinner label={`Deleting ${chatName}`} />
+            ) : muted ? (
               <SidebarMutedStatusIndicator />
             ) : (
               <SidebarItemStateIndicator
@@ -1048,7 +1054,6 @@ const GroupedSidebarChatRowStatic = React.memo(function GroupedSidebarChatRowSta
           </span>
           <span className={`${sidebarChatLabelClass} ${deleting ? 'opacity-45' : ''}`}>{chatName}</span>
           <DetachedChatIndicator droneId={drone.id} chatName={chatName} />
-          {deleting ? <SidebarChatDeletingIndicator chatName={chatName} /> : null}
         </button>
       </div>
     </div>
@@ -1164,6 +1169,10 @@ const GroupedSidebarChatFolderRow = React.memo(function GroupedSidebarChatFolder
   const deletableChatNames = planChatDeletion(drone.chats ?? ['default'], sidebarChatTreeChatNamesInGroup(tree, node.id));
   const deletingGroupChats = deletableChatNames.some((chatName) =>
     Boolean(deletingChats[`${drone.id}:${chatName}`]));
+  // Chats deleted from anywhere (the canvas too) count, not only a delete started here.
+  const storeDeletingGroupChats = useChatDeletionStore((state) => sidebarChatTreeChatNamesInGroup(tree, node.id)
+    .some((chatName) => Boolean(state.deletingByNodeId[createCanvasChatNodeId(drone.id, chatName)])));
+  const groupChatsDeleting = deletingGroupChats || storeDeletingGroupChats;
   const directlyMuted = mutedChatIdSet.has(node.id);
   const muted = effectiveMutedChatGroupIdSet.has(node.id);
   const dropPlacement =
@@ -1323,7 +1332,9 @@ const GroupedSidebarChatFolderRow = React.memo(function GroupedSidebarChatFolder
               className={`flex-shrink-0 ${densityClasses.folderChevron}`}
             />
             <span className={`${sidebarFolderLabelClass} ${densityClasses.folderLabel}`}>{node.label}</span>
-            {muted ? (
+            {groupChatsDeleting ? (
+              <SidebarDeletingSpinner label={`Deleting chats in ${node.label}`} />
+            ) : muted ? (
               <SidebarMutedStatusIndicator />
             ) : collapsed ? (
               <SidebarGroupStateCounts summary={stateSummary} />
@@ -1990,6 +2001,7 @@ function GroupedSidebarFolderRow({ node }: { node: SidebarTreeFolderNode }) {
     sidebarDensityMode,
     collapsedGroups,
     sidebarDndEnabled,
+    deleteOperationModeById,
     deletingGroups,
     renamingGroups,
     hiddenSidebarGroupTokenSet,
@@ -2054,6 +2066,9 @@ function GroupedSidebarFolderRow({ node }: { node: SidebarTreeFolderNode }) {
       : node.path.slice('repo:'.length)
     : folderPath;
   const folderDroneIds = React.useMemo(() => collectSidebarTreeDroneIds(nodeTree, node.id), [node.id, nodeTree]);
+  // The group itself, or drones in it, being deleted.
+  const groupDeleting = Boolean(deletingGroups[mutationKey]) || folderDroneIds.some((droneId) =>
+    Boolean(deleteOperationModeById[droneId]) || droneActionState(droneOperations, droneId).deleting);
   const stateSummary = React.useMemo<SidebarGroupStateSummary>(() => {
     const summary: SidebarGroupStateSummary = { approval: 0, unread: 0, working: 0 };
     if (muted) return summary;
@@ -2449,7 +2464,9 @@ function GroupedSidebarFolderRow({ node }: { node: SidebarTreeFolderNode }) {
                 >
                   {node.label}
                 </span>
-                {muted ? <SidebarMutedStatusIndicator /> : collapsed ? <SidebarGroupStateCounts summary={stateSummary} /> : null}
+                {groupDeleting ? (
+                  <SidebarDeletingSpinner label={`Deleting ${node.label}`} />
+                ) : muted ? <SidebarMutedStatusIndicator /> : collapsed ? <SidebarGroupStateCounts summary={stateSummary} /> : null}
               </div>
             </button>
           )}

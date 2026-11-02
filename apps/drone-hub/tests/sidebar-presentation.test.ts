@@ -354,9 +354,10 @@ describe('sidebar presentation', () => {
       new URL('../src/droneHub/app/GroupedSidebarTree.tsx', import.meta.url),
       'utf8',
     );
-    // Both the draggable and the static row read the shared deletion state.
-    expect(groupedTreeSource.split('const deleting = useChatDeleting(drone.id, chatName);')).toHaveLength(3);
-    expect(groupedTreeSource.split('{deleting ? <SidebarChatDeletingIndicator chatName={chatName} /> : null}')).toHaveLength(3);
+    // Both the draggable and the static row read the shared deletion state (and a batch's queue),
+    // and show the blue spinner in their status spot.
+    expect(groupedTreeSource.split('const deleting = useChatDeleting(drone.id, chatName) || Boolean(deletingChats[`${drone.id}:${chatName}`]);')).toHaveLength(3);
+    expect(groupedTreeSource.split('<SidebarDeletingSpinner label={`Deleting ${chatName}`} />')).toHaveLength(3);
     expect(groupedTreeSource.split('aria-busy={deleting || undefined}')).toHaveLength(3);
   });
 
@@ -465,8 +466,10 @@ describe('sidebar presentation', () => {
     const countsSource = groupedTreeSource.slice(countsStart, countsEnd);
 
     expect(groupedTreeSource).toContain(
-      '{muted ? <SidebarMutedStatusIndicator /> : collapsed ? <SidebarGroupStateCounts summary={stateSummary} /> : null}',
+      ') : muted ? <SidebarMutedStatusIndicator /> : collapsed ? <SidebarGroupStateCounts summary={stateSummary} /> : null}',
     );
+    // A group whose drones (or itself) are being deleted shows the deleting spinner instead.
+    expect(groupedTreeSource).toContain('<SidebarDeletingSpinner label={`Deleting ${node.label}`} />');
     expect(groupedTreeSource).toContain(
       'collectSidebarTreeDroneIds(nodeTree, node.id)',
     );
