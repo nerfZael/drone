@@ -2842,6 +2842,7 @@ export function SelectedDroneWorkspace({
                       />
                     }
                     items={externalTranscriptItems}
+                    windowKey={composerChatViewKey}
                   />
                 ) : (
                   <div
