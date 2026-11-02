@@ -57,23 +57,27 @@ export function useDroneMutationActions({
     dronesRef.current = drones;
   }, [drones]);
 
+  // `transition`: the ref changes now; the shown state follows as a low-priority render, so a batch
+  // of deletes finishing one after another does not re-render the whole sidebar urgently each time.
   const beginDroneOperation = React.useCallback(
-    (droneId: string, operation: DroneOperationKind): boolean => {
+    (droneId: string, operation: DroneOperationKind, transition = false): boolean => {
       const next = claimDroneOperation(droneOperationsRef.current, droneId, operation);
       if (!next) return false;
       droneOperationsRef.current = next;
-      setDroneOperations(next);
+      if (transition) React.startTransition(() => setDroneOperations(droneOperationsRef.current));
+      else setDroneOperations(next);
       return true;
     },
     [],
   );
 
   const finishDroneOperation = React.useCallback(
-    (droneId: string, operation: DroneOperationKind): void => {
+    (droneId: string, operation: DroneOperationKind, transition = false): void => {
       const next = releaseDroneOperation(droneOperationsRef.current, droneId, operation);
       if (next === droneOperationsRef.current) return;
       droneOperationsRef.current = next;
-      setDroneOperations(next);
+      if (transition) React.startTransition(() => setDroneOperations(droneOperationsRef.current));
+      else setDroneOperations(next);
     },
     [],
   );
@@ -175,7 +179,7 @@ export function useDroneMutationActions({
   );
 
   const deleteDrone = React.useCallback(
-    async (droneIdRaw: string, opts?: { confirmed?: boolean; showAlert?: boolean }): Promise<boolean> => {
+    async (droneIdRaw: string, opts?: { confirmed?: boolean; showAlert?: boolean; batched?: boolean }): Promise<boolean> => {
       const droneId = String(droneIdRaw ?? '').trim();
       if (!droneId) return false;
       const droneName = String(drones.find((d) => d.id === droneId)?.name ?? '').trim() || droneId;
@@ -209,7 +213,7 @@ export function useDroneMutationActions({
       }
       if (
         optimisticallyDeletedDrones[droneId] ||
-        !beginDroneOperation(droneId, 'delete')
+        !beginDroneOperation(droneId, 'delete', opts?.batched === true)
       ) {
         return false;
       }
@@ -219,7 +223,8 @@ export function useDroneMutationActions({
         } else {
           await requestJson(`/api/drones/${encodeURIComponent(droneId)}`, { method: 'DELETE' });
         }
-        setOptimisticallyDeletedDrones((prev) => ({ ...prev, [droneId]: true }));
+        if (opts?.batched) React.startTransition(() => setOptimisticallyDeletedDrones((prev) => ({ ...prev, [droneId]: true })));
+        else setOptimisticallyDeletedDrones((prev) => ({ ...prev, [droneId]: true }));
         // Keep canvas consistent with sidebar deletion/trash actions.
         const canvasState = useDroneCanvasStore.getState();
         const canvasNodeIds = Object.keys(canvasState.nodesByDroneId ?? {});
@@ -248,7 +253,7 @@ export function useDroneMutationActions({
         }
         return false;
       } finally {
-        finishDroneOperation(droneId, 'delete');
+        finishDroneOperation(droneId, 'delete', opts?.batched === true);
       }
     },
     [

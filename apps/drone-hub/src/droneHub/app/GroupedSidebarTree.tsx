@@ -1055,6 +1055,9 @@ const GroupedSidebarChatRowStatic = React.memo(function GroupedSidebarChatRowSta
   );
 });
 
+/** Chat deletes sent to the Hub at once when several chats are deleted together. */
+const CHAT_DELETE_CONCURRENCY = 4;
+
 const GroupedSidebarChatRow = React.memo(function GroupedSidebarChatRow(props: GroupedSidebarChatRowProps) {
   const { sidebarDndEnabled, actionsEnabled = true } = useGroupedSidebarTreeContext();
   return sidebarDndEnabled || actionsEnabled
@@ -1654,7 +1657,7 @@ const GroupedSidebarDroneRow = React.memo(function GroupedSidebarDroneRow({ node
             operationLabel={
               actionState.startingContainer
                 ? 'Starting'
-                : actionState.deleting
+                : actionState.deleting || deleteOperationModeById[drone.id]
                 ? ((deleteOperationModeById[drone.id] ?? deleteMode) === 'trash' ? 'Trashing' : 'Deleting')
                 : undefined
             }
@@ -2790,6 +2793,59 @@ export function GroupedSidebarTree(props: GroupedSidebarTreeProps) {
     [deletingChats, mutedChatIdSet, onDeleteDroneChat, onMoveSidebar],
   );
 
+  /**
+   * Deletes several chats of one drone that were confirmed together: every row shows its spinner at
+   * once, the Hub gets a few deletes at a time instead of one after another, and the sidebar layout
+   * is updated once at the end. Returns the sidebar node ids of the chats that were deleted.
+   */
+  const deleteChatBatch = React.useCallback(async (droneId: string, names: string[]): Promise<Set<string>> => {
+    const keys = names.map((chatName) => `${droneId}:${chatName}`).filter((key) => !deletingChats[key]);
+    const pending = names.filter((chatName) => keys.includes(`${droneId}:${chatName}`));
+    setDeletingChats((prev) => ({ ...prev, ...Object.fromEntries(keys.map((key) => [key, true])) }));
+    const deleted: string[] = [];
+    const errors: string[] = [];
+    let next = 0;
+    const worker = async () => {
+      while (next < pending.length) {
+        const chatName = pending[next++]!;
+        try {
+          const result = await onDeleteDroneChat(droneId, chatName, { confirmed: true });
+          if (result.ok) deleted.push(chatName);
+          else if (result.error) errors.push(`${chatName}: ${result.error}`);
+        } catch (error) {
+          errors.push(`${chatName}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+    };
+    try {
+      await Promise.all(Array.from({ length: Math.min(CHAT_DELETE_CONCURRENCY, pending.length) }, worker));
+    } finally {
+      setDeletingChats((prev) => {
+        const nextState = { ...prev };
+        for (const key of keys) delete nextState[key];
+        return nextState;
+      });
+    }
+    const deletedNodeIds = deleted.map((chatName) => sidebarChatNodeId(droneId, chatName));
+    if (deletedNodeIds.length > 0) {
+      await onMoveSidebar({ kind: 'chat-tree-remove', droneId, nodeIds: deletedNodeIds });
+      for (const chatName of deleted) {
+        const targetId = sidebarChatSidebarNodeId(droneId, chatName);
+        if (mutedChatIdSet.has(targetId)) {
+          await onMoveSidebar({ kind: 'set-muted', targetKind: 'chat', targetId, muted: false });
+        }
+      }
+    }
+    if (errors.length > 0) {
+      const shown = errors.slice(0, 4).join('\n');
+      await alertDialog({
+        title: errors.length === 1 ? 'Could not delete a chat' : `Could not delete ${errors.length} chats`,
+        message: errors.length > 4 ? `${shown}\n…and ${errors.length - 4} more` : shown,
+      });
+    }
+    return new Set(deletedNodeIds);
+  }, [deletingChats, mutedChatIdSet, onDeleteDroneChat, onMoveSidebar]);
+
   const deleteSelectedChats = React.useCallback(async (droneId: string, fallbackChatName: string) => {
     const fallbackNodeId = sidebarChatNodeId(droneId, fallbackChatName);
     const selectedNames = selectedChatNodeIdSet.has(fallbackNodeId) ? flattenedChatNodeIds(droneId)
@@ -2815,14 +2871,9 @@ export function GroupedSidebarTree(props: GroupedSidebarTreeProps) {
       sideChatCount: sideChatDescendantNames(drone?.sideChats, names).length,
     }));
     if (!confirmed) return;
-    const deletedIds = new Set<string>();
-    for (const chatName of names) {
-      if (await handleDeleteChat(droneId, chatName, { confirmed: true })) {
-        deletedIds.add(sidebarChatNodeId(droneId, chatName));
-      }
-    }
+    const deletedIds = await deleteChatBatch(droneId, names);
     setSelectedChatNodeIds((current) => current.filter((id) => !deletedIds.has(id)));
-  }, [chatTreeByDrone, confirmDelete, droneById, flattenedChatNodeIds, handleDeleteChat, props.deleteMode, props.uiDroneName, selectedChatNodeIdSet]);
+  }, [chatTreeByDrone, confirmDelete, deleteChatBatch, droneById, flattenedChatNodeIds, handleDeleteChat, props.deleteMode, props.uiDroneName, selectedChatNodeIdSet]);
 
   const deleteChatsInGroup = React.useCallback(async (droneId: string, path: string) => {
     const tree = chatTreeByDrone[droneId];
@@ -2842,14 +2893,9 @@ export function GroupedSidebarTree(props: GroupedSidebarTreeProps) {
       sideChatCount: sideChatDescendantNames(droneById[droneId]?.sideChats, names).length,
     }));
     if (!confirmed) return;
-    const deletedIds = new Set<string>();
-    for (const chatName of names) {
-      if (await handleDeleteChat(droneId, chatName, { confirmed: true })) {
-        deletedIds.add(sidebarChatNodeId(droneId, chatName));
-      }
-    }
+    const deletedIds = await deleteChatBatch(droneId, names);
     setSelectedChatNodeIds((current) => current.filter((id) => !deletedIds.has(id)));
-  }, [chatTreeByDrone, confirmDelete, droneById, handleDeleteChat, props.deleteMode, props.uiDroneName]);
+  }, [chatTreeByDrone, confirmDelete, deleteChatBatch, droneById, props.deleteMode, props.uiDroneName]);
 
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

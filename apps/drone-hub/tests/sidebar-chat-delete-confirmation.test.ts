@@ -97,7 +97,13 @@ describe('sidebar chat delete confirmation', () => {
       treeSource.indexOf('React.useEffect(() => {', treeSource.indexOf('const deleteSelectedChats')),
     );
     expect(bulkDeleteFlow).toContain('await confirmDelete(');
-    expect(bulkDeleteFlow).toContain('{ confirmed: true }');
+    // Confirmed once; the chats then go through the batch helper, which never asks again.
+    expect(bulkDeleteFlow).toContain('await deleteChatBatch(droneId, names)');
+    const batchFlow = treeSource.slice(
+      treeSource.indexOf('const deleteChatBatch'),
+      treeSource.indexOf('const deleteSelectedChats'),
+    );
+    expect(batchFlow).toContain('{ confirmed: true }');
     expect(bulkDeleteFlow).not.toContain('window.confirm');
 
     const modelSource = readFileSync(

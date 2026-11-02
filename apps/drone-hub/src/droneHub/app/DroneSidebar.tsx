@@ -1383,6 +1383,8 @@ export function DroneSidebar({
   const {
     optimisticSidebarGroups,
     optimisticSidebarDronesFilteredByRepo,
+    pendingRepoGroupCreates,
+    prunePendingRepoGroupCreates,
     runOptimisticCreateGroup,
     runOptimisticCreateGroupAndMove,
     runOptimisticRenameGroup,
@@ -1419,18 +1421,28 @@ export function DroneSidebar({
           return group.items.some((drone) => !String(drone.repoPath ?? '').trim());
         })
         .map((group) => group.group);
-      return {
+      const paths: Record<string, string[]> = {
         ...canonicalRepoScopedGroupPathsByRepoGroup,
         [repoGroupId]: activeGroupPaths,
       };
+      // Groups just created in a repository show at once, before the registry lists them.
+      for (const pending of pendingRepoGroupCreates) {
+        const listed = paths[pending.repoGroupPath] ?? [];
+        if (!listed.includes(pending.group)) paths[pending.repoGroupPath] = [...listed, pending.group];
+      }
+      return paths;
     },
     [
       activeRepoPath,
       canonicalGroupIndex.idsByPathByRepoGroup,
       canonicalRepoScopedGroupPathsByRepoGroup,
       optimisticSidebarGroups,
+      pendingRepoGroupCreates,
     ],
   );
+  React.useEffect(() => {
+    prunePendingRepoGroupCreates(canonicalRepoScopedGroupPathsByRepoGroup);
+  }, [canonicalRepoScopedGroupPathsByRepoGroup, prunePendingRepoGroupCreates]);
   const activeChatName = String(selectedChat ?? '').trim() || 'default';
   const pinnedDensityClasses = sidebarDensityClasses(sidebarDensityMode);
   const visibleDraftSidebarPlaceholder = React.useMemo(() => {
@@ -3045,7 +3057,7 @@ export function DroneSidebar({
                               operationLabel={
                                 actionState.startingContainer
                                   ? 'Starting'
-                                  : actionState.deleting
+                                  : actionState.deleting || deleteOperationModeById[droneId]
                                   ? ((deleteOperationModeById[droneId] ?? deleteMode) === 'trash' ? 'Trashing' : 'Deleting')
                                   : undefined
                               }

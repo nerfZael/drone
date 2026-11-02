@@ -71,6 +71,7 @@ import {
   markChatsDeleted,
   pruneDeletedChats,
   unmarkChatsDeleted,
+  useChatDeletionStore,
 } from './droneHub/app/chat-deletion-store';
 import {
   pruneOptimisticChatRenames,
@@ -663,14 +664,26 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     );
     return () => window.clearTimeout(timeoutId);
   }, [optimisticallyRenamedDrones]);
+  // A deleted chat leaves the sidebar as soon as the Hub confirms, not when the next summary
+  // stops listing it (until then its row shows the deleting spinner).
+  const deletedChatAtByNodeId = useChatDeletionStore((state) => state.deletedAtByNodeId);
+  const deletedChatNamesByDrone = React.useMemo(() => {
+    const byDrone: Record<string, string[]> = {};
+    for (const nodeId of Object.keys(deletedChatAtByNodeId)) {
+      const ref = parseCanvasChatNodeId(nodeId);
+      if (ref) (byDrone[ref.droneId] ??= []).push(ref.chatName);
+    }
+    return byDrone;
+  }, [deletedChatAtByNodeId]);
   const sidebarDisplayDrones = React.useMemo(
     () =>
       drones.map((drone) => {
         const optimisticName = String(optimisticallyRenamedDrones[drone.id] ?? '').trim();
         const optimisticChatNames = optimisticDraftChatNamesByDrone[drone.id] ?? [];
-        const hiddenChatNameSet = new Set(
-          optimisticallyHiddenDraftChatNamesByDrone[drone.id] ?? [],
-        );
+        const hiddenChatNameSet = new Set([
+          ...(optimisticallyHiddenDraftChatNamesByDrone[drone.id] ?? []),
+          ...(deletedChatNamesByDrone[drone.id] ?? []),
+        ]);
         if (!optimisticName && optimisticChatNames.length === 0 && hiddenChatNameSet.size === 0) {
           return drone;
         }
@@ -694,6 +707,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
         };
       }),
     [
+      deletedChatNamesByDrone,
       drones,
       optimisticDraftChatNamesByDrone,
       optimisticallyHiddenDraftChatNamesByDrone,
@@ -1429,13 +1443,14 @@ export function useDroneHubAppModel(): DroneHubAppModel {
   const deleteDrone = React.useCallback(
     async (
       droneIdRaw: string,
-      opts?: { confirmed?: boolean; showAlert?: boolean },
+      opts?: { confirmed?: boolean; showAlert?: boolean; batched?: boolean },
     ): Promise<boolean> => {
       const droneId = String(droneIdRaw ?? '').trim();
       if (!droneId) return false;
       const deleted = await deleteDroneBase(droneId, opts);
       if (!deleted) return false;
-      removeDeletedDronesFromClientState([droneId]);
+      // A batch cleans up once, for all of its drones, when it is done.
+      if (!opts?.batched) removeDeletedDronesFromClientState([droneId]);
       return true;
     },
     [deleteDroneBase, removeDeletedDronesFromClientState],
@@ -1543,7 +1558,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
           const row = targets[index]!;
           let deleted = false;
           try {
-            deleted = await deleteDrone(row.id, { confirmed: true, showAlert: false });
+            deleted = await deleteDrone(row.id, { confirmed: true, showAlert: false, batched: targets.length > 1 });
           } catch (error) {
             console.error('[DroneHub] confirmed drone delete failed unexpectedly', {
               id: row.id,
@@ -1560,6 +1575,9 @@ export function useDroneHubAppModel(): DroneHubAppModel {
         await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
       } finally {
         clearDroneDeleteOperations(targetIds);
+        if (targets.length > 1) {
+          removeDeletedDronesFromClientState(results.filter((result) => result?.deleted).map((result) => result.row.id));
+        }
       }
       const completedResults = results.filter(
         (result): result is { row: DroneDeleteConfirmModalDrone; deleted: boolean } =>
@@ -1597,6 +1615,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
       deleteActionSettingsState.deleteSettings?.deleteAction.mode,
       deleteDrone,
       markDroneDeleteOperations,
+      removeDeletedDronesFromClientState,
       setDroneDeleteConfirm,
       showShortcutToast,
     ],

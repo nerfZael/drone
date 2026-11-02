@@ -1,4 +1,5 @@
 import React from 'react';
+import { alertDialog } from '../../ui/AppConfirmDialog';
 import { isUngroupedGroupName } from '../../domain';
 import type { DroneSummary } from '../types';
 import {
@@ -300,17 +301,18 @@ export function useSidebarInteractions({
       return;
     }
 
-    setFolderEditor((prev: FolderEditorState | null) => (prev ? { ...prev, pending: true, error: null } : prev));
     if (draft.mode === 'create') {
+      // The group shows (and the editor closes) at once; the Hub catches up behind it, and a
+      // failed create takes the group away again and says why.
       const repoPath = sidebarRepoPathFromGroupPath(draft.repoGroupPath);
-      const result = await runOptimisticCreateGroup(nextPath, {
+      void runOptimisticCreateGroup(nextPath, {
         placement: 'start',
         ...(repoPath != null ? { repoPath } : {}),
+      }).then((result) => {
+        if (!result.ok) {
+          void alertDialog({ title: 'Could not create the group', message: result.error || 'Create folder failed.' });
+        }
       });
-      if (!result.ok) {
-        setFolderEditor((prev: FolderEditorState | null) => (prev ? { ...prev, pending: false, error: result.error || 'Create folder failed.' } : prev));
-        return;
-      }
       const repoGroupPath = draft.repoGroupPath;
       setSidebarNodeOrderByParent((prev) =>
         placeCreatedSidebarFolderBeforeNode(
@@ -331,6 +333,7 @@ export function useSidebarInteractions({
       return;
     }
 
+    setFolderEditor((prev: FolderEditorState | null) => (prev ? { ...prev, pending: true, error: null } : prev));
     try {
       const repoPath = sidebarRepoPathFromGroupPath(draft.repoGroupPath);
       const ok = await runOptimisticRenameGroup(

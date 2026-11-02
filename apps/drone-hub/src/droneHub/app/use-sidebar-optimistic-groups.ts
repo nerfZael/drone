@@ -41,6 +41,9 @@ type OptimisticReparentOptions = {
 
 type MaybePromise<T> = T | Promise<T>;
 
+export type PendingRepoGroupCreate = { id: string; repoGroupPath: string; group: string; at: number };
+const PENDING_REPO_GROUP_CREATE_MAX_MS = 60_000;
+
 type UseSidebarOptimisticGroupsArgs = {
   isRepoGroupingMode: boolean;
   sidebarGroups: SidebarGroup[];
@@ -84,6 +87,8 @@ export function useSidebarOptimisticGroups({
   onSidebarMutationError,
 }: UseSidebarOptimisticGroupsArgs) {
   const [pendingSidebarOps, setPendingSidebarOps] = React.useState<SidebarOptimisticOp[]>([]);
+  /** Groups created inside a repository, shown until the registry lists them (repository view). */
+  const [pendingRepoGroupCreates, setPendingRepoGroupCreates] = React.useState<PendingRepoGroupCreate[]>([]);
   const optimisticSidebarOpIdRef = React.useRef(0);
 
   const createOptimisticSidebarOpId = React.useCallback(() => {
@@ -105,6 +110,14 @@ export function useSidebarOptimisticGroups({
       const placement = opts?.placement ?? 'start';
       const repoScoped = hasSidebarRepoPathScope(opts);
       const opId = repoScoped ? null : createOptimisticSidebarOpId();
+      const repoCreateId = repoScoped ? createOptimisticSidebarOpId() : null;
+      if (repoCreateId) {
+        const repoPath = String(opts?.repoPath ?? '').trim();
+        setPendingRepoGroupCreates((prev) => [
+          ...prev,
+          { id: repoCreateId, repoGroupPath: repoPath ? `repo:${repoPath}` : 'repo:ungrouped', group, at: Date.now() },
+        ]);
+      }
       if (opId) {
         setSidebarGroupOrder((prev) =>
           insertSidebarGroupOrderToken(prev, sidebarGroups, { group, kind: 'group' }, placement),
@@ -122,6 +135,9 @@ export function useSidebarOptimisticGroups({
       if (!result.ok && opId) {
         setPendingSidebarOps((prev) => prev.filter((op) => op.id !== opId));
         setSidebarGroupOrder((prev) => removeSidebarGroupOrderToken(prev, { group, kind: 'group' }));
+      }
+      if (!result.ok && repoCreateId) {
+        setPendingRepoGroupCreates((prev) => prev.filter((pending) => pending.id !== repoCreateId));
       }
       return result;
     },
@@ -294,16 +310,28 @@ export function useSidebarOptimisticGroups({
     [createOptimisticSidebarOpId, onCreateGroupAndMove, setSidebarGroupOrder, sidebarCommandQueue, sidebarGroups],
   );
 
+  // In the repository view groups belong to a repository, so only moves of drones apply there
+  // (a group rename or create op names a group without its repository).
+  const pendingDroneOps = React.useMemo(
+    () => pendingSidebarOps.filter((op) => op.kind === 'move_drones' || op.kind === 'reparent_drones'),
+    [pendingSidebarOps],
+  );
   const optimisticSidebarDronesFilteredByRepo = React.useMemo(
     () =>
       isRepoGroupingMode
-        ? sidebarDronesFilteredByRepo
+        ? applySidebarOptimisticOpsToDrones(sidebarDronesFilteredByRepo, pendingDroneOps)
         : applySidebarOptimisticOpsToDrones(sidebarDronesFilteredByRepo, pendingSidebarOps),
-    [isRepoGroupingMode, pendingSidebarOps, sidebarDronesFilteredByRepo],
+    [isRepoGroupingMode, pendingDroneOps, pendingSidebarOps, sidebarDronesFilteredByRepo],
   );
 
   const optimisticSidebarGroups = React.useMemo(() => {
-    if (isRepoGroupingMode) return sidebarGroups;
+    if (isRepoGroupingMode) {
+      if (pendingDroneOps.length === 0) return sidebarGroups;
+      return sidebarGroups.map((group) => {
+        const items = applySidebarOptimisticOpsToDrones(group.items, pendingDroneOps);
+        return items === group.items ? group : { ...group, items };
+      });
+    }
     const pendingDeletedGroupNames = Object.entries(deletingGroups)
       .filter(([, deleting]) => deleting)
       .map(([group]) => group);
@@ -321,13 +349,31 @@ export function useSidebarOptimisticGroups({
     deletingGroups,
     isRepoGroupingMode,
     optimisticSidebarDronesFilteredByRepo,
+    pendingDroneOps,
     pendingSidebarOps,
     sidebarGroups,
   ]);
 
+  /** Drops repository group creates the registry lists now, and ones it never listed after a minute. */
+  const prunePendingRepoGroupCreates = React.useCallback(
+    (listedPathsByRepoGroup: Record<string, readonly string[]>) => {
+      setPendingRepoGroupCreates((prev) => {
+        if (prev.length === 0) return prev;
+        const now = Date.now();
+        const next = prev.filter((pending) =>
+          now - pending.at < PENDING_REPO_GROUP_CREATE_MAX_MS &&
+          !(listedPathsByRepoGroup[pending.repoGroupPath] ?? []).includes(pending.group));
+        return next.length === prev.length ? prev : next;
+      });
+    },
+    [],
+  );
+
   return {
     optimisticSidebarGroups,
     optimisticSidebarDronesFilteredByRepo,
+    pendingRepoGroupCreates,
+    prunePendingRepoGroupCreates,
     runOptimisticCreateGroup,
     runOptimisticCreateGroupAndMove,
     runOptimisticRenameGroup,
