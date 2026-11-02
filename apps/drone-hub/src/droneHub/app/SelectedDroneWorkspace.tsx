@@ -102,6 +102,7 @@ import {
   genericChatComposerAvailable,
   shouldBlockChatContentForConfig,
   shouldShowDroneStartupFailureEmptyState,
+  useChatViewKey,
 } from './chat-selection-model';
 import type { RepoOpErrorMeta } from './helpers';
 import type { DroneDeleteMode } from './settings-types';
@@ -1143,6 +1144,8 @@ export function SelectedDroneWorkspace({
     () => chatInputDraftKeyForDroneChat(currentDrone.id, activeChatName),
     [activeChatName, currentDrone.id],
   );
+  // Stays the same while the chat is renamed, so the composer is not mounted again (focus, caret, pasted references).
+  const composerChatViewKey = useChatViewKey(currentDrone.id, selectedChat);
   const rollbackDockerSnapshot = React.useCallback(
     async (item: TranscriptItem): Promise<void> => {
       const promptId = String(item?.id ?? '').trim();
@@ -2747,7 +2750,7 @@ export function SelectedDroneWorkspace({
                   </div>
                 ) : blockChatContentForConfig ? (
                   <ChatSurfaceLoadingView
-                    resetKey={`${selectedDroneIdentity}:${selectedChat ?? ''}:loading`}
+                    resetKey={`${selectedDroneIdentity}:${composerChatViewKey}:loading`}
                     draftPersistenceKey={chatDraftKey}
                     droneName={currentDrone.name}
                     focusTargetId="primary-chat"
@@ -2918,7 +2921,7 @@ export function SelectedDroneWorkspace({
 
               {genericChatActive ? (
                 <ChatSurfaceComposer
-                  resetKey={`${selectedDroneIdentity}:${selectedChat ?? ''}`}
+                  resetKey={`${selectedDroneIdentity}:${composerChatViewKey}`}
                   draftPersistenceKey={chatDraftKey}
                   droneName={currentDrone.name}
                   sendLabel={activeChatName}

@@ -208,9 +208,18 @@ import { useCanvasWheelZoom } from './use-canvas-wheel-zoom';
 import { CanvasEmptyState } from './CanvasEmptyState';
 import { CanvasEdgePanControls, CanvasEdgePanOverlay } from './CanvasEdgePan';
 import { DOUBLE_MIDDLE_CLICK_MS, isEdgePanLockedEvent, useCanvasEdgePanLock } from './use-canvas-edge-pan-lock';
+import { currentChatName } from '../app/chat-identity';
 import { closeCanvasChatPanel, leaveCanvasFullView, showCanvasChatPanel, toggleCanvasFullView, useCanvasFullViewStore } from './canvas-full-view';
 
 const DROP_STACK_SPACING_Y_PX = 48;
+
+/** The node id a chat card has now, when the chat was renamed since `nodeId` was made; null otherwise. */
+function renamedChatNodeId(nodeId: string): string | null {
+  const ref = nodeId ? parseCanvasChatNodeId(nodeId) : null;
+  if (!ref) return null;
+  const name = currentChatName(ref.droneId, ref.chatName);
+  return name === ref.chatName ? null : createCanvasChatNodeId(ref.droneId, name);
+}
 const DRAG_MOVE_THRESHOLD_PX = 3;
 const MIN_DRAFT_SPAWN_COUNT = 1;
 const MAX_DRAFT_SPAWN_COUNT = 24;
@@ -1664,9 +1673,17 @@ export function DroneCanvasDock({
       if (node && node.label === member.chatName && Math.abs(node.x - x) < 0.05 && Math.abs(node.y - y) < 0.05) continue;
       updates.push({ droneId: member.nodeId, label: member.chatName, x, y });
     }
-    if (updates.length > 0) upsertNodes(updates);
     const stale = Object.keys(view.nodesByDroneId).filter((nodeId) => !organizedLayout.positions[nodeId]);
-    if (stale.length > 0) removeNodes(stale);
+    // A renamed chat keeps its card (and its selection) under the new name, rather than a new card replacing it.
+    const gone: string[] = [];
+    for (const nodeId of stale) {
+      const renamedId = renamedChatNodeId(nodeId);
+      if (renamedId && organizedLayout.positions[renamedId] && !view.nodesByDroneId[renamedId]) {
+        replaceNodeId(nodeId, renamedId, parseCanvasChatNodeId(renamedId)?.chatName ?? null);
+      } else gone.push(nodeId);
+    }
+    if (updates.length > 0) upsertNodes(updates);
+    if (gone.length > 0) removeNodes(gone);
     const { panX, panY, scale } = organizedLayout.view;
     if (view.panX !== panX || view.panY !== panY || view.scale !== scale) setViewport(panX, panY, scale);
     // Members follow the layout input; the layout is what changes.
@@ -2392,6 +2409,11 @@ export function DroneCanvasDock({
       return;
     }
     if (lastSyncedSidebarSelectionRef.current === sidebarId) return;
+    // The open chat was renamed, not changed: whatever is selected on the board stays (renames already moved it).
+    if (renamedChatNodeId(lastSyncedSidebarSelectionRef.current) === sidebarId) {
+      lastSyncedSidebarSelectionRef.current = sidebarId;
+      return;
+    }
     if (!nodeMetaById[sidebarId]) return;
     lastSyncedSidebarSelectionRef.current = sidebarId;
     if (selectedDroneIds.length === 1 && selectedDroneIds[0] === sidebarId) return;

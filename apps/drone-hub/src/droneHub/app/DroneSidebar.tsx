@@ -103,7 +103,7 @@ import {
   useDroneHubActiveDrag,
 } from './drone-hub-dnd';
 import type { SidebarGroup } from './use-sidebar-view-model';
-import type { DroneSelectionClickOptions } from './drone-selection-helpers';
+import { isModifierRowClick, type DroneSelectionClickOptions } from './drone-selection-helpers';
 import { sidebarInlineSectionKey, type SidebarInlineSectionKind } from './sidebar-inline-sections';
 import { useSidebarOptimisticGroups } from './use-sidebar-optimistic-groups';
 import type {
@@ -507,7 +507,7 @@ function ReadOnlySidebarGroups({
                               ...rowOpts,
                               orderedDroneIds: visibleDroneOrder,
                             });
-                            onToggleDroneSection(droneId, 'chats');
+                            if (!isModifierRowClick(rowOpts)) onToggleDroneSection(droneId, 'chats');
                             return;
                           }
                           if (droneId)
@@ -762,7 +762,7 @@ function StaticReadOnlySidebarTree({
             if (hasChatSection) {
               onSelectDroneContainer(drone.id);
               onSelectDroneCard(drone.id, { ...rowOpts, orderedDroneIds: visibleDroneOrder });
-              onToggleDroneSection(drone.id, 'chats');
+              if (!isModifierRowClick(rowOpts)) onToggleDroneSection(drone.id, 'chats');
               return;
             }
             onSelectDroneCard(drone.id, { ...rowOpts, orderedDroneIds: visibleDroneOrder });
@@ -1622,6 +1622,11 @@ export function DroneSidebar({
   });
   const handleGroupedSelectFolderWithDrones = React.useCallback(
     (path: string, opts?: SidebarFolderSelectionOptions) => {
+      if (!opts?.selectDrones) {
+        // A plain click selects (and folds) the group only; the open drone and chat stay.
+        handleGroupedSelectFolder(path, opts?.folderNodeId);
+        return;
+      }
       const folderDroneIds = collectSidebarFolderDroneIds(
         staticReadOnlyNodeTree,
         path,
@@ -2055,7 +2060,7 @@ export function DroneSidebar({
     (drone: DroneSummary, opts?: DroneSelectionClickOptions) => {
       handleGroupedSelectDroneContainer(drone.id);
       selectPinnedDroneCard(drone, opts);
-      toggleDroneSection(drone.id, 'chats');
+      if (!isModifierRowClick(opts)) toggleDroneSection(drone.id, 'chats');
     },
     [handleGroupedSelectDroneContainer, selectPinnedDroneCard, toggleDroneSection],
   );

@@ -621,8 +621,10 @@ export function useDroneHubAppModel(): DroneHubAppModel {
   React.useEffect(() => {
     if (selectedChat !== storedSelectedChat) setSelectedChat(selectedChat);
   }, [selectedChat, setSelectedChat, storedSelectedChat]);
-  React.useEffect(() => {
+  React.useLayoutEffect(() => {
     // Renamed anywhere (another device, an agent): what this client keeps under the old name follows.
+    // A layout effect, so it lands before the panes' own effects see the new chat list (the canvas would
+    // otherwise drop the old card, and its selection, before the rename reaches it).
     for (const batch of takeSeenChatRenames()) moveRenamedChatsClientState(batch);
   }, [drones]);
   React.useEffect(() => {

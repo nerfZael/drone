@@ -7,6 +7,11 @@ export type DroneSelectionClickOptions = {
   orderedDroneIds?: string[];
 };
 
+/** Ctrl/Cmd/Shift clicks change the multi-selection only; they never expand or collapse a row. */
+export function isModifierRowClick(opts?: Pick<DroneSelectionClickOptions, 'toggle' | 'range'>): boolean {
+  return Boolean(opts?.toggle || opts?.range);
+}
+
 function uniqueOrderedDroneIds(ids: string[]): string[] {
   return Array.from(new Set(ids.map((item) => String(item ?? '').trim()).filter(Boolean)));
 }

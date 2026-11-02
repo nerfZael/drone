@@ -1,4 +1,4 @@
-import { getCanvasBoardActions, isSharedBoardKey, useDroneCanvasStore } from '../canvas/use-drone-canvas-store';
+import { getCanvasBoardActions, isSharedBoardKey, organizedBoardKey, useDroneCanvasStore } from '../canvas/use-drone-canvas-store';
 import { renameChatInFolds } from '../canvas/organized-board-folds';
 import { createCanvasChatNodeId } from './app-config';
 import { useDesktopChatRequests } from './desktop-chat-requests';
@@ -19,6 +19,10 @@ export function moveChatBoardPlaces(droneId: string, oldName: string, newName: s
   if (!oldNodeId || !newNodeId || oldNodeId === newNodeId) return;
   getCanvasBoardActions(null).replaceNodeId(oldNodeId, newNodeId, newName);
   getCanvasBoardActions(droneId).replaceNodeId(oldNodeId, newNodeId, newName);
+  // The organized board recomputes positions, but what is selected on it must follow the chat too.
+  if (useDroneCanvasStore.getState().droneBoards[organizedBoardKey(droneId)]) {
+    getCanvasBoardActions(organizedBoardKey(droneId)).replaceNodeId(oldNodeId, newNodeId, newName);
+  }
   // Topics and groups can show any drone's chats; their items on the Hub follow the chat by its ID.
   for (const [key, board] of Object.entries(useDroneCanvasStore.getState().droneBoards)) {
     if (isSharedBoardKey(key) && board.nodesByDroneId[oldNodeId]) getCanvasBoardActions(key).replaceNodeId(oldNodeId, newNodeId, newName);

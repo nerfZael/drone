@@ -107,3 +107,11 @@ describe('sidebar folder drone selection', () => {
     ).toEqual(['outside', 'three', 'four']);
   });
 });
+
+test('modifier clicks on a drone row only change the selection', async () => {
+  const { isModifierRowClick } = await import('../src/droneHub/app/drone-selection-helpers');
+  expect(isModifierRowClick({ toggle: true })).toBe(true);
+  expect(isModifierRowClick({ range: true })).toBe(true);
+  expect(isModifierRowClick({})).toBe(false);
+  expect(isModifierRowClick(undefined)).toBe(false);
+});

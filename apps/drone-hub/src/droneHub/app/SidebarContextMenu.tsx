@@ -93,6 +93,10 @@ export function SidebarContextMenu({
       className={`fixed z-[200] min-w-56 max-w-[calc(100vw-0.75rem)] ${contextMenuPanelBaseClass}`}
       style={position}
       onContextMenu={(event) => event.preventDefault()}
+      // Rendered in a portal but still a React child of the row it belongs to: a click on an item
+      // must not also reach that row as a click (which would select it and fold it open or shut).
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
     >
       {items.map((item, index) => (
         <React.Fragment key={item.id}>

@@ -135,3 +135,18 @@ test('an ID kept for a create that never happened does not hide the chat that la
   publishChatIds([{ id: 'drone', chatIds: { Plan: 'chat-1' } }]);
   expect(newChatId('drone', 'Untitled 2')).not.toBe(abandoned);
 });
+
+test('chat configuration loaded before a rename still belongs to the renamed chat', async () => {
+  const { chatInfoForSelection } = await import('../src/droneHub/app/chat-selection-model');
+  publishChatIds([{ id: 'drone', chatIds: { 'Untitled 2': 'chat-1', Notes: 'chat-2' } }]);
+  const key = chatSelectionKey('drone', 'Untitled 2');
+  const info = { chat: 'Untitled 2', agent: { kind: 'builtin', id: 'codex' } } as never;
+  publishChatIds([{ id: 'drone', chatIds: { 'Fix login page': 'chat-1', Notes: 'chat-2' } }]);
+
+  const renamed = chatInfoForSelection(info, key, 'drone', 'Fix login page');
+  expect(renamed?.chat).toBe('Fix login page');
+  // The same object each time, so views reading it do not take it for new configuration.
+  expect(chatInfoForSelection(info, key, 'drone', 'Fix login page')).toBe(renamed!);
+  // Another chat's configuration is never taken for it.
+  expect(chatInfoForSelection(info, chatSelectionKey('drone', 'Notes'), 'drone', 'Notes')).toBeNull();
+});

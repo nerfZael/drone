@@ -31,7 +31,7 @@ import { IconChevron, IconColumns, IconCopy, IconFolderGit, IconFolderOutline, I
 import { useChatClipboardStore } from './chat-clipboard-store';
 import { openChatWorkspaces } from './chat-workspaces-store';
 import { isSidebarGroupCollapsed } from './is-sidebar-group-collapsed';
-import type { DroneSelectionClickOptions } from './drone-selection-helpers';
+import { isModifierRowClick, type DroneSelectionClickOptions } from './drone-selection-helpers';
 import { sidebarInlineSectionKey, type SidebarInlineSectionKind } from './sidebar-inline-sections';
 import {
   isSidebarFolderRowSelected,
@@ -1665,7 +1665,7 @@ const GroupedSidebarDroneRow = React.memo(function GroupedSidebarDroneRow({ node
               if (hasChatSection) {
                 onSelectDroneContainer(drone.id);
                 onSelectDroneCard(drone.id, { ...rowOpts, orderedDroneIds: visibleDroneOrder });
-                onToggleDroneSection(drone.id, 'chats');
+                if (!isModifierRowClick(rowOpts)) onToggleDroneSection(drone.id, 'chats');
                 return;
               }
               setSelectedSidebarNodeId(node.id);
@@ -2853,19 +2853,25 @@ export function GroupedSidebarTree(props: GroupedSidebarTreeProps) {
 
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Delete' && event.key !== 'Backspace') return;
-      const target = event.target as HTMLElement | null;
+      if (event.defaultPrevented || (event.key !== 'Delete' && event.key !== 'Backspace')) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
       if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+      // Only when the key goes to the sidebar (or nowhere in particular): Delete in a
+      // focused pane elsewhere belongs to that pane, not to a stale sidebar selection.
+      if (target && target !== document.body && !target.closest('[data-drone-sidebar-root="true"]')) return;
       const first = selectedChatNodeIds[0];
       if (!first) return;
       if (!props.selectedSidebarNodeId || !selectedChatNodeIdSet.has(props.selectedSidebarNodeId)) return;
       const node = Object.values(chatTreeByDrone).flatMap((tree) => Object.values(tree.nodesById)).find((candidate) => candidate.id === first);
       if (!node || node.kind !== 'chat') return;
+      // Capture phase, so the app-wide Delete (which deletes the selected drone and
+      // listens on document) sees this key as handled instead of also opening its dialog.
       event.preventDefault();
+      event.stopPropagation();
       void deleteSelectedChats(node.droneId, node.chatName);
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [chatTreeByDrone, deleteSelectedChats, props.selectedSidebarNodeId, selectedChatNodeIds, selectedChatNodeIdSet]);
 
   const sidebarDropTargetFromEvent = React.useCallback(

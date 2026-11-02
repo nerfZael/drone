@@ -1,6 +1,6 @@
 import React from 'react';
 import type { ChatInfo } from '../../domain';
-import { chatIdentity, continuesChat } from './chat-identity';
+import { chatIdentity, continuesChat, currentChatName } from './chat-identity';
 
 export function chatNamesForConfigSelection(input: {
   chats?: readonly string[] | null;
@@ -52,7 +52,21 @@ export function chatInfoForSelection(
   const expectedKey = chatSelectionKey(droneIdRaw, chatNameRaw);
   const expectedChatName = String(chatNameRaw ?? '').trim() || 'default';
   const payloadChatName = String(chatInfo.chat ?? '').trim() || 'default';
-  return chatInfoKey === expectedKey && payloadChatName === expectedChatName ? chatInfo : null;
+  if (chatInfoKey !== expectedKey) return null;
+  if (payloadChatName === expectedChatName) return chatInfo;
+  // Loaded before the chat was renamed: still this chat's configuration, so the chat does not go back to loading
+  // (which swaps its composer and history for the loading view) until it is fetched again under the new name.
+  if (currentChatName(droneIdRaw, payloadChatName) !== expectedChatName) return null;
+  return renamedChatInfo(chatInfo, expectedChatName);
+}
+
+const renamedChatInfoCache = new WeakMap<ChatInfo, ChatInfo>();
+function renamedChatInfo(chatInfo: ChatInfo, chatName: string): ChatInfo {
+  const cached = renamedChatInfoCache.get(chatInfo);
+  if (cached?.chat === chatName) return cached;
+  const renamed = { ...chatInfo, chat: chatName };
+  renamedChatInfoCache.set(chatInfo, renamed);
+  return renamed;
 }
 
 export function chatConfigAvailableForSelection(

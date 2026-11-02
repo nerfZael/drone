@@ -73,6 +73,7 @@ import {
   type RightPanelTab,
 } from './app-config';
 import { useMobileViewport } from './use-mobile-viewport';
+import { currentChatName } from './chat-identity';
 import { DRONE_WORKSPACE_STATE_DISPOSE_EVENT, disposedDroneIdFromEvent } from '../workspace-state-events';
 
 export type WorkspacePaneHeaderMode = 'normal' | 'compact';
@@ -1420,6 +1421,8 @@ export function DockableDroneWorkspace({
     const root = workspaceElementRef.current;
     if (!api || !root) return;
     previousMainChatRef.current = { droneId: currentDrone.id, chatName: mainChatName, returnRequest: sideChatReturnRequest };
+    // The same chat, renamed (by hand or automatically): nothing was opened, so no pane is activated and focus stays.
+    if (!switchedDrone && previous !== undefined && mainChatName && currentChatName(currentDrone.id, previous) === mainChatName) return;
     // Keep the active shared tool (and its focus) when changing its drone.
     if (sharedLayout && switchedDrone) return;
     // In the canvas's full view the chat shows in its panel over the canvas; making its pane active would take the
