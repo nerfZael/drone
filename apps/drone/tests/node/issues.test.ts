@@ -15,6 +15,7 @@ async function withIssues(run: (h: {
   chat: (id: string) => { kind: 'chat'; id: string; label: string };
   writes: Map<string, Set<string>>;
   homes: IssueHomes;
+  hidden: string[];
 }) => Promise<void>) {
   const previous = process.env.DRONE_DATA_DIR;
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'issues-'));
@@ -25,6 +26,7 @@ async function withIssues(run: (h: {
     const writes = new Map<string, Set<string>>();
     const homes = new IssueHomes(() => path.join(directory, 'issue-homes'), () => path.join(directory, 'archive', 'issue-homes'));
     let tick = 0;
+    const hidden: string[] = [];
     const service = new IssueService({
       repository: new IssueRepository(database),
       discussions: new DiscussionStore(database, () => new Date(Date.UTC(2026, 10, 4, 0, 0, tick++)).toISOString()),
@@ -39,10 +41,11 @@ async function withIssues(run: (h: {
         },
       },
       defaultScopeFor: (chat) => (chat.chatId === 'a' ? { kind: 'topic', topicId: 't1' } : { kind: 'repo', repoRoot: '/work/app' }),
+      hiddenScopes: () => hidden,
       now: () => new Date(Date.UTC(2026, 10, 4, 0, 0, tick++)).toISOString(),
     });
     const chat = (id: string) => ({ kind: 'chat' as const, id, label: chats.get(id)!.chatName });
-    await run({ service, chat, writes, homes });
+    await run({ service, chat, writes, homes, hidden });
   } finally {
     await closeHubDatabase();
     if (previous === undefined) delete process.env.DRONE_DATA_DIR;
@@ -146,5 +149,19 @@ test('issues: mentions of I-12 in other issues, comments and outside text are re
     assert.deepEqual(recorded, [1, 2]);
     const mentions = service.detail(1).mentions.map((mention) => `${mention.sourceKind}:${mention.sourceLabel}`).sort();
     assert.deepEqual(mentions, ['channel:#timeline', 'issue-comment:I-2 comment', 'issue:I-2']);
+  });
+});
+
+test("issues: a trashed Topic's issues are hidden; a deleted one's move to the profile", async () => {
+  await withIssues(async ({ service, chat, hidden }) => {
+    await service.create({ title: 'In topic' }, chat('a'));
+    await service.create({ title: 'Profile one' }, USER_ACTOR);
+    hidden.push('topic:t1');
+    assert.deepEqual(service.list({}).issues.map((issue) => issue.number), [2]);
+    // Asked for by name, they show (the Topic's own page).
+    assert.deepEqual(service.list({ scopes: ['topic:t1'] }).issues.map((issue) => issue.number), [1]);
+    hidden.length = 0;
+    assert.equal(await service.moveScope('topic:t1', { kind: 'profile' }), 1);
+    assert.deepEqual(service.require(1).scope, { kind: 'profile' });
   });
 });

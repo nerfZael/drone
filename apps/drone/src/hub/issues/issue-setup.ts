@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { setIssueMentionHook } from './issue-hooks';
 import { homeTopicId, isFullTopic, type CanvasTopicsState, type IssueScope } from '@drone/hub-model';
 import type { HubDatabase } from '../../host/hub-database';
 import type { HubRouter } from '../hub-router';
@@ -24,15 +25,24 @@ export function setUpIssues(input: {
   if (!input.database) return null;
   // Topic names and homes, kept current for scope labels and defaults.
   let topics: CanvasTopicsState | null = null;
+  let service: IssueService | null = null;
   const loadTopics = () => {
-    void canvasTopics().state().then((state) => {
+    void canvasTopics().state().then(async (state) => {
+      const before = topics;
       topics = state;
+      // A Topic deleted for good leaves its issues in the profile.
+      if (before && service) {
+        const now = new Set(state.topics.map((topic) => topic.id));
+        for (const gone of before.topics.filter((topic) => !now.has(topic.id))) {
+          await service.moveScope(`topic:${gone.id}`, { kind: 'profile' }).catch(() => undefined);
+        }
+      }
     }).catch(() => undefined);
   };
   loadTopics();
   hubChangeEvents.onCanvasTopicsChange(loadTopics);
   const homes = issueHomes();
-  const service = new IssueService({
+  service = new IssueService({
     repository: new IssueRepository(input.database),
     discussions: new DiscussionStore(input.database),
     homes,
@@ -58,8 +68,11 @@ export function setUpIssues(input: {
       if (scope.kind === 'repo') return path.basename(scope.repoRoot) || scope.repoRoot;
       return topics?.topics.find((topic) => topic.id === scope.topicId)?.name ?? 'a deleted Topic';
     },
+    // A Topic's issues are in trash with it.
+    hiddenScopes: () => (topics?.topics ?? []).filter((topic) => topic.trashedAt).map((topic) => `topic:${topic.id}`),
     log: input.log,
   });
   registerIssueRoutes(input.router, { service, homes });
+  setIssueMentionHook((text, source) => service.recordMentions(text, source));
   return service;
 }

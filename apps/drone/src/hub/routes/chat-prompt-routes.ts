@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 
+import { reportIssueMentions } from '../issues/issue-hooks';
 import {
   normalizeAgentRunActivity,
   normalizePromptQueueInterruptionResolution,
@@ -207,6 +208,12 @@ export function createChatPromptRouteHandler(
         try {
           body = parseRequestSchema(chatPromptBodySchema, await readJsonBody(req), 'chat prompt');
           timer.mark('body');
+          reportIssueMentions(String(body?.prompt ?? ''), {
+            sourceKind: 'chat',
+            sourceId: `${droneRef}/${chatName}/${String(body?.promptId ?? Date.now())}`,
+            sourceLabel: `${chatName} (message)`,
+            source: { droneId: droneRef, chatName },
+          });
         } catch (e: any) {
           timer.setHeader(res);
           logSlowHubRequest('chat prompt', timer, {

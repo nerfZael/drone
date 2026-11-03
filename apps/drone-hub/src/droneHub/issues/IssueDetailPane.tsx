@@ -1,4 +1,5 @@
 import React from 'react';
+import { useTopicsContext } from '../topics/TopicsContext';
 import { ISSUE_STATUS_LABELS, issueScopeKey, type IssueEvent, type IssueStatus } from '@drone/hub-model';
 import { UiButton, UiPaneState } from '../../ui';
 import { useAppConfirmDialog } from '../../ui/AppConfirmDialog';
@@ -186,6 +187,7 @@ export function IssueDetailPane({ number, revision, onOpenIssue, onClose }: {
   const actorLabel = useActorLabel();
   const scopeLabel = useScopeLabel();
   const confirm = useAppConfirmDialog();
+  const { openChat } = useTopicsContext();
   React.useEffect(() => {
     let cancelled = false;
     issuesApi.detail(number)
@@ -232,6 +234,8 @@ export function IssueDetailPane({ number, revision, onOpenIssue, onClose }: {
     else if (mention.sourceKind === 'channel' && source.channelId) openChannel(String(source.channelId));
     else if (mention.sourceKind === 'change-request' && source.droneId && source.number) {
       requestOpenChangeRequest({ droneId: String(source.droneId), requestNumber: Number(source.number) });
+    } else if (mention.sourceKind === 'chat' && source.droneId && source.chatName) {
+      openChat(String(source.droneId), String(source.chatName));
     }
   };
   return (

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { reportIssueMentions } from '../issues/issue-hooks';
 import path from 'node:path';
 
 import { guessImageMimeType, guessVideoMimeType } from '../filesystem-media';
@@ -276,6 +277,12 @@ export class ChangeRequestService {
         revision,
       );
       await this.rememberSourceTip(store, created, source.headSha);
+      reportIssueMentions(`${created.title}\n${created.description}`, {
+        sourceKind: 'change-request',
+        sourceId: created.id,
+        sourceLabel: `#${created.number} ${created.title}`,
+        source: { number: created.number, droneId: created.droneId },
+      });
       return await this.view(created);
     } catch (error) {
       if (revision) await this.capture.discard(store, revision);
@@ -1098,6 +1105,12 @@ export class ChangeRequestService {
       input,
       actor,
     );
+    reportIssueMentions(String(input.body ?? ''), {
+      sourceKind: 'change-request',
+      sourceId: added.commentId,
+      sourceLabel: `#${record.number} comment`,
+      source: { number: record.number, droneId: record.droneId },
+    });
     const threads = await this.comments.list(store, record, this.currentRevision(record));
     return { thread: threads.find((thread) => thread.threadId === added.threadId)! };
   }

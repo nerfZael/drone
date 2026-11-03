@@ -42,6 +42,8 @@ export type IssueServiceDependencies = {
   defaultScopeFor?: (chat: IssueChat) => IssueScope | Promise<IssueScope>;
   /** A scope as people read it: "Profile", the repository's folder name, the Topic's name. */
   scopeLabel?: (scope: IssueScope) => string;
+  /** Scopes whose issues are hidden for now: Topics in trash. */
+  hiddenScopes?: () => string[];
   now?: () => string;
   log?: (level: 'info' | 'warn', message: string, details?: Record<string, unknown>) => void;
 };
@@ -137,7 +139,22 @@ export class IssueService {
   }
 
   list(filters: IssueListFilters): { issues: IssueRecord[]; total: number } {
-    return this.deps.repository.list(filters);
+    return this.deps.repository.list({ ...filters, hiddenScopes: this.deps.hiddenScopes?.() ?? [] });
+  }
+
+  /** Every issue of one scope moves to another (a Topic deleted for good leaves its issues in the profile). */
+  async moveScope(fromKey: string, to: IssueScope): Promise<number> {
+    let moved = 0;
+    for (;;) {
+      const { issues } = this.deps.repository.list({ scopes: [fromKey], limit: 200 });
+      if (issues.length === 0) break;
+      for (const issue of issues) {
+        await this.deps.repository.update(issue.number, { scope: to }, USER_ACTOR, this.now(), { scope: this.scopeLabel, actor: this.actorLabel });
+        moved += 1;
+      }
+    }
+    if (moved) this.changed();
+    return moved;
   }
 
   require(number: number): IssueRecord {

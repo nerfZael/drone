@@ -6,6 +6,7 @@ import { requestOpenChangeRequest } from '../changeRequests/change-request-navig
 import { useTopicsEnabled } from './topics-api';
 import { openTopicPage } from './topic-page-store';
 import { useTopicsContext } from './TopicsContext';
+import { openIssue } from '../issues/issues-ui-store';
 
 type Related = {
   topics: Array<{ id: string; name: string; home: boolean; owned: boolean }>;
@@ -37,6 +38,7 @@ export function ChatRelated({ chatId }: { chatId: string | null | undefined }) {
   const { droneById, openChat } = useTopicsContext();
   const [open, setOpen] = React.useState(false);
   const [related, setRelated] = React.useState<Related | null>(null);
+  const [issues, setIssues] = React.useState<Array<{ number: number; title: string; status: string; role: string }>>([]);
   const [error, setError] = React.useState<string | null>(null);
   const triggerRef = React.useRef<HTMLButtonElement | null>(null);
   const id = String(chatId ?? '').trim();
@@ -44,6 +46,18 @@ export function ChatRelated({ chatId }: { chatId: string | null | undefined }) {
     if (!open || !id) return;
     let cancelled = false;
     setError(null);
+    // Issues it works on or logged, not yet done.
+    const issueQuery = (field: string) => requestJson<{ issues: Array<{ number: number; title: string; status: string }> }>(
+      `/api/issues?${new URLSearchParams({ [field]: `chat:${id}`, status: 'open,in_progress', limit: '20' })}`,
+    ).then((result) => result.issues).catch(() => []);
+    void Promise.all([issueQuery('assignee'), issueQuery('createdBy')]).then(([assigned, created]) => {
+      if (cancelled) return;
+      const seen = new Set<number>();
+      setIssues([
+        ...assigned.map((issue) => ({ ...issue, role: 'assigned' })),
+        ...created.map((issue) => ({ ...issue, role: 'logged' })),
+      ].filter((issue) => !seen.has(issue.number) && Boolean(seen.add(issue.number))));
+    });
     requestJson<{ related: Related }>(`/api/topics/related/${encodeURIComponent(id)}`)
       .then((result) => {
         if (!cancelled) setRelated(result.related);
@@ -140,6 +154,17 @@ export function ChatRelated({ chatId }: { chatId: string | null | undefined }) {
                   ))}
                 </Section>
               ) : null}
+              {issues.length ? (
+                <Section title="Issues">
+                  {issues.map((issue) => (
+                    <button key={issue.number} type="button" className={rowClass} onClick={go(() => openIssue(issue.number))}>
+                      <span className="shrink-0 font-mono text-11 text-[var(--muted)]">I-{issue.number}</span>
+                      <span className="min-w-0 flex-1 truncate">{issue.title}</span>
+                      <span className="shrink-0 text-11 text-[var(--muted-dim)]">{issue.role}</span>
+                    </button>
+                  ))}
+                </Section>
+              ) : null}
               {related.workspaces.length ? (
                 <Section title="Workspaces it can use">
                   {related.workspaces.map((workspace) => (
@@ -152,7 +177,7 @@ export function ChatRelated({ chatId }: { chatId: string | null | undefined }) {
               ) : null}
               {related.createdBy ? <Section title="Made by">{chatButton(related.createdBy)}</Section> : null}
               {related.created.length ? <Section title="Chats it made">{related.created.map(chatButton)}</Section> : null}
-              {!related.topics.length && !related.channels.length && !related.branches.length && !related.changeRequests.length && !related.workspaces.length && !related.createdBy && !related.created.length ? (
+              {!related.topics.length && !related.channels.length && !related.branches.length && !related.changeRequests.length && !related.workspaces.length && !related.createdBy && !related.created.length && !issues.length ? (
                 <div className="p-2 text-12 text-[var(--muted)]">Nothing links to this chat yet.</div>
               ) : null}
             </>

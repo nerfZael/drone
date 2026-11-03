@@ -1,4 +1,5 @@
 import { hubChangeEvents } from '../hub-change-events';
+import { reportIssueMentions } from '../issues/issue-hooks';
 import type { HubDatabaseConnection } from '../../host/hub-database';
 import type { ResourceEvent, ResourceSubscription } from '../subscriptions/resource-subscription-types';
 import type { ResourceSubscriptionService } from '../subscriptions/resource-subscription-service';
@@ -790,6 +791,12 @@ export class ChannelService {
         : undefined,
     );
     hubChangeEvents.emitChannelsChange(channel.id, 'messages');
+    reportIssueMentions(text, {
+      sourceKind: 'channel',
+      sourceId: message.id,
+      sourceLabel: channel.kind === 'direct' ? `${this.directName(channel)} (direct message)` : `#${channel.name}`,
+      source: { channelId: channel.id },
+    });
     if (mentionsUser && author.kind === 'chat' && !channel.userMuted) {
       try {
         this.deps.notifyUserMention?.({ channel, message, author });

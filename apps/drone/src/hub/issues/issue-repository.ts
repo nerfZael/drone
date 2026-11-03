@@ -78,6 +78,8 @@ export type IssueListFilters = {
   createdBy?: string;
   assignee?: string;
   query?: string;
+  /** Scope keys left out (Topics in trash), unless asked for by name in `scopes`. */
+  hiddenScopes?: string[];
   limit?: number;
   offset?: number;
 };
@@ -183,6 +185,9 @@ export class IssueRepository {
     if (filters.scopes?.length) {
       where.push(`scope_key IN (${filters.scopes.map(() => '?').join(', ')})`);
       params.push(...filters.scopes);
+    } else if (filters.hiddenScopes?.length) {
+      where.push(`scope_key NOT IN (${filters.hiddenScopes.map(() => '?').join(', ')})`);
+      params.push(...filters.hiddenScopes);
     }
     if (filters.createdBy) {
       where.push('created_by_key = ?');
