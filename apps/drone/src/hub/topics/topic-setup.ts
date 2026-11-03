@@ -16,7 +16,7 @@ import {
   type TopicChannelPort,
   type TopicWorkspacePort,
 } from './topic-service';
-import { TopicViews, type TopicChangeRequestRecord } from './topic-views';
+import { TopicViews, type TopicChangeRequestRecord, type TopicMemberBranch } from './topic-views';
 import { registerTopicRoutes } from './topic-routes';
 import { setTopicChatCreatedHook, setTopicChatStartedHook, setTopicDeleteHook } from './topic-hooks';
 
@@ -104,7 +104,7 @@ export function setUpTopics(input: {
   resolveChats: (chatIds: string[]) => Map<string, ChannelChatLocation>;
   changeRequests?: () => TopicChangeRequestRecord[];
   chats?: TopicChatPort;
-  memberBranches?: (chatIds: string[]) => Promise<Array<{ repoRoot: string; branch: string }>>;
+  memberBranches?: (chatIds: string[]) => Promise<TopicMemberBranch[]>;
   log?: (level: 'info' | 'warn', message: string, details?: Record<string, unknown>) => void;
 }): TopicService {
   const channels = input.channels ? channelPort(input.channels) : null;

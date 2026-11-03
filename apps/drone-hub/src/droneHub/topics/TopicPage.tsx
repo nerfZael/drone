@@ -12,6 +12,7 @@ import { TopicFilesTab } from './TopicFilesTab';
 import { TopicChangeRequestsTab } from './TopicChangeRequestsTab';
 import { TopicChannelsTab } from './TopicChannelsTab';
 import { TopicCanvasTab } from './TopicCanvasTab';
+import { TopicBranchesTab } from './TopicBranchesTab';
 import { TopicNameInput } from './TopicsSidebarSection';
 import { deleteTopic, renameTopic } from './topic-actions';
 import { startAgentInTopic } from './TopicNewAgent';
@@ -21,6 +22,7 @@ const TABS: Array<{ id: TopicPageTab; label: string }> = [
   { id: 'members', label: 'Members' },
   { id: 'channels', label: 'Channels' },
   { id: 'files', label: 'Files' },
+  { id: 'branches', label: 'Branches' },
   { id: 'change-requests', label: 'Change requests' },
   { id: 'canvas', label: 'Canvas' },
 ];
@@ -92,6 +94,8 @@ export function TopicPage({ topicId }: { topicId: string }) {
     body = <TopicChannelsTab topic={topic} detail={detail.data} onError={setError} />;
   } else if (tab === 'files') {
     body = <TopicFilesTab topic={topic} detail={detail.data} onError={setError} />;
+  } else if (tab === 'branches') {
+    body = <TopicBranchesTab topicId={topic.id} />;
   } else if (tab === 'change-requests') {
     body = <TopicChangeRequestsTab requests={requests.data} error={requests.error} />;
   } else {

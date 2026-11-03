@@ -83,6 +83,7 @@ export function registerTopicRoutes(
   router.get('/api/topics/archive', handle(async () => ({ topics: await listArchivedTopics() })));
 
   router.get('/api/topics/:id', handle(async ({ params }) => ({ detail: await views.detail(params.id!) })));
+  router.get('/api/topics/:id/branches', handle(async ({ params }) => ({ branches: await views.branches(params.id!) })));
   router.get('/api/topics/:id/change-requests', handle(async ({ params }) => ({ requests: await views.changeRequests(params.id!) })));
 
   router.post('/api/topics/:id/trash', handle(async ({ actor, params, body }) => {

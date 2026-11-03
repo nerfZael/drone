@@ -91,11 +91,27 @@ export type TopicChangeRequestRecord = {
   updatedAt: string;
 };
 
+/** A branch a member chat worked in, as the Hub reads it from the chat. */
+export type TopicMemberBranch = { repoRoot: string; branch: string; path?: string; chatId?: string; droneId?: string; current?: boolean };
+
+/** A branch as the Topic's Branches tab shows it: repository and name, who worked in it, and its change request. */
+export type TopicBranchView = {
+  repoRoot: string;
+  branch: string;
+  /** A worktree of it, to show its changes; the newest a member reported. */
+  path: string | null;
+  droneId: string | null;
+  chats: Array<{ chatId: string; chatName: string; current: boolean }>;
+  /** Added to the Topic as a worktree item, not (only) through a member. */
+  added: boolean;
+  request: { number: number; title: string; status: string; droneId: string | null } | null;
+};
+
 export type TopicViewDependencies = {
   /** Every change request as stored, without assessing them; empty where change requests are off. */
   changeRequests?: () => TopicChangeRequestRecord[];
   /** Branches the Topic's member chats have worked in, each with its repository's main checkout. */
-  memberBranches?: (chatIds: string[]) => Promise<Array<{ repoRoot: string; branch: string }>>;
+  memberBranches?: (chatIds: string[]) => Promise<TopicMemberBranch[]>;
   service: TopicService;
   channels: () => TopicChannelPort | null;
   workspaces: TopicWorkspacePort;
@@ -160,6 +176,51 @@ export class TopicViews {
       });
     }
     return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  /** The Topic's branches: those its members worked in, and worktrees added to it. Repository plus name is a branch. */
+  async branches(topicId: string): Promise<TopicBranchView[]> {
+    const state = await this.deps.service.state();
+    const topic = state.topics.find((item) => item.id === topicId);
+    if (!topic) throw new TopicError(404, 'That Topic no longer exists.');
+    const members = topicMemberChatIds(topic);
+    const locations = this.deps.resolveChats(members);
+    const byKey = new Map<string, TopicBranchView>();
+    const key = (repoRoot: string, branch: string) => `${repoRoot}\u0000${branch}`;
+    for (const entry of await this.deps.memberBranches?.(members) ?? []) {
+      let view = byKey.get(key(entry.repoRoot, entry.branch));
+      if (!view) {
+        view = { repoRoot: entry.repoRoot, branch: entry.branch, path: null, droneId: null, chats: [], added: false, request: null };
+        byKey.set(key(entry.repoRoot, entry.branch), view);
+      }
+      if (entry.path && (!view.path || entry.current)) {
+        view.path = entry.path;
+        view.droneId = entry.droneId ?? null;
+      }
+      if (entry.chatId && !view.chats.some((chat) => chat.chatId === entry.chatId)) {
+        view.chats.push({ chatId: entry.chatId, chatName: locations.get(entry.chatId)?.chatName ?? entry.chatId, current: Boolean(entry.current) });
+      }
+    }
+    // Worktrees added by hand: by their drone's repository when a member drone has it, else by path.
+    for (const item of topic.items) {
+      if (item.kind !== 'worktree' || !item.branch) continue;
+      const known = [...byKey.values()].find((view) => view.branch === item.branch && view.path === item.path);
+      if (known) {
+        known.added = true;
+        continue;
+      }
+      byKey.set(`worktree\u0000${item.path}`, { repoRoot: '', branch: item.branch, path: item.path, droneId: item.droneId, chats: [], added: true, request: null });
+    }
+    const requests = this.deps.changeRequests?.() ?? [];
+    for (const view of byKey.values()) {
+      const matching = requests
+        .filter((record) => record.source?.branch === view.branch && (!view.repoRoot || record.repoRoot === view.repoRoot))
+        .sort((a, b) => Number(b.status === 'open') - Number(a.status === 'open') || b.createdAt.localeCompare(a.createdAt));
+      const request = matching[0];
+      if (request) view.request = { number: request.number, title: request.title, status: request.status, droneId: request.droneId };
+    }
+    return [...byKey.values()].sort((a, b) =>
+      Number(b.chats.some((chat) => chat.current)) - Number(a.chats.some((chat) => chat.current)) || a.branch.localeCompare(b.branch));
   }
 
   /** The Topics a chat is in, as list_my_topics shows them. */

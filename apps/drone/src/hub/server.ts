@@ -356,6 +356,7 @@ import { registerCanvasTopicRoutes } from './routes/canvas-topic-routes';
 import { canvasTopics } from './canvas-topics';
 import { userWorkspaces } from './user-workspaces';
 import { setUpTopics } from './topics/topic-setup';
+import { appendBranchHistory, chatBranches } from './topics/topic-branches';
 import { chatHomes } from './chat-homes';
 import { registerFolderWorkspace, resolveFolderWorkspace } from './folder-workspaces';
 import { createCompanionWebSocketServer } from './companion/companion-websocket-server';
@@ -5939,7 +5940,9 @@ async function startDroneHubApiServerWithLifecycle(
         ...chat,
         update: (current: any) => {
           const { currentWorktree: _previous, ...rest } = current ?? {};
-          return worktree ? { ...rest, currentWorktree: worktree } : rest;
+          if (!worktree) return rest;
+          // Branches a chat worked in stay on its Topics after it moves on (topics/topic-views.ts).
+          return { ...rest, currentWorktree: worktree, branchHistory: appendBranchHistory(current?.branchHistory, worktree) };
         },
       });
       await projectCanonicalChatToRegistry(chat.droneId, chat.chatName);
@@ -6391,6 +6394,18 @@ async function startDroneHubApiServerWithLifecycle(
     workspaces: agentChatWorkspaces,
     resolveChats: (chatIds) => resourceSubscriptionRepository?.resolveChatResources(chatIds) ?? new Map(),
     changeRequests: () => changeRequestService?.listRecords() ?? [],
+    memberBranches: async (chatIds) => {
+      const locations = resourceSubscriptionRepository?.resolveChatResources(chatIds) ?? new Map();
+      const out: Array<{ repoRoot: string; branch: string; path: string; chatId: string; droneId: string; current: boolean }> = [];
+      for (const location of locations.values()) {
+        const model: any = readCanonicalChatActivityModel(location.droneId, location.chatName);
+        const drone = model?.drones?.[location.droneId];
+        const repoRoot = String(drone?.repoPath ?? drone?.repo?.path ?? '').trim();
+        if (!repoRoot) continue;
+        out.push(...chatBranches(drone?.chats?.[location.chatName]).map((entry) => ({ ...entry, repoRoot, chatId: location.chatId, droneId: location.droneId })));
+      }
+      return out;
+    },
     chats: {
       trash: async (chat) => {
         const registry: any = await loadRegistry();
