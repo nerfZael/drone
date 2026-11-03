@@ -32,11 +32,41 @@ import { AddChatsPicker, ChannelMembersPanel } from './ChannelMembersPanel';
 import { IconBell, IconBellOff, IconChevronRight, IconClose, IconHash, IconPause, IconList, IconPlusSmall, IconUsers } from './channel-icons';
 import type { DroppedChat } from './use-chat-drop-target';
 import { chatDisplayName, isChatWorking, sharedDroneName } from './channel-presentation';
+import { subscribeCanvasTopics, useCanvasTopicsStore } from '../canvas/canvas-topics-store';
+import { useTopicsEnabled } from '../topics/topics-api';
+import { openTopicPage } from '../topics/topic-page-store';
 
 type Props = {
   droneById: Readonly<Record<string, DroneSummary>>;
   onOpenChat: (droneId: string, chatName: string) => void;
+  /**
+   * Shows one Topic's channels only (its page's Channels tab): no direct messages, and New channel makes one of the
+   * Topic's.
+   */
+  topicFilter?: { topicId: string; channelIds: ReadonlySet<string>; createChannel: (name: string) => Promise<{ id: string }> } | null;
 };
+
+/** Rooms grouped under the Topics owning them, then the rest; one group with every room when no Topic owns any. */
+function groupRoomsByTopic(
+  rooms: ChannelSummary[],
+  topics: ReadonlyArray<{ id: string; name: string; trashedAt?: string; defaultChannelId?: string }>,
+  ownerByChannel: Readonly<Record<string, string>>,
+): Array<{ topicId: string | null; name: string; rooms: ChannelSummary[] }> {
+  const groups = topics
+    .filter((topic) => !topic.trashedAt)
+    .map((topic) => ({
+      topicId: topic.id as string | null,
+      name: topic.name,
+      rooms: rooms
+        .filter((room) => ownerByChannel[room.id] === topic.id)
+        .sort((a, b) => Number(b.id === topic.defaultChannelId) - Number(a.id === topic.defaultChannelId)),
+    }))
+    .filter((group) => group.rooms.length > 0);
+  const grouped = new Set(groups.flatMap((group) => group.rooms.map((room) => room.id)));
+  const rest = rooms.filter((room) => !grouped.has(room.id));
+  if (groups.length === 0) return [{ topicId: null, name: '', rooms }];
+  return rest.length ? [...groups, { topicId: null, name: 'Other channels', rooms: rest }] : groups;
+}
 
 function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
@@ -159,7 +189,10 @@ function ChannelList({
   onDelete,
   droneById,
   onMessageChat,
+  topicOnly = false,
 }: {
+  /** One Topic's channels only: no direct messages and no grouping. */
+  topicOnly?: boolean;
   droneById: Props['droneById'];
   /** Opens your direct conversation with a chat. */
   onMessageChat: (droneId: string, chatName: string) => void;
@@ -177,6 +210,12 @@ function ChannelList({
   onDelete: (channel: ChannelSummary) => void;
 }) {
   const rooms = channels.filter((channel) => channel.kind !== 'direct');
+  const topicsEnabled = useTopicsEnabled();
+  const topics = useCanvasTopicsStore((state) => state.topics);
+  const ownerByChannel = useCanvasTopicsStore((state) => state.owners.channels);
+  React.useEffect(() => (topicsEnabled && !topicOnly ? subscribeCanvasTopics() : undefined), [topicsEnabled, topicOnly]);
+  const roomGroups = topicsEnabled && !topicOnly ? groupRoomsByTopic(rooms, topics, ownerByChannel) : [{ topicId: null, name: '', rooms }];
+  const [foldedTopics, setFoldedTopics] = React.useState<Record<string, boolean>>({});
   // Yours first, by latest message; agents' own conversations fold away below.
   const withYou = channels
     .filter((channel) => channel.kind === 'direct' && channel.directWithUser)
@@ -202,7 +241,45 @@ function ChannelList({
         </button>
       </div>
       <div className="min-h-0 flex-1 space-y-px overflow-y-auto py-2">
-        {rooms.map((channel) =>
+        {roomGroups.map((group) => {
+          const folded = group.topicId ? foldedTopics[group.topicId] === true : false;
+          const shownRooms = folded ? group.rooms.filter((channel) => channel.id === selectedId) : group.rooms;
+          const mentions = group.rooms.reduce((total, channel) => total + channel.mentionCount, 0);
+          return (
+            <div key={group.topicId ?? 'other'} className={group.name ? 'pt-1' : ''}>
+              {group.name ? (
+                <div className="mx-2 flex h-7 items-center gap-1 pl-1.5 pr-2">
+                  {group.topicId ? (
+                    <button
+                      type="button"
+                      onClick={() => setFoldedTopics((current) => ({ ...current, [group.topicId!]: !folded }))}
+                      aria-expanded={!folded}
+                      aria-label={folded ? `Show ${group.name}'s channels` : `Hide ${group.name}'s channels`}
+                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--hover)]"
+                    >
+                      <IconChevronRight className={`h-3 w-3 transition-transform ${folded ? '' : 'rotate-90'}`} />
+                    </button>
+                  ) : null}
+                  {group.topicId ? (
+                    <button
+                      type="button"
+                      onClick={() => openTopicPage(group.topicId!)}
+                      className="min-w-0 flex-1 truncate text-left text-11 font-[var(--weight-semibold)] text-[var(--muted)] hover:text-[var(--fg-secondary)]"
+                      title={`Open the topic ${group.name}`}
+                    >
+                      {group.name}
+                    </button>
+                  ) : (
+                    <span className="min-w-0 flex-1 truncate pl-1 text-11 font-[var(--weight-semibold)] text-[var(--muted)]">{group.name}</span>
+                  )}
+                  {folded && mentions > 0 ? (
+                    <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--red)] px-1 text-[9px] font-[var(--weight-bold)] tabular-nums text-white">
+                      {mentions > 99 ? '99+' : mentions}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+              {shownRooms.map((channel) =>
           renamingId === channel.id ? (
             <NameInput
               key={channel.id}
@@ -258,8 +335,12 @@ function ChannelList({
               </div>
             </div>
           ),
-        )}
+              )}
+            </div>
+          );
+        })}
         {creating ? <NameInput initial="" placeholder="New channel name" onSubmit={onCreate} onCancel={onCancelCreate} /> : null}
+        {topicOnly ? null : (<>
         <div className="pt-4">
           <div className="mx-2 flex h-7 items-center gap-1 pl-2.5 pr-0.5">
             <span className="min-w-0 flex-1 truncate text-11 font-[var(--weight-semibold)] text-[var(--muted)]">Direct messages</span>
@@ -326,6 +407,7 @@ function ChannelList({
             </div>
           </div>
         ) : null}
+        </>)}
       </div>
     </nav>
   );
@@ -966,7 +1048,7 @@ function ChannelView({
  */
 const NO_MEMBERS: never[] = [];
 
-export function ChannelsDock({ droneById, onOpenChat }: Props) {
+export function ChannelsDock({ droneById, onOpenChat, topicFilter = null }: Props) {
   const rootRef = React.useRef<HTMLDivElement>(null);
   const width = useElementWidth(rootRef);
   const confirm = useAppConfirmDialog();
@@ -985,18 +1067,20 @@ export function ChannelsDock({ droneById, onOpenChat }: Props) {
   const [error, setError] = React.useState<string | null>(null);
   const compactList = width < 600;
   const membersOverlay = width < 920;
-  const channels = list.data ?? [];
+  const allChannels = list.data ?? [];
+  const channels = topicFilter ? allChannels.filter((channel) => topicFilter.channelIds.has(channel.id)) : allChannels;
   const selected = channels.find((channel) => channel.id === selectedId) ?? null;
 
   // A deleted or unknown selection falls back to the first channel.
   React.useEffect(() => {
     if (!list.data || selected) return;
-    const first = (list.data.find((channel) => channel.kind !== 'direct') ?? list.data[0])?.id ?? null;
+    const shown = topicFilter ? list.data.filter((channel) => topicFilter.channelIds.has(channel.id)) : list.data;
+    const first = (shown.find((channel) => channel.kind !== 'direct') ?? shown[0])?.id ?? null;
     if (first !== selectedId) select(first);
-  }, [list.data, select, selected, selectedId]);
+  }, [list.data, select, selected, selectedId, topicFilter]);
 
   const create = async (name: string) => {
-    const channel = await createChannel(name);
+    const channel = topicFilter ? await topicFilter.createChannel(name) : await createChannel(name);
     setCreating(false);
     select(channel.id);
     setListOpen(false);
@@ -1066,6 +1150,7 @@ export function ChannelsDock({ droneById, onOpenChat }: Props) {
       onRename={rename}
       onCancelRename={() => setRenamingId(null)}
       onDelete={(channel) => void remove(channel)}
+      topicOnly={Boolean(topicFilter)}
       droneById={droneById}
       onMessageChat={(droneId, chatName) => {
         setListOpen(false);

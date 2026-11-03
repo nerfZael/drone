@@ -296,6 +296,9 @@ import type {
   GlobalDictationTargetResult,
 } from './droneHub/dictation/global-dictation-types';
 import type { GlobalDictationOverlayProps } from './droneHub/dictation/GlobalDictationOverlay';
+import type { TopicsContextValue } from './droneHub/topics/TopicsContext';
+import { closeTopicPage } from './droneHub/topics/topic-page-store';
+import { goToCanvasPlace } from './droneHub/canvas/canvas-history';
 
 const EMPTY_VISIBLE_TOOL_TABS: RightPanelTab[] = [];
 const NO_HIDDEN_SIDEBAR_GROUPS: string[] = [];
@@ -330,6 +333,7 @@ const OPTIMISTIC_DRONE_RENAME_TIMEOUT_MS = 15_000;
 const UNTITLED_CHAT_CLAIM_TTL_MS = 60_000;
 
 export type DroneHubAppModel = {
+  topicsContext: TopicsContextValue;
   quickActionDialogProps: import('./droneHub/app/QuickActionDialog').QuickActionDialogProps;
   sidebarProps: DroneSidebarProps;
   overlaysProps: DroneHubOverlaysProps;
@@ -1981,6 +1985,8 @@ export function useDroneHubAppModel(): DroneHubAppModel {
   );
   const selectDroneChat = React.useCallback(
     (droneIdRaw: string, chatNameRaw: string) => {
+      // A chat opens where the Topic page was.
+      closeTopicPage();
       selectDroneChatBase(droneIdRaw, chatNameRaw);
       setChatOpenRequestRevision((revision) => revision + 1);
     },
@@ -6514,6 +6520,20 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     return next;
   }, [droneDeleteOperationModeById, droneOperations]);
 
+  const topicsContext = React.useMemo<TopicsContextValue>(() => ({
+    drones,
+    droneById: Object.fromEntries(drones.map((drone) => [drone.id, drone])),
+    openChat: selectDroneChat,
+    openCanvas: (droneId: string, chatName: string, topicId: string) => {
+      selectDroneChat(droneId, chatName);
+      goToCanvasPlace({ scope: 'topic', topicId, groupKeys: [] });
+      // The drone's workspace takes the request once it shows.
+      window.setTimeout(() => requestRightPanelTab('canvas'), 0);
+    },
+    busyChatNodeIds: busyChatNodeIdSet,
+    unreadByChatNodeId: unreadAgentMessageByChatNodeId,
+  }), [busyChatNodeIdSet, drones, requestRightPanelTab, selectDroneChat, unreadAgentMessageByChatNodeId]);
+
   const sidebarProps: DroneSidebarProps = useDroneHubSidebarProps({
     dronesError,
     groupMoveError,
@@ -6873,6 +6893,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
   });
 
   return {
+    topicsContext,
     quickActionDialogProps,
     sidebarProps,
     overlaysProps,

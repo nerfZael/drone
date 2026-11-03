@@ -1623,7 +1623,7 @@ test('a topic shows what was added to it: Delete takes cards off, Shift+Delete d
   const dom = new Window({ url: 'http://localhost' });
   const originals = new Map<string, PropertyDescriptor | undefined>();
   // The Hub's topic routes in memory, and every other request answered empty.
-  let hubState: CanvasTopicsState = { topics: [], groupItems: {} };
+  let hubState: CanvasTopicsState = { topics: [], groupItems: {}, owners: { chats: {}, channels: {}, workspaces: {} }, homes: {} };
   const requests: Array<{ url: string; body: any }> = [];
   for (const [name, value] of Object.entries({
     window: dom, document: dom.document, Element: dom.Element, HTMLElement: dom.HTMLElement,
@@ -1776,6 +1776,8 @@ test('a draft on a topic can be a new chat in a drone there is: from a card\'s m
   let hubState: CanvasTopicsState = {
     topics: [{ id: 't1', name: 'Auth rework', repoPath: '/repo/app', items: [{ kind: 'chat', droneId: 'alpha', chatName: 'plan', chatId: null }], createdAt: '' }],
     groupItems: {},
+    owners: { chats: {}, channels: {}, workspaces: {} },
+    homes: {},
   };
   for (const [name, value] of Object.entries({
     window: dom, document: dom.document, Element: dom.Element, HTMLElement: dom.HTMLElement,

@@ -12,7 +12,7 @@ import {
   type TopicChannelPort,
   type TopicWorkspacePort,
 } from './topic-service';
-import { TopicViews } from './topic-views';
+import { TopicViews, type TopicChangeRequestRecord } from './topic-views';
 import { registerTopicRoutes } from './topic-routes';
 import { setTopicChatCreatedHook } from './topic-hooks';
 
@@ -80,6 +80,8 @@ export function setUpTopics(input: {
   channels: ChannelService | null;
   workspaces: Pick<AgentChatWorkspaces, 'reconcileAccess' | 'accessById'>;
   resolveChats: (chatIds: string[]) => Map<string, ChannelChatLocation>;
+  changeRequests?: () => TopicChangeRequestRecord[];
+  memberBranches?: (chatIds: string[]) => Promise<Array<{ repoRoot: string; branch: string }>>;
   log?: (level: 'info' | 'warn', message: string, details?: Record<string, unknown>) => void;
 }): TopicService {
   const channels = input.channels ? channelPort(input.channels) : null;
@@ -100,7 +102,15 @@ export function setUpTopics(input: {
     channelDeleted: (channelId) => service.channelDeleted(channelId),
   });
   setTopicChatCreatedHook((created) => service.chatCreated(created));
-  const views = new TopicViews({ service, channels: () => channels, workspaces: workspacePort, access, resolveChats: input.resolveChats });
+  const views = new TopicViews({
+    service,
+    channels: () => channels,
+    workspaces: workspacePort,
+    access,
+    resolveChats: input.resolveChats,
+    changeRequests: input.changeRequests,
+    memberBranches: input.memberBranches,
+  });
   registerTopicRoutes(input.router, {
     service,
     views,

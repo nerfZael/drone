@@ -12,6 +12,7 @@ import { DroneHubDndProvider } from './droneHub/app/drone-hub-dnd';
 import { useMobileViewport } from './droneHub/app/use-mobile-viewport';
 import { useDroneHubUiStore } from './droneHub/app/use-drone-hub-ui-store';
 import { useDroneHubAppModel } from './use-drone-hub-app-model';
+import { TopicsContext } from './droneHub/topics/TopicsContext';
 import { applyDesktopTheme } from './theme';
 import { applyReadingDensity } from './reading-density';
 import { AppConfirmDialogProvider } from './ui/AppConfirmDialog';
@@ -29,7 +30,7 @@ import { NavigationSizeController } from './droneHub/app/NavigationSizeControlle
 import { GlobalDictationOverlay } from './droneHub/dictation/GlobalDictationOverlay';
 
 function LocalDroneHubAppContent() {
-  const { sidebarProps, overlaysProps, workspaceContentProps, globalDictationProps, quickActionDialogProps } =
+  const { topicsContext, sidebarProps, overlaysProps, workspaceContentProps, globalDictationProps, quickActionDialogProps } =
     useDroneHubAppModel();
   const sidebarDockSide = useDroneHubUiStore((s) => s.sidebarDockSide);
   const sidebarCollapsed = useDroneHubUiStore((s) => s.sidebarCollapsed);
@@ -51,6 +52,7 @@ function LocalDroneHubAppContent() {
   const sidebar = <DroneSidebar {...sidebarProps} headerAccessory={<><DesktopRecordings />{sidebarProps.headerAccessory}</>} />;
   const workspace = <DroneHubWorkspaceContent {...workspaceContentProps} />;
   return (
+    <TopicsContext.Provider value={topicsContext}>
     <DroneHubDndProvider>
       <div data-drone-app-shell="true" className="flex h-screen overflow-hidden fixed inset-0">
         {sidebarDockSide === 'right' ? (
@@ -71,6 +73,7 @@ function LocalDroneHubAppContent() {
         <FrontendUpdatePrompt />
       </div>
     </DroneHubDndProvider>
+    </TopicsContext.Provider>
   );
 }
 

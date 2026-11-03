@@ -6390,6 +6390,7 @@ async function startDroneHubApiServerWithLifecycle(
     channels: channelService,
     workspaces: agentChatWorkspaces,
     resolveChats: (chatIds) => resourceSubscriptionRepository?.resolveChatResources(chatIds) ?? new Map(),
+    changeRequests: () => changeRequestService?.listRecords() ?? [],
     log: hubLog,
   });
   // An agent that answers the user's direct message in its chat gets that answer copied over.

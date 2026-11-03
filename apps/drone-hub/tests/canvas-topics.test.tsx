@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { applyCanvasTopicsChange, type CanvasTopic, type CanvasTopicsState } from '@drone/hub-model';
+import { applyCanvasTopicsChange, emptyTopicOwners, type CanvasTopic, type CanvasTopicsState } from '@drone/hub-model';
 import { CanvasTopicDeleteDialog } from '../src/droneHub/canvas/CanvasTopicSwitcher';
 import { createCanvasChatNodeId, createCanvasDroneNodeId } from '../src/droneHub/app/app-config';
 import { buildDroneBoardMembers, planTopicBoardPlacements } from '../src/droneHub/canvas/drone-board';
@@ -21,7 +21,7 @@ const hubTopic = (id: string) => useCanvasTopicsStore.getState().topics.find((it
 
 /** The Hub's topic routes, kept in memory: changes are applied as the Hub applies them. */
 function fakeHub() {
-  let state: CanvasTopicsState = { topics: [], groupItems: {} };
+  let state: CanvasTopicsState = { topics: [], groupItems: {}, owners: emptyTopicOwners(), homes: {} };
   const posted: unknown[][] = [];
   const original = globalThis.fetch;
   globalThis.fetch = (async (_url: string, init?: RequestInit) => {

@@ -56,7 +56,46 @@ export type TopicDetailView = {
   workspaces: TopicWorkspaceView[];
 };
 
+/** A change request as a Topic lists it, and why it is the Topic's. */
+export type TopicChangeRequestView = {
+  id: string;
+  number: number;
+  title: string;
+  status: string;
+  droneId: string | null;
+  droneName: string;
+  chatId: string | null;
+  chatName: string;
+  repoRoot: string;
+  sourceBranch: string | null;
+  destinationBranch: string;
+  createdAt: string;
+  updatedAt: string;
+  via: 'author' | 'branch' | 'added';
+};
+
+/** The fields of a stored change request a Topic reads. */
+export type TopicChangeRequestRecord = {
+  id: string;
+  number: number;
+  title: string;
+  status: string;
+  droneId: string | null;
+  droneName: string;
+  chatId: string | null;
+  chatName: string;
+  repoRoot: string;
+  source: { branch: string } | null;
+  destinationBranch: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type TopicViewDependencies = {
+  /** Every change request as stored, without assessing them; empty where change requests are off. */
+  changeRequests?: () => TopicChangeRequestRecord[];
+  /** Branches the Topic's member chats have worked in, each with its repository's main checkout. */
+  memberBranches?: (chatIds: string[]) => Promise<Array<{ repoRoot: string; branch: string }>>;
   service: TopicService;
   channels: () => TopicChannelPort | null;
   workspaces: TopicWorkspacePort;
@@ -76,6 +115,48 @@ export class TopicViews {
     const workspaces = await this.workspaceViews(state, topic);
     const members = await this.memberViews(state, topic, channels, workspaces);
     return { topic, full: isFullTopic(topic), members, channels, workspaces };
+  }
+
+  /**
+   * The Topic's change requests: opened by a member chat, from a branch a member worked in (same repository), or
+   * added by hand. Newest first.
+   */
+  async changeRequests(topicId: string): Promise<TopicChangeRequestView[]> {
+    const state = await this.deps.service.state();
+    const topic = state.topics.find((item) => item.id === topicId);
+    if (!topic) throw new TopicError(404, 'That Topic no longer exists.');
+    const records = this.deps.changeRequests?.() ?? [];
+    const members = new Set(topicMemberChatIds(topic));
+    const added = new Set(topic.items.flatMap((item) => (item.kind === 'change-request' ? [item.requestId] : [])));
+    const branches = new Set((await this.deps.memberBranches?.([...members]) ?? []).map((branch) => `${branch.repoRoot}\u0000${branch.branch}`));
+    const out: TopicChangeRequestView[] = [];
+    for (const record of records) {
+      const via = record.chatId && members.has(record.chatId)
+        ? 'author'
+        : record.source && branches.has(`${record.repoRoot}\u0000${record.source.branch}`)
+          ? 'branch'
+          : added.has(record.id)
+            ? 'added'
+            : null;
+      if (!via) continue;
+      out.push({
+        id: record.id,
+        number: record.number,
+        title: record.title,
+        status: record.status,
+        droneId: record.droneId,
+        droneName: record.droneName,
+        chatId: record.chatId,
+        chatName: record.chatName,
+        repoRoot: record.repoRoot,
+        sourceBranch: record.source?.branch ?? null,
+        destinationBranch: record.destinationBranch,
+        createdAt: record.createdAt,
+        updatedAt: record.updatedAt,
+        via,
+      });
+    }
+    return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
   /** The Topics a chat is in, as list_my_topics shows them. */
@@ -130,9 +211,13 @@ export class TopicViews {
         default: workspace.default,
         access: self?.workspaces[workspace.id]?.access ?? null,
       })),
-      changeRequests: topic.items.flatMap((item) => (item.kind === 'change-request'
-        ? [{ id: item.requestId, number: item.number, title: item.title }]
-        : [])),
+      changeRequests: (await this.changeRequests(topic.id)).map((request) => ({
+        number: request.number,
+        title: request.title,
+        status: request.status,
+        author: request.chatName,
+        branch: request.sourceBranch,
+      })),
       statusDocument: topic.statusDocLink ?? null,
     };
   }

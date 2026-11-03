@@ -80,6 +80,7 @@ export function registerTopicRoutes(
   }));
 
   router.get('/api/topics/:id', handle(async ({ params }) => ({ detail: await views.detail(params.id!) })));
+  router.get('/api/topics/:id/change-requests', handle(async ({ params }) => ({ requests: await views.changeRequests(params.id!) })));
 
   router.post('/api/topics/:id/setup', handle(async ({ actor, params }) => {
     userOnly(actor, 'set up Topics');

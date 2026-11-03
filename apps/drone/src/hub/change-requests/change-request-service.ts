@@ -336,6 +336,11 @@ export class ChangeRequestService {
     return await mapWithConcurrency(records, ASSESSMENT_CONCURRENCY, (record) => this.view(record));
   }
 
+  /** Every request as stored, newest first, without assessing any: for views that list many (Topics). */
+  listRecords(filters: { status?: ChangeRequestStatus } = {}): ChangeRequestRecord[] {
+    return this.deps.repository.list({ status: filters.status });
+  }
+
   /** How many requests of the drone's repository have a status, without assessing any; cheap enough to poll. */
   async countForDrone(droneId: string, status: ChangeRequestStatus): Promise<number> {
     const { root } = await this.checkouts.repositoryRootForDrone(droneId);

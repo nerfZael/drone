@@ -1,0 +1,290 @@
+import React from 'react';
+import { ownedBy, topicMemberChatIds, type CanvasTopic } from '@drone/hub-model';
+import { IconContainer } from '../icons';
+import { IconMonitor } from '../app/icons';
+import { subscribeCanvasTopics, useCanvasTopicsStore } from '../canvas/canvas-topics-store';
+import { useChannelList } from '../channels/channels-api';
+import { createCanvasChatNodeId } from '../app/app-config';
+import { SidebarContextMenu, type SidebarContextMenuItem } from '../app/SidebarContextMenu';
+import { useDroneHubUiStore } from '../app/use-drone-hub-ui-store';
+import { SidebarItemStateIndicator, sidebarChatDisplayState, sidebarDroneStateLabel } from '../overview/DroneCard';
+import {
+  sidebarChatLabelClass,
+  sidebarChatRowTone,
+  sidebarChatStateClass,
+  sidebarDensityClasses,
+  sidebarFolderLabelClass,
+} from '../sidebar/presentation';
+import { useAppConfirmDialog } from '../../ui/AppConfirmDialog';
+import { topicsApi, useTopicsEnabled } from './topics-api';
+import { openTopicPage, useTopicPageStore } from './topic-page-store';
+import { findChatById, useTopicsContext } from './TopicsContext';
+import { renameTopic, deleteTopic } from './topic-actions';
+
+const FOLDED_KEY = 'drone-hub:topics:folded';
+
+function readFolded(): Record<string, boolean> {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(FOLDED_KEY) ?? '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function IconPlus() {
+  return (
+    <svg viewBox="0 0 12 12" fill="none" className="h-3 w-3" aria-hidden="true">
+      <path d="M6 2v8M2 6h8" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function IconChevron({ open }: { open: boolean }) {
+  return (
+    <svg viewBox="0 0 12 12" fill="none" className={`h-3 w-3 transition-transform ${open ? 'rotate-90' : ''}`} aria-hidden="true">
+      <path d="m4 2.5 3.5 3.5L4 9.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+/** Where a chat runs: this computer, or a container. */
+export function RuntimeIcon({ runtime, className = 'h-3 w-3' }: { runtime: 'host' | 'container' | undefined; className?: string }) {
+  return (
+    <span className={`inline-flex shrink-0 items-center text-[var(--muted-dim)]`} title={runtime === 'container' ? 'Container' : 'Host'}>
+      {runtime === 'container' ? <IconContainer className={className} size={12} /> : <IconMonitor className={className} />}
+    </span>
+  );
+}
+
+/**
+ * The sidebar's Topics: one row per Topic, expanding to its member chats (owned first, then linked ones, fainter).
+ * The Topic's name opens its page; a chat opens the chat. Shown only when Topics are on in Settings.
+ */
+export function TopicsSidebarSection() {
+  const enabled = useTopicsEnabled();
+  React.useEffect(() => (enabled ? subscribeCanvasTopics() : undefined), [enabled]);
+  const topics = useCanvasTopicsStore((state) => state.topics);
+  const owners = useCanvasTopicsStore((state) => state.owners);
+  const { drones, openChat, busyChatNodeIds, unreadByChatNodeId } = useTopicsContext();
+  const openTopicId = useTopicPageStore((state) => state.topicId);
+  const sidebarDensityMode = useDroneHubUiStore((state) => state.sidebarDensityMode);
+  const density = sidebarDensityClasses(sidebarDensityMode);
+  const channels = useChannelList();
+  const confirm = useAppConfirmDialog();
+  const [folded, setFolded] = React.useState<Record<string, boolean>>(() => (typeof window === 'undefined' ? {} : readFolded()));
+  const [menu, setMenu] = React.useState<{ x: number; y: number; topic: CanvasTopic } | null>(null);
+  const [renaming, setRenaming] = React.useState<string | null>(null);
+  const [creating, setCreating] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+
+  if (!enabled) return null;
+
+  const shown = topics.filter((topic) => !topic.trashedAt);
+  const mentionsByTopic = (topic: CanvasTopic) => {
+    const ids = new Set(ownedBy(owners, 'channels', topic.id));
+    return (channels.data ?? []).reduce((total, channel) => total + (ids.has(channel.id) ? channel.mentionCount : 0), 0);
+  };
+  const toggle = (topicId: string) => {
+    setFolded((current) => {
+      const next = { ...current, [topicId]: !current[topicId] };
+      try {
+        window.localStorage.setItem(FOLDED_KEY, JSON.stringify(next));
+      } catch {
+        // Folding is only remembered where storage works.
+      }
+      return next;
+    });
+  };
+  const menuItems = (topic: CanvasTopic): SidebarContextMenuItem[] => [
+    { id: 'open', label: 'Open topic', onSelect: () => openTopicPage(topic.id) },
+    { id: 'members', label: 'Members', onSelect: () => openTopicPage(topic.id, 'members') },
+    { id: 'rename', label: 'Rename', separatorBefore: true, onSelect: () => setRenaming(topic.id) },
+    {
+      id: 'delete',
+      label: 'Delete topic…',
+      tone: 'danger',
+      separatorBefore: true,
+      onSelect: () => void deleteTopic(topic, confirm).catch((cause) => setError(String(cause?.message ?? cause))),
+    },
+  ];
+
+  return (
+    <section className="mb-2 flex flex-col gap-0.5" data-sidebar-topics="">
+      <div className="group/topics-header flex min-h-7 items-center gap-1 px-1.5">
+        <span className={`${sidebarFolderLabelClass} ${density.folderLabel}`}>Topics</span>
+        <button
+          type="button"
+          onClick={() => setCreating(true)}
+          className="inline-flex h-6 w-6 flex-shrink-0 items-center justify-center rounded text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg)]"
+          title="New topic"
+          aria-label="New topic"
+        >
+          <IconPlus />
+        </button>
+      </div>
+      {error ? (
+        <button type="button" onClick={() => setError(null)} className="mx-2 rounded px-1.5 py-1 text-left text-11 text-[var(--red)] hover:bg-[var(--hover)]" title="Dismiss">
+          {error}
+        </button>
+      ) : null}
+      {creating ? (
+        <TopicNameInput
+          placeholder="Topic name"
+          onSubmit={async (name) => {
+            const topic = await topicsApi.create({ name });
+            setCreating(false);
+            openTopicPage(topic.id);
+          }}
+          onCancel={() => setCreating(false)}
+        />
+      ) : null}
+      {shown.map((topic) => {
+        const open = !folded[topic.id];
+        const mentions = mentionsByTopic(topic);
+        const members = topicMemberChatIds(topic)
+          .map((chatId) => ({ chatId, found: findChatById(drones, chatId), owned: owners.chats[chatId] === topic.id }))
+          .filter((member) => member.found)
+          .sort((a, b) => Number(b.owned) - Number(a.owned));
+        return (
+          <div key={topic.id} className="flex flex-col gap-0" onContextMenu={(event) => {
+            event.preventDefault();
+            setMenu({ x: event.clientX, y: event.clientY, topic });
+          }}>
+            {renaming === topic.id ? (
+              <TopicNameInput
+                initial={topic.name}
+                placeholder="Topic name"
+                onSubmit={async (name) => {
+                  renameTopic(topic.id, name);
+                  setRenaming(null);
+                }}
+                onCancel={() => setRenaming(null)}
+              />
+            ) : (
+              <div
+                className={`group/topic-row relative flex min-w-0 items-center rounded-[var(--sidebar-row-radius)] ${density.folderRow} ${
+                  openTopicId === topic.id ? 'bg-[var(--selected)] text-[var(--fg)]' : 'text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg-secondary)]'
+                }`}
+              >
+                {openTopicId === topic.id ? (
+                  <span className="pointer-events-none absolute inset-y-1 left-0 w-0.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
+                ) : null}
+                {members.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => toggle(topic.id)}
+                    aria-expanded={open}
+                    aria-label={open ? `Fold ${topic.name}` : `Unfold ${topic.name}`}
+                    className="ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-[var(--muted-dim)] hover:text-[var(--fg)]"
+                  >
+                    <IconChevron open={open} />
+                  </button>
+                ) : <span className="ml-1 h-5 w-5 shrink-0" aria-hidden="true" />}
+                <button
+                  type="button"
+                  onClick={() => openTopicPage(topic.id)}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch pl-1 pr-2 text-left dh-type-control-compact"
+                  aria-current={openTopicId === topic.id ? 'page' : undefined}
+                  title={topic.name}
+                  aria-label={`Topic ${topic.name}`}
+                >
+                  <span className="min-w-0 flex-1 truncate text-[var(--sidebar-fg)]">{topic.name}</span>
+                  {mentions > 0 ? (
+                    <span
+                      className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--red)] px-1 text-[9px] font-[var(--weight-bold)] tabular-nums text-white"
+                      title={`${mentions} mention${mentions === 1 ? '' : 's'} of you in its channels`}
+                    >
+                      {mentions > 99 ? '99+' : mentions}
+                    </span>
+                  ) : null}
+                </button>
+              </div>
+            )}
+            {open && members.length > 0 ? (
+              <div className={`${density.chatIndent} flex flex-col gap-0 border-l border-[var(--tree-guide)] pl-1`}>
+                {members.map(({ chatId, found, owned }) => {
+                  const { drone, chatName } = found!;
+                  const nodeId = createCanvasChatNodeId(drone.id, chatName);
+                  const busy = (drone.busyChats ?? []).includes(chatName) || busyChatNodeIds.has(nodeId);
+                  const unread = (drone.unreadChats ?? []).includes(chatName) || unreadByChatNodeId[nodeId] === true;
+                  const approval = (drone.approvalChats ?? []).includes(chatName);
+                  const state = sidebarChatDisplayState(drone, busy, approval, (drone.queuedChats ?? []).includes(chatName));
+                  const label = sidebarDroneStateLabel(state, unread);
+                  return (
+                    <button
+                      key={chatId}
+                      type="button"
+                      onClick={() => openChat(drone.id, chatName)}
+                      className={`relative flex items-center gap-1 rounded border text-left transition-colors ${density.chatRow} ${sidebarChatRowTone({})} ${owned ? '' : 'opacity-70'}`}
+                      title={`${chatName} · ${drone.name}${owned ? '' : ' · linked'}`}
+                      aria-label={`${topic.name} / ${chatName}`}
+                    >
+                      <span className={sidebarChatStateClass} title={label} role="img" aria-label={label}>
+                        <SidebarItemStateIndicator state={state} unread={unread} showReadyAnchor />
+                      </span>
+                      <span className={sidebarChatLabelClass}>{chatName}</span>
+                      <RuntimeIcon runtime={drone.runtime} />
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+          </div>
+        );
+      })}
+      {menu ? (
+        <SidebarContextMenu x={menu.x} y={menu.y} label={`Topic ${menu.topic.name}`} items={menuItems(menu.topic)} onClose={() => setMenu(null)} />
+      ) : null}
+    </section>
+  );
+}
+
+export function TopicNameInput({
+  initial = '',
+  placeholder,
+  onSubmit,
+  onCancel,
+}: {
+  initial?: string;
+  placeholder: string;
+  onSubmit: (name: string) => Promise<void>;
+  onCancel: () => void;
+}) {
+  const [value, setValue] = React.useState(initial);
+  const [busy, setBusy] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const submit = async () => {
+    const name = value.trim();
+    if (!name || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onSubmit(name);
+    } catch (cause: any) {
+      setError(String(cause?.message ?? cause));
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="mx-1 flex flex-col gap-0.5">
+      <input
+        autoFocus
+        value={value}
+        disabled={busy}
+        placeholder={placeholder}
+        aria-label={placeholder}
+        onChange={(event) => setValue(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') void submit();
+          if (event.key === 'Escape') onCancel();
+        }}
+        onBlur={() => {
+          if (!value.trim() && !busy) onCancel();
+        }}
+        className="h-7 rounded border border-[var(--accent-border)] bg-[var(--panel)] px-2 text-12 text-[var(--fg)] outline-none"
+      />
+      {error ? <span className="px-1 text-11 text-[var(--red)]">{error}</span> : null}
+    </div>
+  );
+}
