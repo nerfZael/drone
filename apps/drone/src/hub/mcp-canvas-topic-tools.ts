@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { normalizeCanvasTopicItems, type CanvasTopic } from '@drone/hub-model';
+import { topicsEnabledForAgents } from './topics/topic-hooks';
 
 type RequestJson = (pathname: string, init?: RequestInit, timeoutMs?: number) => Promise<any>;
 type ToolResult = (data: Record<string, unknown>) => any;
@@ -94,7 +95,8 @@ export function registerCanvasTopicTools(
     },
   );
 
-  if (!input.chat?.()) return;
+  // A chat's own Topics only while Topics are on in Settings.
+  if (!input.chat?.() || !topicsEnabledForAgents) return;
 
   server.registerTool(
     'list_my_topics',

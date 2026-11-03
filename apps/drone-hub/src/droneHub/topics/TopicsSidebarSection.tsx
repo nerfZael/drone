@@ -150,6 +150,11 @@ export function TopicsSidebarSection() {
           .map((chatId) => ({ chatId, found: findChatById(drones, chatId), owned: owners.chats[chatId] === topic.id }))
           .filter((member) => member.found)
           .sort((a, b) => Number(b.owned) - Number(a.owned));
+        // Shown on the row itself, so a folded Topic still says its agents are busy.
+        const working = members.filter(({ found }) => {
+          const { drone, chatName } = found!;
+          return (drone.busyChats ?? []).includes(chatName) || busyChatNodeIds.has(createCanvasChatNodeId(drone.id, chatName));
+        }).length;
         return (
           <TopicDropTarget key={topic.id} topic={topic} onError={setError}>
           <div className="flex flex-col gap-0" onContextMenu={(event) => {
@@ -195,6 +200,14 @@ export function TopicsSidebarSection() {
                   aria-label={`Topic ${topic.name}`}
                 >
                   <span className="min-w-0 flex-1 truncate text-[var(--sidebar-fg)]">{topic.name}</span>
+                  {working > 0 ? (
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--yellow)]"
+                      title={`${working} working`}
+                      role="img"
+                      aria-label={`${working} working`}
+                    />
+                  ) : null}
                   {mentions > 0 ? (
                     <span
                       className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--red)] px-1 text-[9px] font-[var(--weight-bold)] tabular-nums text-white"

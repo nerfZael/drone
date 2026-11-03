@@ -6394,6 +6394,7 @@ async function startDroneHubApiServerWithLifecycle(
     workspaces: agentChatWorkspaces,
     resolveChats: (chatIds) => resourceSubscriptionRepository?.resolveChatResources(chatIds) ?? new Map(),
     changeRequests: () => changeRequestService?.listRecords() ?? [],
+    readStoredAccess: (chat) => readChatMetadataFromStore(chat).chat?.workspaceAccess,
     chatIdOf: (droneId, chatName) => {
       const model: any = readCanonicalChatActivityModel(droneId, chatName);
       const id = model?.drones?.[droneId]?.chats?.[chatName]?.id;

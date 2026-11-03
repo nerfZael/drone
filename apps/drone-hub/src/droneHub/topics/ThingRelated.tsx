@@ -1,4 +1,5 @@
 import React from 'react';
+import { bringMainWindowForward } from './main-window';
 import { Popover } from 'radix-ui';
 import { requestJson } from '../http';
 import { useTopicsEnabled } from './topics-api';
@@ -48,9 +49,10 @@ export function ThingRelated({ kind, id, className }: { kind: 'workspace' | 'cha
   }, [id, kind, open]);
   if (!enabled || !id) return null;
   const titles = TITLES[kind];
-  const go = (work: () => void) => () => {
+  const go = (work: () => void) => (event: React.MouseEvent) => {
     setOpen(false);
     work();
+    bringMainWindowForward(event.currentTarget);
   };
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>

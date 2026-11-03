@@ -242,10 +242,17 @@ export class TopicService {
     return this.settingsStore.read();
   }
 
+  private settingsListener: ((settings: TopicSettings) => void) | null = null;
+
+  onSettingsChange(listener: (settings: TopicSettings) => void): void {
+    this.settingsListener = listener;
+  }
+
   async updateSettings(input: Partial<Record<keyof TopicSettings, unknown>>): Promise<TopicSettings> {
     const current = await this.settingsStore.read();
     const next = parseTopicSettings({ ...current, ...input });
     await this.settingsStore.write(next);
+    this.settingsListener?.(next);
     hubChangeEvents.emitCanvasTopicsChange();
     return next;
   }

@@ -21,3 +21,13 @@ export let topicDeleteHook: ((topicId: string) => Promise<boolean>) | null = nul
 export function setTopicDeleteHook(hook: typeof topicDeleteHook): void {
   topicDeleteHook = hook;
 }
+
+/**
+ * Whether agents are told about Topics (MCP instructions, list_my_topics and get_topic): only while Topics are on
+ * in Settings. Kept in step with the setting by topic-setup.ts; off before that and in the standalone MCP server.
+ */
+export let topicsEnabledForAgents = false;
+
+export function setTopicsEnabledForAgents(enabled: boolean): void {
+  topicsEnabledForAgents = enabled;
+}

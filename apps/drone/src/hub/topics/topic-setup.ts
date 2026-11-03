@@ -20,7 +20,7 @@ import {
 } from './topic-service';
 import { TopicViews, type TopicChangeRequestRecord, type TopicMemberBranch } from './topic-views';
 import { registerTopicRoutes } from './topic-routes';
-import { setTopicChatCreatedHook, setTopicChatStartedHook, setTopicDeleteHook } from './topic-hooks';
+import { setTopicChatCreatedHook, setTopicChatStartedHook, setTopicDeleteHook, setTopicsEnabledForAgents } from './topic-hooks';
 
 const USER = { kind: 'user' } as const;
 
@@ -81,13 +81,22 @@ export const workspacePort: TopicWorkspacePort = {
   purge: async (workspaceId) => (await userWorkspaces().purge(workspaceId)).trashedPath,
 };
 
-export function accessPort(workspaces: Pick<AgentChatWorkspaces, 'reconcileAccess' | 'accessById'>): TopicAccessPort {
+/** A chat's saved Workspaces selection as stored in its chat entry: read without building its catalog. */
+type StoredAccessReader = (chat: { droneId: string; chatName: string }) => unknown;
+
+export function accessPort(
+  workspaces: Pick<AgentChatWorkspaces, 'reconcileAccess' | 'accessById'>,
+  readStoredAccess?: StoredAccessReader,
+): TopicAccessPort {
   return {
     reconcile: async (chat, workspaceId, decide) => {
       await workspaces.reconcileAccess({ droneId: chat.droneId, chatName: chat.chatName }, userWorkspaceTargetId(workspaceId), decide);
     },
     accessByWorkspace: async (chat) => {
-      const byTarget = await workspaces.accessById({ droneId: chat.droneId, chatName: chat.chatName });
+      // The saved selection is what the chat has: reading it builds no catalog and makes no home or first selection.
+      const byTarget = readStoredAccess
+        ? storedAccessById(readStoredAccess({ droneId: chat.droneId, chatName: chat.chatName }))
+        : await workspaces.accessById({ droneId: chat.droneId, chatName: chat.chatName });
       const out = new Map<string, { read: boolean; write: boolean; execute: boolean }>();
       for (const [targetId, permissions] of byTarget) {
         const id = workspaceIdOfTarget(targetId);
@@ -96,6 +105,17 @@ export function accessPort(workspaces: Pick<AgentChatWorkspaces, 'reconcileAcces
       return out;
     },
   };
+}
+
+function storedAccessById(value: unknown): Map<string, { read: boolean; write: boolean; execute: boolean }> {
+  const out = new Map<string, { read: boolean; write: boolean; execute: boolean }>();
+  const targets = (value as { targets?: unknown } | null | undefined)?.targets;
+  if (!Array.isArray(targets)) return out;
+  for (const target of targets) {
+    if (!target || typeof target.id !== 'string') continue;
+    out.set(target.id, { read: target.read !== false, write: target.write === true, execute: target.execute === true });
+  }
+  return out;
 }
 
 /** Topics on this Hub: the service, its rules in the channel service, and its API. */
@@ -109,10 +129,12 @@ export function setUpTopics(input: {
   memberBranches?: (chatIds: string[]) => Promise<TopicMemberBranch[]>;
   /** A chat's id by its drone and name, or null while it has none. */
   chatIdOf?: (droneId: string, chatName: string) => string | null;
+  /** A chat's saved Workspaces selection, straight from its chat entry. */
+  readStoredAccess?: StoredAccessReader;
   log?: (level: 'info' | 'warn', message: string, details?: Record<string, unknown>) => void;
 }): TopicService {
   const channels = input.channels ? channelPort(input.channels) : null;
-  const access = accessPort(input.workspaces);
+  const access = accessPort(input.workspaces, input.readStoredAccess);
   const service = new TopicService({
     topics: canvasTopics(),
     grants: new TopicGrants(),
@@ -146,6 +168,9 @@ export function setUpTopics(input: {
     channelDeleted: (channelId) => service.channelDeleted(channelId),
   });
   setTopicChatCreatedHook((created) => service.chatCreated(created));
+  // Agents hear about Topics only while they are on; agents connecting after a change see it.
+  void service.readSettings().then((settings) => setTopicsEnabledForAgents(settings.enabled)).catch(() => undefined);
+  service.onSettingsChange((settings) => setTopicsEnabledForAgents(settings.enabled));
   // Container chats started from a Topic join it once their drone has made them.
   let pendingChats = true;
   hubChangeEvents.onChatWrite(({ droneId, chatName }) => {
