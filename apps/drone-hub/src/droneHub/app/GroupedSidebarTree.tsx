@@ -1,4 +1,6 @@
 import { deletableChatNames as planChatDeletion } from '@drone/hub-model/sidebar';
+import { useTopicSettingsStore } from '../topics/topics-api';
+import { chooseTopicFor } from '../topics/TopicChooser';
 import { useChatDeleting, useChatDeletionStore } from './chat-deletion-store';
 import { DetachedChatIndicator, detachChatMenuItems } from './DetachedChatIndicator';
 import React from 'react';
@@ -661,6 +663,7 @@ const GroupedSidebarChatRowDnd = React.memo(function GroupedSidebarChatRowDnd({ 
     actionsEnabled = true,
   } = useGroupedSidebarTreeContext();
   const densityClasses = sidebarDensityClasses(sidebarDensityMode);
+  const topicsEnabled = useTopicSettingsStore((state) => state.settings.enabled);
   const chatRenameErrorId = React.useId();
   const [contextMenuPosition, setContextMenuPosition] = React.useState<{
     x: number;
@@ -956,6 +959,14 @@ const GroupedSidebarChatRowDnd = React.memo(function GroupedSidebarChatRowDnd({ 
               onSelect: () =>
                 openChatWorkspaces({ droneId: drone.id, chatName, droneLabel: uiDroneName(drone.name) }),
             },
+            ...(topicsEnabled ? [{
+              id: 'add-to-topic',
+              label: selectedChatNames.length > 1 ? `Add ${selectedChatNames.length} chats to a topic…` : 'Add to topic…',
+              onSelect: () => {
+                const chatIds = selectedChatNames.flatMap((name) => (drone.chatIds?.[name] ? [drone.chatIds[name]!] : []));
+                if (chatIds.length) chooseTopicFor({ kind: 'chats', chatIds, label: selectedChatNames.length > 1 ? `${chatIds.length} chats` : chatName });
+              },
+            } satisfies SidebarContextMenuItem] : []),
             {
               id: 'rename-chat',
               label: 'Rename chat',

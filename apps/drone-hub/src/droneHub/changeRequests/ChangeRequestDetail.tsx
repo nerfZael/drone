@@ -1,4 +1,6 @@
 import React from 'react';
+import { useTopicSettingsStore } from '../topics/topics-api';
+import { chooseTopicFor } from '../topics/TopicChooser';
 import type {
   ChangeRequestChanges,
   ChangeRequestRevisionView,
@@ -398,6 +400,7 @@ export function ChangeRequestDetail({
     void mutate('close', () => closeChangeRequest(request.number));
   }, [confirm, mutate, request.number]);
 
+  const topicsEnabled = useTopicSettingsStore((state) => state.settings.enabled);
   const header = (
     <div className="border-b border-[var(--border-subtle)]">
       {/* Back and the actions on one line; then the title in full, and what state the request is in. */}
@@ -413,6 +416,20 @@ export function ChangeRequestDetail({
           <span className="truncate">Change requests</span>
         </button>
         <div className="ml-auto flex shrink-0 items-center gap-1">
+          {topicsEnabled ? (
+            <button
+              type="button"
+              onClick={() => chooseTopicFor({
+                kind: 'items',
+                items: [{ kind: 'change-request', requestId: `number:${request.number}`, droneId: request.droneId ?? '', number: request.number, title: request.title }],
+                label: `#${request.number}`,
+              })}
+              className="inline-flex h-6 items-center rounded-[var(--radius-medium)] px-1.5 text-caption text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg-secondary)]"
+              title="Add this change request to a topic"
+            >
+              Add to topic…
+            </button>
+          ) : null}
           <UiToolbarIconButton
             size="xsmall"
             label="GitHub mirror options"

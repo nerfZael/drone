@@ -33,7 +33,8 @@ import { IconBell, IconBellOff, IconChevronRight, IconClose, IconHash, IconPause
 import type { DroppedChat } from './use-chat-drop-target';
 import { chatDisplayName, isChatWorking, sharedDroneName } from './channel-presentation';
 import { subscribeCanvasTopics, useCanvasTopicsStore } from '../canvas/canvas-topics-store';
-import { useTopicsEnabled } from '../topics/topics-api';
+import { topicsApi, useTopicsEnabled } from '../topics/topics-api';
+import { chooseTopicFor } from '../topics/TopicChooser';
 import { openTopicPage } from '../topics/topic-page-store';
 
 type Props = {
@@ -190,9 +191,11 @@ function ChannelList({
   droneById,
   onMessageChat,
   topicOnly = false,
+  onError,
 }: {
   /** One Topic's channels only: no direct messages and no grouping. */
   topicOnly?: boolean;
+  onError?: (message: string) => void;
   droneById: Props['droneById'];
   /** Opens your direct conversation with a chat. */
   onMessageChat: (droneId: string, chatName: string) => void;
@@ -326,10 +329,24 @@ function ChannelList({
                   size="xsmall"
                   entries={[
                     { id: 'rename', label: 'Rename channel' },
+                    ...(topicsEnabled
+                      ? [
+                        { id: 'move-to-topic', label: ownerByChannel[channel.id] ? 'Move to another topic…' : 'Move to topic…' },
+                        ...(ownerByChannel[channel.id] ? [] : [{ id: 'make-topic', label: 'Make topic from channel' }]),
+                      ]
+                      : []),
                     { kind: 'separator', id: 'separator' },
                     { id: 'delete', label: 'Delete channel', tone: 'danger' },
                   ]}
-                  onSelect={(id) => (id === 'rename' ? onStartRename(channel.id) : onDelete(channel))}
+                  onSelect={(id) => {
+                    if (id === 'rename') onStartRename(channel.id);
+                    else if (id === 'move-to-topic') chooseTopicFor({ kind: 'channel', channelId: channel.id, label: channel.name });
+                    else if (id === 'make-topic') {
+                      void topicsApi.create({ name: channel.name, fromChannelId: channel.id })
+                        .then((topic) => openTopicPage(topic.id))
+                        .catch((cause) => onError?.(errorText(cause)));
+                    } else onDelete(channel);
+                  }}
                   className="[&_button]:!border-transparent [&_button]:!bg-transparent"
                 />
               </div>
@@ -1151,6 +1168,7 @@ export function ChannelsDock({ droneById, onOpenChat, topicFilter = null }: Prop
       onCancelRename={() => setRenamingId(null)}
       onDelete={(channel) => void remove(channel)}
       topicOnly={Boolean(topicFilter)}
+      onError={setError}
       droneById={droneById}
       onMessageChat={(droneId, chatName) => {
         setListOpen(false);

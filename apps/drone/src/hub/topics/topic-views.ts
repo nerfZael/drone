@@ -127,7 +127,10 @@ export class TopicViews {
     if (!topic) throw new TopicError(404, 'That Topic no longer exists.');
     const records = this.deps.changeRequests?.() ?? [];
     const members = new Set(topicMemberChatIds(topic));
-    const added = new Set(topic.items.flatMap((item) => (item.kind === 'change-request' ? [item.requestId] : [])));
+    // Added by id, or (from the apps, which know change requests by number) by number.
+    const added = new Set(topic.items.flatMap((item) => (item.kind === 'change-request'
+      ? [item.requestId, ...(item.number ? [`number:${item.number}`] : [])]
+      : [])));
     const branches = new Set((await this.deps.memberBranches?.([...members]) ?? []).map((branch) => `${branch.repoRoot}\u0000${branch.branch}`));
     const out: TopicChangeRequestView[] = [];
     for (const record of records) {
@@ -135,7 +138,7 @@ export class TopicViews {
         ? 'author'
         : record.source && branches.has(`${record.repoRoot}\u0000${record.source.branch}`)
           ? 'branch'
-          : added.has(record.id)
+          : added.has(record.id) || added.has(`number:${record.number}`)
             ? 'added'
             : null;
       if (!via) continue;
