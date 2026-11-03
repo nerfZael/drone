@@ -4,7 +4,7 @@ import { FileTypeIcon, FolderTypeIcon } from '../files/FileTypeIcon';
 import type { CanvasNodeActions } from './CanvasNodeCard';
 
 /** The kinds of topic items that are not drones or chats. */
-export type CanvasOtherItem = Extract<CanvasTopicItem, { kind: 'drone-group' | 'chat-group' | 'workspace' | 'file' | 'worktree' }>;
+export type CanvasOtherItem = Extract<CanvasTopicItem, { kind: 'drone-group' | 'chat-group' | 'workspace' | 'file' | 'worktree' | 'change-request' }>;
 
 const iconClass = 'h-3.5 w-3.5 flex-shrink-0';
 
@@ -30,6 +30,17 @@ function BranchIcon() {
   );
 }
 
+function ChangeRequestIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" className={iconClass} aria-hidden="true">
+      <circle cx="4.5" cy="3.5" r="1.5" />
+      <circle cx="4.5" cy="12.5" r="1.5" />
+      <circle cx="11.5" cy="12.5" r="1.5" />
+      <path d="M4.5 5v6M11.5 11V6.5c0-1.1-.9-2-2-2H7.5M9 3l-1.5 1.5L9 6" />
+    </svg>
+  );
+}
+
 function WorkspaceIcon() {
   return (
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" className={iconClass} aria-hidden="true">
@@ -49,6 +60,8 @@ function ItemIcon({ item }: { item: CanvasOtherItem }) {
       return <WorkspaceIcon />;
     case 'worktree':
       return <BranchIcon />;
+    case 'change-request':
+      return <ChangeRequestIcon />;
     case 'file':
       return item.directory ? <FolderTypeIcon path={item.path} size={14} /> : <FileTypeIcon path={item.path} size={14} />;
   }
@@ -65,6 +78,8 @@ export function itemKindLabel(item: CanvasOtherItem): string {
       return 'Workspace';
     case 'worktree':
       return 'Worktree';
+    case 'change-request':
+      return 'Change request';
     case 'file':
       return item.directory ? 'Folder' : 'File';
   }

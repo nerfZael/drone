@@ -11,7 +11,7 @@ import type { DroneSummary } from '../types';
 import { buildDroneBoardMembers, type DroneBoardMember } from './drone-board';
 import type { OptimisticBoardMember } from './use-drone-canvas-store';
 import type { DroneHubDragData } from '../app/drone-hub-dnd';
-import { currentChatName, topicItemNodeId, type CanvasGroupRef } from './topic-items';
+import { changeRequestItemLabel, currentChatName, topicItemNodeId, type CanvasGroupRef } from './topic-items';
 import { withoutComposerSideChats } from '../app/composer-side-chats';
 
 /**
@@ -207,6 +207,9 @@ export function buildTopicBoard(input: TopicBoardInput): TopicBoard {
       case 'worktree':
         if (!droneById[item.droneId]) break;
         add({ nodeId: topicItemNodeId(item), item, via: 'item', label: item.branch || item.path.split('/').filter(Boolean).pop() || item.path });
+        break;
+      case 'change-request':
+        add({ nodeId: topicItemNodeId(item), item, via: 'item', label: changeRequestItemLabel(item) });
         break;
     }
   }

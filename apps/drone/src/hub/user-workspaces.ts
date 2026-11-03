@@ -164,6 +164,8 @@ async function exists(target: string): Promise<boolean> {
 }
 
 async function moveFolder(from: string, to: string): Promise<void> {
+  // A Topic's workspaces sit in folders of their own inside the directory.
+  await fs.mkdir(path.dirname(to), { recursive: true });
   try {
     await fs.rename(from, to);
   } catch (error: any) {
@@ -309,10 +311,19 @@ export class UserWorkspaces {
   }
 
   create(nameRaw: unknown): Promise<UserWorkspace> {
+    return this.createIn(nameRaw, null);
+  }
+
+  /**
+   * A created workspace in a folder of the workspaces directory (`parentFolders`, e.g. ['topics', 'Timeline Editor'] for
+   * a Topic's workspaces), or at its top with null. The folder is made if it is not there.
+   */
+  createIn(nameRaw: unknown, parentFolders: string[] | null): Promise<UserWorkspace> {
     return this.change(async (stored) => {
       const name = cleanName(nameRaw);
       if (stored.workspaces.length >= MAX_WORKSPACES) throw badRequest(`You can have at most ${MAX_WORKSPACES} workspaces.`);
-      const folder = folderNameFor(name);
+      const parents = (parentFolders ?? []).map((part) => folderNameFor(part));
+      const folder = [...parents, folderNameFor(name)].join('/');
       if (folder.toLowerCase() === COMPANION_HOME_FOLDER)
         throw badRequest(`“${folder}” is the folder of Companion home. Choose another name.`, 409);
       const directory = this.directoryOf(stored);

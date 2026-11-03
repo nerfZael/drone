@@ -146,8 +146,25 @@ export type ChannelServiceDependencies = {
 
 const REPLY_PREVIEW_CHARS = 300;
 
+/**
+ * Topics' rules for their channels (apps/drone/src/hub/topics): a Topic channel's members are Topic members, the
+ * default channel keeps its members, and it is deleted only with its Topic.
+ */
+export type ChannelTopicHooks = {
+  beforeMembersAdded(channelId: string, chatIds: string[], actor: ChannelActor): Promise<void>;
+  leaveBlocker(channelId: string, chatId: string): Promise<string | null>;
+  deleteBlocker(channelId: string): Promise<string | null>;
+  channelDeleted(channelId: string): Promise<void>;
+};
+
 export class ChannelService {
+  private topicHooks: ChannelTopicHooks | null = null;
+
   constructor(private readonly deps: ChannelServiceDependencies) {}
+
+  setTopicHooks(hooks: ChannelTopicHooks | null): void {
+    this.topicHooks = hooks;
+  }
 
   private get repository(): ChannelRepository {
     return this.deps.repository;
@@ -249,8 +266,12 @@ export class ChannelService {
   async deleteChannel(actor: ChannelActor, channelId: string): Promise<void> {
     this.requireUser(actor, 'delete channels');
     const channel = this.requireChannel(channelId);
+    const blocker = await this.topicHooks?.deleteBlocker(channel.id);
+    if (blocker) throw new ChannelError(409, blocker);
     await this.deps.subscriptions?.cancelChannelSubscriptions(channel.id);
     await this.repository.deleteChannel(channel.id);
+    await this.topicHooks?.channelDeleted(channel.id).catch((error) =>
+      this.deps.log?.('warn', 'a deleted channel is still listed in its Topic', { channelId: channel.id, error: String(error) }));
     hubChangeEvents.emitChannelsChange(null);
   }
 
@@ -536,6 +557,13 @@ export class ChannelService {
       else notFound.push(describeChatRef(ref));
     }
     if (notFound.length) throw new ChannelError(404, `chat not found: ${notFound.join(', ')}`);
+    if (this.topicHooks) {
+      try {
+        await this.topicHooks.beforeMembersAdded(channel.id, locations.map((location) => location.chatId), actor);
+      } catch (error: any) {
+        throw new ChannelError(typeof error?.status === 'number' ? error.status : 400, error?.message ?? String(error));
+      }
+    }
     let added: ChannelMemberRecord[];
     try {
       added = await this.repository.addMembers(
@@ -588,6 +616,8 @@ export class ChannelService {
         throw new ChannelError(403, 'a chat can only remove itself and the chats it added');
       }
     }
+    const blocker = await this.topicHooks?.leaveBlocker(channel.id, member.chatId);
+    if (blocker) throw new ChannelError(409, blocker);
     await this.deps.subscriptions?.cancelChannelSubscriptions(channel.id, [member.chatId]);
     await this.repository.removeMember(channel.id, member.chatId);
     hubChangeEvents.emitChannelsChange(channel.id, 'members');

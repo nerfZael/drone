@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   applyCanvasTopicsChange,
+  emptyTopicOwners,
   normalizeCanvasTopicsState,
   type CanvasItemContainer,
   type CanvasTopic,
@@ -23,7 +24,7 @@ type CanvasTopicsStore = CanvasTopicsState & {
   error: string | null;
 };
 
-const EMPTY: CanvasTopicsState = { topics: [], groupItems: {} };
+const EMPTY: CanvasTopicsState = { topics: [], groupItems: {}, owners: emptyTopicOwners(), homes: {} };
 
 export const useCanvasTopicsStore = create<CanvasTopicsStore>()(() => ({ ...EMPTY, loaded: false, error: null }));
 
@@ -41,7 +42,7 @@ function show(state: CanvasTopicsState) {
       // The Hub will refuse it too; its answer settles what is shown.
     }
   }
-  useCanvasTopicsStore.setState({ topics: shown.topics, groupItems: shown.groupItems, loaded: true });
+  useCanvasTopicsStore.setState({ topics: shown.topics, groupItems: shown.groupItems, owners: shown.owners, homes: shown.homes, loaded: true });
 }
 
 export async function loadCanvasTopics(): Promise<void> {
@@ -58,7 +59,7 @@ export async function loadCanvasTopics(): Promise<void> {
 export function changeCanvasTopics(changes: CanvasTopicsChange[]): Promise<boolean> {
   if (changes.length === 0) return Promise.resolve(true);
   const current = useCanvasTopicsStore.getState();
-  let next: CanvasTopicsState = { topics: current.topics, groupItems: current.groupItems };
+  let next: CanvasTopicsState = { topics: current.topics, groupItems: current.groupItems, owners: current.owners, homes: current.homes };
   try {
     for (const change of changes) next = applyCanvasTopicsChange(next, change);
   } catch (error: any) {
@@ -66,7 +67,7 @@ export function changeCanvasTopics(changes: CanvasTopicsChange[]): Promise<boole
     return Promise.resolve(false);
   }
   pending.push(...changes);
-  useCanvasTopicsStore.setState({ topics: next.topics, groupItems: next.groupItems, error: null });
+  useCanvasTopicsStore.setState({ topics: next.topics, groupItems: next.groupItems, owners: next.owners, homes: next.homes, error: null });
   const run = sending.catch(() => {}).then(async () => {
     try {
       const answer = normalizeCanvasTopicsState(await requestJson<CanvasTopicsState>('/api/canvas/topics', {
@@ -120,7 +121,8 @@ export function createCanvasTopicId(): string {
 }
 
 /** Test hook: forget what was loaded and sent. */
-export function resetCanvasTopicsForTests(state: CanvasTopicsState = EMPTY) {
+export function resetCanvasTopicsForTests(input: Partial<CanvasTopicsState> = EMPTY) {
+  const state: CanvasTopicsState = { ...EMPTY, ...input };
   pending = [];
   sending = Promise.resolve();
   loadSeq += 1;

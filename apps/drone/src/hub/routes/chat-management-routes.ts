@@ -16,6 +16,7 @@ import { parseRequestSchema } from '../request-schema';
 import { isWorkflowChatEntry } from '../workflows/workflow-chat-metadata';
 import { isSideChatEntry, sideChatDescendantNames } from '../side-chat-checkpoint';
 import type { LegacyRouteDependencyContract, LegacyRouteHandler } from './legacy-route';
+import { topicChatCreatedHook } from '../topics/topic-hooks';
 
 type ChatManagementRouteDependencyName =
   | 'trashChatById'
@@ -422,6 +423,19 @@ export function createChatManagementRouteHandler(
             checkpointId: body?.checkpointId,
             ...(body?.createdBy ? { createdBy: body.createdBy } : {}),
           });
+          const newChatId = String((created.chat as any)?.id ?? '').trim();
+          // A chat made by a chat in a Topic, or cloned from one, belongs to that chat's home Topic. Side chats stay out.
+          if (newChatId && body?.sideChat !== true) {
+            const creatorChatId = String(body?.createdBy?.chatId ?? '').trim();
+            const sourceChatId = !creatorChatId && copyFrom && creationMode === 'clone-history'
+              ? String(readChatMetadataFromStore({ droneId, chatName: copyFrom }).chat?.id ?? '').trim()
+              : '';
+            const fromChatId = creatorChatId || sourceChatId;
+            if (fromChatId) {
+              await topicChatCreatedHook?.({ fromChatId, chatId: newChatId, via: creatorChatId ? 'created' : 'cloned' })
+                .catch(() => undefined);
+            }
+          }
 
           json(res, 201, {
             ok: true,

@@ -355,6 +355,7 @@ import { registerUserWorkspaceRoutes } from './routes/user-workspace-routes';
 import { registerCanvasTopicRoutes } from './routes/canvas-topic-routes';
 import { canvasTopics } from './canvas-topics';
 import { userWorkspaces } from './user-workspaces';
+import { setUpTopics } from './topics/topic-setup';
 import { chatHomes } from './chat-homes';
 import { registerFolderWorkspace, resolveFolderWorkspace } from './folder-workspaces';
 import { createCompanionWebSocketServer } from './companion/companion-websocket-server';
@@ -5892,7 +5893,10 @@ async function startDroneHubApiServerWithLifecycle(
   registerEntityRoutes(apiRouter, { createWorkspaceService: store => new CompanionWorkspaceService(assistantService, deviceMesh, store) });
   // Workspaces the user adds (Settings → Workspaces), and every local workspace the explorer can switch to.
   registerUserWorkspaceRoutes(apiRouter, { workspaces: userWorkspaces(), inventory: () => assistantService.workspaceInventory() });
-  registerCanvasTopicRoutes(apiRouter, { topics: canvasTopics() });
+  registerCanvasTopicRoutes(apiRouter, {
+    topics: canvasTopics(),
+    resolveChat: (chatId) => resourceSubscriptionRepository?.resolveChatResource(chatId) ?? null,
+  });
   // Agent chats choose their workspaces with the same service; the selection lives on the chat entry.
   registerChatWorkspaceRoutes(apiRouter, agentChatWorkspaces);
   // A chat's home goes with the chat: swept after chats are removed, and every few minutes for removals made elsewhere.
@@ -6381,6 +6385,13 @@ async function startDroneHubApiServerWithLifecycle(
     channelService,
     (chatId) => resourceSubscriptionRepository?.resolveChatResource(chatId) ?? null,
   );
+  setUpTopics({
+    router: apiRouter,
+    channels: channelService,
+    workspaces: agentChatWorkspaces,
+    resolveChats: (chatIds) => resourceSubscriptionRepository?.resolveChatResources(chatIds) ?? new Map(),
+    log: hubLog,
+  });
   // An agent that answers the user's direct message in its chat gets that answer copied over.
   if (channelService && channelRepository) {
     // The idle state can settle after the last chat write, so an unfinished check retries a few times.
