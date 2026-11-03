@@ -1,9 +1,11 @@
 import { create } from 'zustand';
 import { profileStorageKey } from '../../profile-storage';
 import { useDesktopToolWindows } from '../app/desktop-tool-windows';
+import { refetchChannelLists, startUserDirectMessage } from './channels-api';
 
 const SELECTED_CHANNEL_KEY = profileStorageKey('droneHub.channels.selected');
 const MEMBERS_OPEN_KEY = profileStorageKey('droneHub.channels.membersOpen');
+const DIRECT_OPEN_KEY = profileStorageKey('droneHub.channels.directOpen');
 
 /** Asks the selected drone's workspace to show the Channels window. */
 export const OPEN_CHANNELS_PANE_EVENT = 'droneHub:channels:open';
@@ -29,11 +31,19 @@ function write(key: string, value: string | null): void {
 export const useChannelsUiStore = create<{
   selectedChannelId: string | null;
   membersOpen: boolean;
+  /** The Between agents section of the channel list (agents' own direct messages) is expanded. */
+  directOpen: boolean;
   select(channelId: string | null): void;
   setMembersOpen(open: boolean): void;
+  setDirectOpen(open: boolean): void;
 }>((set) => ({
   selectedChannelId: read(SELECTED_CHANNEL_KEY),
   membersOpen: read(MEMBERS_OPEN_KEY) !== 'false',
+  directOpen: read(DIRECT_OPEN_KEY) === 'true',
+  setDirectOpen(open) {
+    write(DIRECT_OPEN_KEY, open ? 'true' : 'false');
+    set({ directOpen: open });
+  },
   select(channelId) {
     write(SELECTED_CHANNEL_KEY, channelId);
     set({ selectedChannelId: channelId });
@@ -59,6 +69,19 @@ export function openChannel(channelId: string): void {
   }
   const event = new Event(OPEN_CHANNELS_PANE_EVENT, { cancelable: true });
   if (window.dispatchEvent(event)) desktopWindows.open('channels');
+}
+
+/** Opens your direct conversation with an agent chat in a Channels window, creating it the first time. */
+export async function messageChatInChannels(droneId: string, chatName: string): Promise<void> {
+  const channel = await startUserDirectMessage({ droneId, chatName });
+  // Open windows learn of a new conversation before they are told to show it.
+  await refetchChannelLists();
+  openChannel(channel.id);
+}
+
+/** For menus with no place to show an error: a conversation that could not open is logged. */
+export function warnDirectMessageFailed(error: unknown): void {
+  console.warn('Could not open direct messages', error);
 }
 
 /** Channels on screen in a focused window right now, from any Channels window (docked or desktop). */

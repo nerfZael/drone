@@ -4473,6 +4473,7 @@ const CHANGE_REQUEST_AGENT_REFUSED_TOOLS = new Set<string>([
   'send_message',
   'answer_questions',
   'send_channel_message',
+  'send_direct_message',
   'add_channel_members',
   'emit_custom_event',
   'create_chat',

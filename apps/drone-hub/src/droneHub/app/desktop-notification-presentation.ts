@@ -29,7 +29,12 @@ export function desktopNotificationPayload(data: unknown, settings: DesktopNotif
       name: chat,
       kind: event.kind,
       durationSeconds: settings.durationSeconds ?? 8,
-      title: `${chat} mentioned you in #${String(event.channelName || 'channel').slice(0, 80)}`,
+      title:
+        event.channelKind === 'user_direct'
+          ? `${chat} messaged you`
+          : event.channelKind === 'direct'
+            ? `${chat} mentioned you in a direct message`
+            : `${chat} mentioned you in #${String(event.channelName || 'channel').slice(0, 80)}`,
       body: String(event.body || '').slice(0, 500),
       silent: !settings.sound,
       target: { droneId: event.droneId, chatName: event.chatName, channelId: event.channelId },

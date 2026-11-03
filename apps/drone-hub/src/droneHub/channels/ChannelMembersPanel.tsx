@@ -1,6 +1,6 @@
 import React from 'react';
 import { Popover } from 'radix-ui';
-import { UiActionMenu, type UiActionMenuEntry } from '../../ui/components';
+import { UiActionMenu, UiSwitch, type UiActionMenuEntry } from '../../ui/components';
 import { IconMore } from '../overview/icons';
 import type { DroneSummary } from '../types';
 import { useChatClipboardStore } from '../app/chat-clipboard-store';
@@ -9,6 +9,7 @@ import { chatDisplayName, subscriptionLabel } from './channel-presentation';
 import { ChannelAvatar } from './ChannelMessageList';
 import { IconAt, IconBell, IconBellOff, IconCheckSmall, IconNoRead, IconNoSend, IconPlusSmall } from './channel-icons';
 import { useChatDropTarget, type DroppedChat } from './use-chat-drop-target';
+import { messageChatInChannels, warnDirectMessageFailed } from './channels-ui-store';
 
 type Props = {
   members: ChannelMember[];
@@ -20,6 +21,9 @@ type Props = {
   busyChatIds: ReadonlySet<string>;
   /** Member chats whose agent is answering a prompt right now. */
   workingChatIds: ReadonlySet<string>;
+  /** Members may message each other directly. */
+  allowDirectMessages: boolean;
+  onSetAllowDirectMessages: (allow: boolean) => void;
 };
 
 function SubscriptionIcon({ mode, className }: { mode: ChannelSubscriptionMode; className?: string }) {
@@ -28,14 +32,22 @@ function SubscriptionIcon({ mode, className }: { mode: ChannelSubscriptionMode; 
   return <IconBellOff className={className} />;
 }
 
-function AddChatsPicker({
+/** A searchable list of every chat, by drone. Members are checked and cannot be picked again. */
+export function AddChatsPicker({
   members,
   droneById,
   onAdd,
+  trigger,
+  closeOnPick = false,
+  align = 'end',
 }: {
-  members: ChannelMember[];
+  align?: 'start' | 'end';
+  members: ReadonlyArray<Pick<ChannelMember, 'droneId' | 'chatName'>>;
   droneById: Readonly<Record<string, DroneSummary>>;
   onAdd: (chats: DroppedChat[]) => void;
+  /** Replaces the "Add" button. */
+  trigger?: { content: React.ReactNode; title: string; className: string };
+  closeOnPick?: boolean;
 }) {
   const triggerRef = React.useRef<HTMLButtonElement>(null);
   const [open, setOpen] = React.useState(false);
@@ -60,16 +72,21 @@ function AddChatsPicker({
         <button
           ref={triggerRef}
           type="button"
-          className="inline-flex h-7 items-center gap-1 rounded-[var(--radius-medium)] px-2 text-12 text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg)]"
-          title="Add chats to this channel"
+          className={trigger?.className ?? 'inline-flex h-7 items-center gap-1 rounded-[var(--radius-medium)] px-2 text-12 text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg)]'}
+          title={trigger?.title ?? 'Add chats to this channel'}
+          aria-label={trigger?.title ?? 'Add chats to this channel'}
         >
-          <IconPlusSmall className="h-3.5 w-3.5" />
-          Add
+          {trigger?.content ?? (
+            <>
+              <IconPlusSmall className="h-3.5 w-3.5" />
+              Add
+            </>
+          )}
         </button>
       </Popover.Trigger>
       <Popover.Portal container={triggerRef.current?.ownerDocument.body}>
         <Popover.Content
-          align="end"
+          align={align}
           sideOffset={4}
           collisionPadding={8}
           onOpenAutoFocus={(event) => event.preventDefault()}
@@ -85,14 +102,20 @@ function AddChatsPicker({
               className="h-7 w-full rounded-[var(--radius-medium)] border border-[var(--field-border)] bg-[var(--field-bg)] px-2 text-xs text-[var(--field-fg)] placeholder:text-[var(--field-placeholder)] focus:border-[var(--accent-border)] focus:outline-none"
             />
           </div>
-          {copiedChats.length ? (
+          {/* Picking one chat (closeOnPick) offers a copied chat only when there is exactly one. */}
+          {copiedChats.length && (!closeOnPick || copiedChats.length === 1) ? (
             <button
               type="button"
-              onClick={() => onAdd(copiedChats.map(({ droneId, chatName }) => ({ droneId, chatName })))}
+              onClick={() => {
+                onAdd(copiedChats.map(({ droneId, chatName }) => ({ droneId, chatName })));
+                if (closeOnPick) setOpen(false);
+              }}
               className="mx-1 mt-1 flex items-center gap-2 rounded-[var(--radius-medium)] px-2 py-1.5 text-left text-xs text-[var(--accent)] hover:bg-[var(--hover)]"
             >
               <IconPlusSmall className="h-3.5 w-3.5" />
-              Add {copiedChats.length === 1 ? 'the copied chat' : `${copiedChats.length} copied chats`}
+              {closeOnPick
+                ? 'The copied chat'
+                : `Add ${copiedChats.length === 1 ? 'the copied chat' : `${copiedChats.length} copied chats`}`}
             </button>
           ) : null}
           <div role="listbox" aria-label="Chats" className="min-h-0 flex-1 overflow-y-auto p-1">
@@ -110,7 +133,13 @@ function AddChatsPicker({
                       role="option"
                       aria-selected={member}
                       disabled={member}
-                      onClick={() => onAdd([{ droneId: drone.id, chatName }])}
+                      onClick={() => {
+                        onAdd([{ droneId: drone.id, chatName }]);
+                        if (closeOnPick) {
+                          setOpen(false);
+                          setQuery('');
+                        }
+                      }}
                       className="flex w-full min-w-0 items-center gap-2 rounded-[var(--radius-medium)] px-2 py-1 text-left text-xs text-[var(--fg-secondary)] hover:bg-[var(--hover)] hover:text-[var(--fg)] disabled:cursor-default disabled:text-[var(--muted)] disabled:hover:bg-transparent"
                     >
                       <span className="min-w-0 flex-1 truncate">{chatName}</span>
@@ -161,6 +190,7 @@ function MemberRow({
     { id: 'read', label: 'Can read messages', selectionRole: 'checkbox', checked: member.canRead },
     { id: 'send', label: 'Can send messages', selectionRole: 'checkbox', checked: member.canSend },
     { kind: 'separator', id: 'separator-open' },
+    { id: 'message', label: 'Message directly', disabled: !member.available },
     { id: 'open', label: 'Open chat', disabled: !member.available },
     { kind: 'separator', id: 'separator-remove' },
     { id: 'remove', label: 'Remove from channel', tone: 'danger' },
@@ -226,6 +256,7 @@ function MemberRow({
             if (id === 'read') onUpdate(member, { canRead: !member.canRead });
             else if (id === 'send') onUpdate(member, { canSend: !member.canSend });
             else if (id === 'open') onOpenChat(member.droneId, member.chatName);
+            else if (id === 'message') void messageChatInChannels(member.droneId, member.chatName).catch(warnDirectMessageFailed);
             else if (id === 'remove') onRemove();
           }}
           className="[&_button]:!border-transparent [&_button]:!bg-transparent"
@@ -239,7 +270,18 @@ function MemberRow({
  * Who is in the channel and what wakes them. Chats join by search, by dragging them in from
  * the sidebar, the Chats window or a canvas, or by pasting chats copied there.
  */
-export function ChannelMembersPanel({ members, droneById, onAdd, onRemove, onUpdate, onOpenChat, busyChatIds, workingChatIds }: Props) {
+export function ChannelMembersPanel({
+  members,
+  droneById,
+  onAdd,
+  onRemove,
+  onUpdate,
+  onOpenChat,
+  busyChatIds,
+  workingChatIds,
+  allowDirectMessages,
+  onSetAllowDirectMessages,
+}: Props) {
   const rootRef = React.useRef<HTMLDivElement>(null);
   const drop = useChatDropTarget(rootRef, droneById, onAdd);
   // Agents grouped under their drone, in the order they joined; the drone name is said once.
@@ -301,6 +343,18 @@ export function ChannelMembersPanel({ members, droneById, onAdd, onRemove, onUpd
             canvas, or by pasting chats you copied there.
           </p>
         ) : null}
+      </div>
+      <div className="shrink-0 border-t border-[var(--border-subtle)] px-3.5 py-3">
+        <UiSwitch
+          checked={allowDirectMessages}
+          onCheckedChange={onSetAllowDirectMessages}
+          label="Agents can message each other"
+          description={
+            allowDirectMessages
+              ? 'They sync in direct messages and post results here. You can read them under Between agents.'
+              : 'Everything they say to each other goes in this channel.'
+          }
+        />
       </div>
     </aside>
   );

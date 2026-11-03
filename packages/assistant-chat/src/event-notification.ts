@@ -280,6 +280,7 @@ export function eventNotificationEventLabel(eventTypeRaw: unknown): string {
     'custom.emitted': 'Custom event emitted',
     'channel.message': 'Channel message',
     'channel.mention': 'Channel mention',
+    'channel.direct_from_user': 'Your direct messages',
     'workspace.files_changed': 'Files changed',
   };
   return (
@@ -378,7 +379,8 @@ export function eventNotificationResourceLabel(input: {
     try {
       const content = JSON.parse(String(input.providerContentText ?? ''));
       const name = String(content?.channel?.name ?? '').trim();
-      if (name) return `${type} · #${name}`;
+      // Direct conversations are named by @handles.
+      if (name) return `${type} · ${name.startsWith('@') ? name : `#${name}`}`;
     } catch {
       // Truncated content still shows the resource type.
     }

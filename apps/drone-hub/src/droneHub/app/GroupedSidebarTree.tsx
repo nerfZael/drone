@@ -19,6 +19,8 @@ import {
 } from '../overview';
 import type { DroneSummary } from '../types';
 import { IconClone } from '../overview/icons';
+import { messageChatInChannels, warnDirectMessageFailed } from '../channels/channels-ui-store';
+import { IconChat } from '../icons';
 import { createCanvasChatNodeId } from './app-config';
 import {
   droneChatRequiresApproval,
@@ -940,6 +942,13 @@ const GroupedSidebarChatRowDnd = React.memo(function GroupedSidebarChatRowDnd({ 
                   droneNames: { [drone.id]: uiDroneName(drone.name) },
                 }),
             },
+            ...(selectedChatNames.length <= 1 ? [{
+              // Your own conversation with the agent, without the rest of its chat.
+              id: 'message-chat',
+              label: 'Message directly',
+              icon: <IconChat className="h-3.5 w-3.5 text-[var(--muted)]" />,
+              onSelect: () => void messageChatInChannels(drone.id, chatName).catch(warnDirectMessageFailed),
+            } satisfies SidebarContextMenuItem] : []),
             {
               id: 'chat-workspaces',
               label: 'Workspaces',

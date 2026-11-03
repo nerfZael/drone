@@ -30,7 +30,20 @@ export function registerChannelRoutes(
     actor.kind === 'chat' ? service!.resolveChannelForChat(actor.chatId, ref).id : ref;
 
   router.get('/api/channels', handle(({ actor }) =>
-    actor.kind === 'chat' ? { channels: service!.channelsForChat(actor.chatId) } : { channels: service!.listChannels() }));
+    actor.kind === 'chat'
+      ? {
+          channels: service!.channelsForChat(actor.chatId),
+          directMessageContacts: service!.directMessageContactsForChat(actor.chatId),
+        }
+      : { channels: service!.listChannels() }));
+  router.get('/api/channel-settings', handle(() => ({ settings: service!.readSettings() })));
+  router.post('/api/channel-settings', handle(async ({ actor, body }) => ({
+    settings: await service!.updateSettings(actor, { directMessagesByDefault: body?.directMessagesByDefault }),
+  })));
+  router.post('/api/channel-direct-messages', handle(async ({ actor, body }) => {
+    if (actor.kind !== 'chat') throw new ChannelError(400, 'direct messages are between agent chats; the user writes in the conversation');
+    return service!.sendDirectMessage(actor, { to: body?.to, text: body?.text, replyTo: body?.replyTo });
+  }));
   router.post('/api/channels', handle(async ({ actor, body }) => ({ channel: await service!.createChannel(actor, body?.name) })));
   router.get('/api/channels/:id', handle(({ actor, params }) => service!.getChannel(actor, channelId(actor, params.id!))));
   router.delete('/api/channels/:id', handle(async ({ actor, params }) => {
@@ -38,6 +51,18 @@ export function registerChannelRoutes(
   }));
   router.post('/api/channels/:id/rename', handle(async ({ actor, params, body }) => ({
     channel: await service!.renameChannel(actor, params.id!, body?.name),
+  })));
+  router.post('/api/channel-user-direct', handle(async ({ actor, body }) => ({
+    channel: await service!.startUserDirect(actor, chatRefs([body?.chat])[0]!),
+  })));
+  router.post('/api/channels/:id/mute', handle(async ({ actor, params, body }) => ({
+    channel: await service!.setUserMuted(actor, params.id!, body?.muted),
+  })));
+  router.post('/api/channels/:id/direct-messages', handle(async ({ actor, params, body }) => ({
+    channel: await service!.setAllowDirectMessages(actor, params.id!, body?.allow),
+  })));
+  router.post('/api/channels/:id/resume', handle(async ({ actor, params }) => ({
+    channel: await service!.resumeDirectChannel(actor, params.id!),
   })));
   router.post('/api/channels/:id/read', handle(async ({ actor, params, body }) => {
     if (actor.kind !== 'user') throw new ChannelError(403, 'only the user has a read position');

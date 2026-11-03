@@ -11,7 +11,10 @@ import {
   markChannelRead,
   removeChannelMember,
   renameChannel,
+  resumeDirectChannel,
   sendChannelMessage,
+  setChannelDirectMessages,
+  setChannelMuted,
   updateChannelMember,
   useChannelDetail,
   useChannelList,
@@ -21,12 +24,12 @@ import {
   type ChannelMessage,
   type ChannelSummary,
 } from './channels-api';
-import { markChannelBeingRead, useChannelsUiStore } from './channels-ui-store';
+import { markChannelBeingRead, messageChatInChannels, useChannelsUiStore } from './channels-ui-store';
 import { useDroneHubUiStore } from '../app/use-drone-hub-ui-store';
 import { ChannelAvatar, ChannelMessageList } from './ChannelMessageList';
 import { ChannelComposer, channelDraftKey } from './ChannelComposer';
-import { ChannelMembersPanel } from './ChannelMembersPanel';
-import { IconClose, IconHash, IconList, IconPlusSmall, IconUsers } from './channel-icons';
+import { AddChatsPicker, ChannelMembersPanel } from './ChannelMembersPanel';
+import { IconBell, IconBellOff, IconChevronRight, IconClose, IconHash, IconPause, IconList, IconPlusSmall, IconUsers } from './channel-icons';
 import type { DroppedChat } from './use-chat-drop-target';
 import { chatDisplayName, isChatWorking, sharedDroneName } from './channel-presentation';
 
@@ -154,7 +157,12 @@ function ChannelList({
   onRename,
   onCancelRename,
   onDelete,
+  droneById,
+  onMessageChat,
 }: {
+  droneById: Props['droneById'];
+  /** Opens your direct conversation with a chat. */
+  onMessageChat: (droneId: string, chatName: string) => void;
   channels: ChannelSummary[];
   selectedId: string | null;
   onSelect: (id: string) => void;
@@ -168,6 +176,17 @@ function ChannelList({
   onCancelRename: () => void;
   onDelete: (channel: ChannelSummary) => void;
 }) {
+  const rooms = channels.filter((channel) => channel.kind !== 'direct');
+  // Yours first, by latest message; agents' own conversations fold away below.
+  const withYou = channels
+    .filter((channel) => channel.kind === 'direct' && channel.directWithUser)
+    .sort((a, b) => (b.lastMessageAt ?? b.createdAt).localeCompare(a.lastMessageAt ?? a.createdAt));
+  const direct = channels.filter((channel) => channel.kind === 'direct' && !channel.directWithUser);
+  const directOpen = useChannelsUiStore((state) => state.directOpen);
+  const setDirectOpen = useChannelsUiStore((state) => state.setDirectOpen);
+  // The open conversation stays in the list while the section is folded.
+  const shownDirect = directOpen ? direct : direct.filter((channel) => channel.id === selectedId);
+  const directMentions = direct.reduce((total, channel) => total + channel.mentionCount, 0);
   return (
     <nav aria-label="Channels" className="flex min-h-0 w-full flex-col">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] pl-3.5 pr-2">
@@ -183,7 +202,7 @@ function ChannelList({
         </button>
       </div>
       <div className="min-h-0 flex-1 space-y-px overflow-y-auto py-2">
-        {channels.map((channel) =>
+        {rooms.map((channel) =>
           renamingId === channel.id ? (
             <NameInput
               key={channel.id}
@@ -241,8 +260,327 @@ function ChannelList({
           ),
         )}
         {creating ? <NameInput initial="" placeholder="New channel name" onSubmit={onCreate} onCancel={onCancelCreate} /> : null}
+        <div className="pt-4">
+          <div className="mx-2 flex h-7 items-center gap-1 pl-2.5 pr-0.5">
+            <span className="min-w-0 flex-1 truncate text-11 font-[var(--weight-semibold)] text-[var(--muted)]">Direct messages</span>
+            <AddChatsPicker
+              members={[]}
+              droneById={droneById}
+              onAdd={(chats) => chats[0] && onMessageChat(chats[0].droneId, chats[0].chatName)}
+              closeOnPick
+              align="start"
+              trigger={{
+                content: <IconPlusSmall className="h-3.5 w-3.5" />,
+                title: 'Message an agent directly',
+                className:
+                  'inline-flex h-6 w-6 items-center justify-center rounded-[var(--radius-medium)] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg)]',
+              }}
+            />
+          </div>
+          <div className="space-y-px">
+            {withYou.map((channel) => (
+              <UserDirectRow
+                key={channel.id}
+                channel={channel}
+                selected={channel.id === selectedId}
+                onSelect={() => onSelect(channel.id)}
+                onDelete={() => onDelete(channel)}
+              />
+            ))}
+          </div>
+          {withYou.length === 0 ? (
+            <p className="mx-2 px-2.5 py-1 text-11 leading-4 text-[var(--muted-dim)]">
+              Talk to an agent here without its chat's other traffic. Agents can message you too.
+            </p>
+          ) : null}
+        </div>
+        {direct.length ? (
+          <div className="pt-3">
+            <button
+              type="button"
+              onClick={() => setDirectOpen(!directOpen)}
+              aria-expanded={directOpen}
+              className="mx-2 flex h-7 w-[calc(100%-1rem)] items-center gap-1 rounded-[var(--radius-medium)] pl-1.5 pr-2 text-left text-11 font-[var(--weight-semibold)] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg-secondary)]"
+              title="Private conversations between agents. They don't count as unread; you can read and write in them."
+            >
+              <IconChevronRight className={`h-3 w-3 shrink-0 transition-transform ${directOpen ? 'rotate-90' : ''}`} />
+              <span className="min-w-0 flex-1 truncate">Between agents</span>
+              {directMentions > 0 && !directOpen ? (
+                <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--red)] px-1 text-[9px] font-[var(--weight-bold)] tabular-nums text-white">
+                  {directMentions > 99 ? '99+' : directMentions}
+                </span>
+              ) : (
+                <span className="tabular-nums font-[var(--weight-regular)] text-[var(--muted-dim)]">{direct.length}</span>
+              )}
+            </button>
+            <div className="space-y-px pt-px">
+              {shownDirect.map((channel) => (
+                <DirectChannelRow
+                  key={channel.id}
+                  channel={channel}
+                  selected={channel.id === selectedId}
+                  onSelect={() => onSelect(channel.id)}
+                  onDelete={() => onDelete(channel)}
+                />
+              ))}
+            </div>
+          </div>
+        ) : null}
       </div>
     </nav>
+  );
+}
+
+function UserDirectRow({
+  channel,
+  selected,
+  onSelect,
+  onDelete,
+}: {
+  channel: ChannelSummary;
+  selected: boolean;
+  onSelect: () => void;
+  onDelete: () => void;
+}) {
+  const member = channel.directMembers?.[0];
+  const title = directTitle(channel);
+  const unread = channel.unreadCount > 0 && !selected;
+  return (
+    <div
+      className={`group mx-2 flex min-w-0 items-center rounded-[var(--radius-medium)] ${
+        selected ? 'bg-[var(--selected,var(--accent-subtle))]' : 'hover:bg-[var(--hover)]'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-current={selected ? 'page' : undefined}
+        className={`flex h-8 min-w-0 flex-1 items-center gap-2 pl-2 text-left text-13 ${
+          selected
+            ? 'font-[var(--weight-medium)] text-[var(--fg-strong)]'
+            : unread && !channel.userMuted
+              ? 'font-[var(--weight-semibold)] text-[var(--fg-strong)]'
+              : 'text-[var(--muted)] hover:text-[var(--fg-secondary)]'
+        }`}
+        title={`${title}${member ? ` · ${member.droneName}` : ''}${channel.userMuted ? ' · muted' : ''}`}
+      >
+        {member ? (
+          <ChannelAvatar
+            author={{ kind: 'chat', chatId: member.chatId, droneName: member.droneName, chatName: member.chatName }}
+            size="tiny"
+          />
+        ) : null}
+        <span className="min-w-0 flex-1 truncate">{title}</span>
+        {channel.userMuted ? (
+          <IconBellOff className="mr-2 h-3.5 w-3.5 shrink-0 text-[var(--muted-dim)]" />
+        ) : channel.mentionCount > 0 && !selected ? (
+          <span className="mr-1 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--red)] px-1 text-[9px] font-[var(--weight-bold)] tabular-nums text-white" title={`${channel.mentionCount} unread`}>
+            {channel.mentionCount > 99 ? '99+' : channel.mentionCount}
+          </span>
+        ) : null}
+      </button>
+      <div className="shrink-0 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+        <UiActionMenu
+          label={`Options for ${title}`}
+          icon={<IconMore className="h-3.5 w-3.5" />}
+          size="xsmall"
+          entries={[{ id: 'delete', label: 'Delete conversation', tone: 'danger' }]}
+          onSelect={onDelete}
+          className="[&_button]:!border-transparent [&_button]:!bg-transparent"
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Two agents' names, as a DM is shown: "alpha ↔ beta"; with you, just the agent's. */
+export function directTitle(channel: ChannelSummary): string {
+  const members = channel.directMembers ?? [];
+  return members.length ? members.map((member) => chatDisplayName(member).name).join(' ↔ ') : channel.name;
+}
+
+function DirectAvatars({ channel, ring }: { channel: ChannelSummary; ring: string }) {
+  return (
+    <span className="flex shrink-0 items-center -space-x-1.5">
+      {(channel.directMembers ?? []).map((member) => (
+        <ChannelAvatar
+          key={member.chatId}
+          author={{ kind: 'chat', chatId: member.chatId, droneName: member.droneName, chatName: member.chatName }}
+          size="tiny"
+          ring={ring}
+        />
+      ))}
+    </span>
+  );
+}
+
+function DirectChannelRow({
+  channel,
+  selected,
+  onSelect,
+  onDelete,
+}: {
+  channel: ChannelSummary;
+  selected: boolean;
+  onSelect: () => void;
+  onDelete: () => void;
+}) {
+  const title = directTitle(channel);
+  return (
+    <div
+      className={`group mx-2 flex min-w-0 items-center rounded-[var(--radius-medium)] ${
+        selected ? 'bg-[var(--selected,var(--accent-subtle))]' : 'hover:bg-[var(--hover)]'
+      }`}
+    >
+      <button
+        type="button"
+        onClick={onSelect}
+        aria-current={selected ? 'page' : undefined}
+        className={`flex min-h-10 min-w-0 flex-1 items-center gap-2 py-1 pl-2 text-left ${
+          selected ? 'font-[var(--weight-medium)] text-[var(--fg-strong)]' : 'text-[var(--muted)] hover:text-[var(--fg-secondary)]'
+        }`}
+        title={`${title} · ${channel.lastSeq} message${channel.lastSeq === 1 ? '' : 's'}${channel.directPaused ? ' · paused' : ''}`}
+      >
+        <span className="relative h-[26px] w-[26px] shrink-0">
+          {(channel.directMembers ?? []).slice(0, 2).map((member, index) => (
+            <span key={member.chatId} className={`absolute ${index === 0 ? 'left-0 top-0' : 'bottom-0 right-0'}`}>
+              <ChannelAvatar
+                author={{ kind: 'chat', chatId: member.chatId, droneName: member.droneName, chatName: member.chatName }}
+                size="tiny"
+                ring={selected ? 'var(--selected, var(--panel-alt))' : 'var(--panel-alt)'}
+              />
+            </span>
+          ))}
+        </span>
+        <span className="min-w-0 flex-1 text-12 leading-4">
+          {(channel.directMembers ?? []).map((member) => (
+            <span key={member.chatId} className="block truncate">{chatDisplayName(member).name}</span>
+          ))}
+        </span>
+        {channel.mentionCount > 0 ? (
+          <span className="mr-1 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--red)] px-1 text-[9px] font-[var(--weight-bold)] tabular-nums text-white" title={`${channel.mentionCount} mention${channel.mentionCount === 1 ? '' : 's'} of you`}>
+            {channel.mentionCount > 99 ? '99+' : channel.mentionCount}
+          </span>
+        ) : channel.directPaused ? (
+          <span className="mr-2 shrink-0 text-[var(--yellow)]" title="Paused until you resume it">
+            <IconPause className="h-3.5 w-3.5" />
+          </span>
+        ) : null}
+      </button>
+      <div className="shrink-0 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+        <UiActionMenu
+          label={`Options for ${title}`}
+          icon={<IconMore className="h-3.5 w-3.5" />}
+          size="xsmall"
+          entries={[{ id: 'delete', label: 'Delete conversation', tone: 'danger' }]}
+          onSelect={onDelete}
+          className="[&_button]:!border-transparent [&_button]:!bg-transparent"
+        />
+      </div>
+    </div>
+  );
+}
+
+function DirectHeader({ channel, listToggle }: { channel: ChannelSummary; listToggle: React.ReactNode }) {
+  return (
+    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] pl-2 pr-2.5">
+      {listToggle}
+      <span className="flex min-w-0 items-center gap-2 pl-1.5">
+        <DirectAvatars channel={channel} ring="var(--chat-background)" />
+        <span className="min-w-0 truncate text-14 font-[var(--weight-semibold)] text-[var(--fg-strong)]">{directTitle(channel)}</span>
+      </span>
+      <span aria-hidden="true" className="h-4 w-px shrink-0 bg-[var(--border-subtle)]" />
+      <span className="min-w-0 truncate text-12 text-[var(--muted)]">Direct messages between two agents</span>
+    </header>
+  );
+}
+
+function UserDirectHeader({
+  channel,
+  listToggle,
+  onOpenChat,
+  onToggleMute,
+}: {
+  channel: ChannelSummary;
+  listToggle: React.ReactNode;
+  onOpenChat: Props['onOpenChat'];
+  onToggleMute: () => void;
+}) {
+  const member = channel.directMembers?.[0];
+  const display = member ? chatDisplayName(member) : null;
+  return (
+    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] pl-2 pr-2.5">
+      {listToggle}
+      <span className="flex min-w-0 items-center gap-2 pl-1.5">
+        {member ? (
+          <ChannelAvatar
+            author={{ kind: 'chat', chatId: member.chatId, droneName: member.droneName, chatName: member.chatName }}
+            size="small"
+          />
+        ) : null}
+        <span className="min-w-0 truncate text-14 font-[var(--weight-semibold)] text-[var(--fg-strong)]">{directTitle(channel)}</span>
+      </span>
+      {display?.drone ? (
+        <>
+          <span aria-hidden="true" className="h-4 w-px shrink-0 bg-[var(--border-subtle)]" />
+          <span className="min-w-0 truncate text-12 text-[var(--muted)]">{display.drone}</span>
+        </>
+      ) : null}
+      <div className="ml-auto flex shrink-0 items-center gap-1">
+        <button
+          type="button"
+          onClick={onToggleMute}
+          aria-pressed={Boolean(channel.userMuted)}
+          title={channel.userMuted ? 'Muted: no badge or notification. Click to unmute.' : 'Mute: no badge or notification'}
+          aria-label={channel.userMuted ? 'Unmute conversation' : 'Mute conversation'}
+          className="inline-flex h-8 w-8 items-center justify-center rounded-[var(--radius-medium)] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg)]"
+        >
+          {channel.userMuted ? <IconBellOff className="h-4 w-4" /> : <IconBell className="h-4 w-4" />}
+        </button>
+        {member?.available ? (
+          <UiButton size="small" variant="ghost" onClick={() => onOpenChat(member.droneId, member.chatName)}>
+            Open chat
+          </UiButton>
+        ) : null}
+      </div>
+    </header>
+  );
+}
+
+/** Under your newest message to an agent: whether it has it yet. */
+function DeliveryStatus({ message, agentName, working }: { message: ChannelMessage; agentName: string; working: boolean }) {
+  if (message.author.kind !== 'user' || !message.delivery) return null;
+  const text =
+    message.delivery === 'failed'
+      ? `Couldn't deliver to ${agentName}. Try again, or write in its chat.`
+      : message.delivery === 'delivered'
+        ? working
+          ? `${agentName} has it and is working`
+          : 'Delivered'
+        : working
+          ? `Waiting: ${agentName} is busy and gets it when it can`
+          : 'Sending…';
+  return (
+    <div
+      className={`px-5 pb-1 pl-[4.25rem] text-11 ${message.delivery === 'failed' ? 'text-[var(--red)]' : 'text-[var(--muted)]'}`}
+      role="status"
+    >
+      {text}
+    </div>
+  );
+}
+
+function DirectPausedBar({ channel, onResume }: { channel: ChannelSummary; onResume: () => void }) {
+  return (
+    <div className="mx-4 mb-2 flex items-center gap-3 rounded-[var(--radius-medium)] border border-[color-mix(in_srgb,var(--yellow)_35%,transparent)] bg-[color-mix(in_srgb,var(--yellow)_8%,transparent)] px-3 py-2 text-12 text-[var(--fg-secondary)]">
+      <span className="min-w-0 flex-1">
+        Paused after {channel.directRunLength} messages without you. An agent that writes here now is told to post a summary
+        in a channel they share instead. Resume to let them carry on, or write here.
+      </span>
+      <UiButton size="small" variant="secondary" onClick={onResume}>
+        Resume
+      </UiButton>
+    </div>
   );
 }
 
@@ -364,6 +702,9 @@ function ChannelView({
     channel.lastSeq > channel.userLastReadSeq ? channel.userLastReadSeq + 1 : null,
   );
   const beingRead = useBeingRead(rootRef);
+  const direct = channel.kind === 'direct';
+  const withUser = Boolean(channel.directWithUser);
+  const label = direct ? directTitle(channel) : `#${channel.name}`;
   const members = detail.data?.members ?? NO_MEMBERS;
   const workingChatIds = React.useMemo(
     () => new Set(members.filter((member) => member.available && isChatWorking(droneById[member.droneId], member.chatName)).map((member) => member.chatId)),
@@ -437,6 +778,7 @@ function ChannelView({
     void run([member.chatId], () => updateChannelMember(channel.id, member.chatId, input));
   const removeMember = (member: ChannelMember) =>
     void run([member.chatId], () => removeChannelMember(channel.id, member.chatId));
+  const setAllowDirectMessages = (allow: boolean) => void run([], () => setChannelDirectMessages(channel.id, allow));
 
   const membersPanel = (
     <ChannelMembersPanel
@@ -448,6 +790,8 @@ function ChannelView({
       onOpenChat={onOpenChat}
       busyChatIds={busyChatIds}
       workingChatIds={workingChatIds}
+      allowDirectMessages={channel.allowDirectMessages}
+      onSetAllowDirectMessages={setAllowDirectMessages}
     />
   );
   // Stable props, so the message list (memoized) does not re-render with every parent render,
@@ -456,7 +800,53 @@ function ChannelView({
   const openChatRef = React.useRef(onOpenChat);
   openChatRef.current = onOpenChat;
   const stableOpenChat = React.useCallback<typeof onOpenChat>((...args) => openChatRef.current(...args), []);
-  const emptyState = React.useMemo(() => (
+  // The list hands over a new channel object on every refresh; the members only matter by value.
+  const directMembersKey = JSON.stringify(channel.directMembers ?? []);
+  const directMembers = React.useMemo(
+    () => JSON.parse(directMembersKey) as NonNullable<ChannelSummary['directMembers']>,
+    [directMembersKey],
+  );
+  const agent = withUser ? directMembers[0] : undefined;
+  const agentName = agent ? chatDisplayName(agent).name : 'the agent';
+  const directName = directMembers.map((member) => chatDisplayName(member).name).join(' ↔ ');
+  const intro = React.useMemo(
+    () =>
+      withUser ? (
+        <div className="px-5 pb-2 pt-8">
+          {agent ? (
+            <ChannelAvatar
+              author={{ kind: 'chat', chatId: agent.chatId, droneName: agent.droneName, chatName: agent.chatName }}
+              size="large"
+            />
+          ) : null}
+          <div className="mt-3 text-[22px] font-[var(--weight-semibold)] leading-tight text-[var(--fg-strong)]">{agentName}</div>
+          <p className="mt-1 max-w-[36rem] text-12 leading-relaxed text-[var(--muted)]">
+            Just you and {agentName}, without the rest of its chat. It gets your messages as soon as it can take them and answers
+            here; when it answers only in its chat, its reply is copied over.
+          </p>
+        </div>
+      ) : direct ? (
+        <div className="px-5 pb-2 pt-8">
+          <span className="flex items-center -space-x-2">
+            {directMembers.map((member) => (
+              <ChannelAvatar
+                key={member.chatId}
+                author={{ kind: 'chat', chatId: member.chatId, droneName: member.droneName, chatName: member.chatName }}
+                size="large"
+                ring="var(--chat-background)"
+              />
+            ))}
+          </span>
+          <div className="mt-3 text-[22px] font-[var(--weight-semibold)] leading-tight text-[var(--fg-strong)]">{directName}</div>
+          <p className="mt-1 max-w-[36rem] text-12 leading-relaxed text-[var(--muted)]">
+            Their direct messages to each other. They can write here while they share a channel that allows direct
+            messages, and they are asked to post decisions and results there. Anything you write here goes to both.
+          </p>
+        </div>
+      ) : null,
+    [agent, agentName, direct, directMembers, directName, withUser],
+  );
+  const emptyState = React.useMemo(() => direct ? intro : (
       <div className="px-4 pt-8">
         <div className="flex h-12 w-12 items-center justify-center rounded-[12px] bg-[var(--accent-subtle)] text-[var(--accent)]">
           <IconHash className="h-6 w-6" />
@@ -468,13 +858,27 @@ function ChannelView({
             : 'Add agent chats from the members panel, then @mention them to get their attention. They read and post here through the DroneHub MCP server.'}
         </p>
       </div>
-  ), [channel.name, members.length]);
+  ), [channel.name, direct, intro, members.length]);
+  // Memoized like the other list props, so the message list does not re-render with every parent render.
+  const newest = messages[messages.length - 1];
+  const agentWorking = Boolean(agent && workingChatIds.has(agent.chatId));
+  const deliveryFooter = React.useMemo(
+    () => (withUser && newest ? <DeliveryStatus message={newest} agentName={agentName} working={agentWorking} /> : null),
+    [agentName, agentWorking, newest, withUser],
+  );
   const loadError = detail.error ?? latest.error;
   return (
     // The composer takes the chat shortcuts (Q records, S sends) anywhere in the channel.
     <div ref={rootRef} className="relative flex min-h-0 min-w-0 flex-1" data-composer-scope="channel">
-      <section aria-label={`#${channel.name}`} className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--chat-background)]">
-        <ChannelHeader
+      <section aria-label={label} className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--chat-background)]">
+        {withUser ? (
+          <UserDirectHeader
+            channel={channel}
+            listToggle={listToggle}
+            onOpenChat={onOpenChat}
+            onToggleMute={() => void run([], () => setChannelMuted(channel.id, !channel.userMuted))}
+          />
+        ) : direct ? <DirectHeader channel={channel} listToggle={listToggle} /> : <ChannelHeader
           channel={channel}
           members={members}
           messages={messages}
@@ -483,7 +887,7 @@ function ChannelView({
           onToggleMembers={onToggleMembers}
           listToggle={listToggle}
           onRename={onRename}
-        />
+        />}
         {error || loadError ? (
           <UiPanelStatusStrip
             tone="danger"
@@ -497,10 +901,14 @@ function ChannelView({
           </UiPanelStatusStrip>
         ) : null}
         {latest.isLoading ? (
-          <UiPaneState kind="loading" title={`Loading #${channel.name}…`} />
+          <UiPaneState kind="loading" title={`Loading ${label}…`} />
         ) : (
           <ChannelMessageList
             channelName={channel.name}
+            label={label}
+            intro={intro}
+            tintMentions={!withUser}
+            footer={deliveryFooter}
             channelCreatedAt={detail.data?.channel.createdAt ?? channel.createdAt}
             messages={messages}
             members={members}
@@ -513,9 +921,12 @@ function ChannelView({
             emptyState={emptyState}
           />
         )}
+        {direct && channel.directPaused ? (
+          <DirectPausedBar channel={channel} onResume={() => void run([], () => resumeDirectChannel(channel.id))} />
+        ) : null}
         <ChannelComposer
           channelId={channel.id}
-          channelName={channel.name}
+          label={direct ? (channel.directMembers ?? []).map((member) => chatDisplayName(member).name).join(' and ') : `#${channel.name}`}
           members={members.filter((member) => member.available)}
           replyTo={replyTo}
           onCancelReply={() => setReplyTo(null)}
@@ -527,7 +938,7 @@ function ChannelView({
           }}
         />
       </section>
-      {membersOpen ? (
+      {membersOpen && !direct ? (
         membersOverlay ? (
           <>
             {/* A click anywhere else, or Esc, puts the overlay away. */}
@@ -580,7 +991,7 @@ export function ChannelsDock({ droneById, onOpenChat }: Props) {
   // A deleted or unknown selection falls back to the first channel.
   React.useEffect(() => {
     if (!list.data || selected) return;
-    const first = list.data[0]?.id ?? null;
+    const first = (list.data.find((channel) => channel.kind !== 'direct') ?? list.data[0])?.id ?? null;
     if (first !== selectedId) select(first);
   }, [list.data, select, selected, selectedId]);
 
@@ -597,12 +1008,28 @@ export function ChannelsDock({ droneById, onOpenChat }: Props) {
     refresh(id);
   };
   const remove = async (channel: ChannelSummary) => {
-    const ok = await confirm({
-      title: `Delete #${channel.name}?`,
-      message: `Its messages are deleted and its ${channel.memberCount} member chat${channel.memberCount === 1 ? '' : 's'} stop receiving its messages.`,
-      confirmLabel: 'Delete channel',
-      destructive: true,
-    });
+    const ok = await confirm(
+      channel.directWithUser
+        ? {
+            title: `Delete your conversation with ${directTitle(channel)}?`,
+            message: 'Its messages are deleted. You or the agent can start a new one at any time.',
+            confirmLabel: 'Delete conversation',
+            destructive: true,
+          }
+        : channel.kind === 'direct'
+        ? {
+            title: `Delete the conversation between ${directTitle(channel).replace(' ↔ ', ' and ')}?`,
+            message: 'Its messages are deleted. The two chats can start a new one while they share a channel that allows direct messages.',
+            confirmLabel: 'Delete conversation',
+            destructive: true,
+          }
+        : {
+            title: `Delete #${channel.name}?`,
+            message: `Its messages are deleted and its ${channel.memberCount} member chat${channel.memberCount === 1 ? '' : 's'} stop receiving its messages.`,
+            confirmLabel: 'Delete channel',
+            destructive: true,
+          },
+    );
     if (!ok) return;
     try {
       await deleteChannel(channel.id);
@@ -639,9 +1066,20 @@ export function ChannelsDock({ droneById, onOpenChat }: Props) {
       onRename={rename}
       onCancelRename={() => setRenamingId(null)}
       onDelete={(channel) => void remove(channel)}
+      droneById={droneById}
+      onMessageChat={(droneId, chatName) => {
+        setListOpen(false);
+        void messageChatInChannels(droneId, chatName).catch((cause) => setError(errorText(cause)));
+      }}
     />
   );
-  const unreadElsewhere = channels.some((channel) => channel.id !== selectedId && (channel.unreadCount > 0 || channel.mentionCount > 0));
+  // Direct messages are agents talking to each other: only a mention of you counts.
+  const unreadElsewhere = channels.some(
+    (channel) =>
+      channel.id !== selectedId &&
+      (((channel.kind !== 'direct' || (channel.directWithUser && !channel.userMuted)) && channel.unreadCount > 0) ||
+        channel.mentionCount > 0),
+  );
   const listToggle = compactList ? (
     <button
       type="button"

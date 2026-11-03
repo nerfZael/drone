@@ -39,4 +39,7 @@ test('channel mentions name the chat and channel, open the channel, and follow t
   expect(desktopNotificationPayload({ ...mention, chatName: 'checks' }, settings)?.title).toBe('checks mentioned you in #release');
   expect(desktopNotificationPayload(mention, { ...settings, channelMentions: false })).toBeNull();
   expect(desktopNotificationPayload({ ...mention, channelId: undefined }, settings)).toBeNull();
+  // Direct conversations are not #channels.
+  expect(desktopNotificationPayload({ ...mention, channelKind: 'user_direct', channelName: '@user ↔ @reviewer' }, settings)?.title).toBe('Reviewer messaged you');
+  expect(desktopNotificationPayload({ ...mention, channelKind: 'direct', channelName: '@a ↔ @b' }, settings)?.title).toBe('Reviewer mentioned you in a direct message');
 });

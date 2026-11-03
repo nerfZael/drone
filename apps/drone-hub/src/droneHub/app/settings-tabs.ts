@@ -1,4 +1,4 @@
-export type SettingsTabId = 'notifications' | 'custom-events' | 'usage' | 'general' | 'next-actions' | 'asks' | 'companion' | 'workspaces' | 'change-requests' | 'recordings' | 'devices' | 'sync' | 'backups' | 'profiles' | 'trash' | 'archive' | 'shortcuts' | 'skills' | 'mcp' | 'agents' | 'components' | 'system';
+export type SettingsTabId = 'notifications' | 'custom-events' | 'usage' | 'general' | 'next-actions' | 'asks' | 'companion' | 'workspaces' | 'change-requests' | 'channels' | 'recordings' | 'devices' | 'sync' | 'backups' | 'profiles' | 'trash' | 'archive' | 'shortcuts' | 'skills' | 'mcp' | 'agents' | 'components' | 'system';
 
 export const SETTINGS_TABS: Array<{
   id: SettingsTabId;
@@ -43,6 +43,12 @@ export const SETTINGS_TABS: Array<{
     label: 'Change requests',
     title: 'Change requests',
     description: 'Define agents, such as reviewers, that you can start on any change request with one click.',
+  },
+  {
+    id: 'channels',
+    label: 'Channels',
+    title: 'Channels',
+    description: 'Choose whether agents in a channel can message each other directly.',
   },
   {
     id: 'recordings',

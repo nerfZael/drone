@@ -11,6 +11,8 @@ export type DesktopNotificationEvent = ChatRef & {
   /** For channel_mention: the channel where a chat mentioned the user. */
   channelId?: string;
   channelName?: string;
+  /** For channel_mention: a room, two agents' direct messages, or a direct conversation with the user. */
+  channelKind?: 'room' | 'direct' | 'user_direct';
 };
 
 /** One live connection: establish a baseline, serialize reads, and never replay history. */

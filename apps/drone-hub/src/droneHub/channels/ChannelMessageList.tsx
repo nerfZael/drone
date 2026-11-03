@@ -151,6 +151,14 @@ function CopyButton({ text }: { text: string }) {
 
 type Props = {
   channelName: string;
+  /** How the conversation is named: `#name`, or a DM's two agents. */
+  label: string;
+  /** Replaces the room welcome at the start of the history. */
+  intro?: React.ReactNode;
+  /** Tint messages that mention you. Off where every message is for you. */
+  tintMentions?: boolean;
+  /** Shown under the newest message, such as whether an agent has your message yet. */
+  footer?: React.ReactNode;
   channelCreatedAt: string | null;
   messages: ChannelMessage[];
   members: ChannelMember[];
@@ -173,6 +181,10 @@ const JUMP_THRESHOLD_PX = 600;
  */
 export const ChannelMessageList = React.memo(function ChannelMessageList({
   channelName,
+  label,
+  intro,
+  tintMentions = true,
+  footer,
   channelCreatedAt,
   messages,
   members,
@@ -264,7 +276,7 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
           if (element.scrollTop < 80 && hasMore && !loadingOlder) onLoadOlder();
         }}
         role="log"
-        aria-label={`Messages in #${channelName}`}
+        aria-label={`Messages in ${label}`}
       >
         {hasMore ? (
           <div className="flex justify-center py-3">
@@ -276,6 +288,8 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
               </button>
             )}
           </div>
+        ) : messages.length && intro ? (
+          intro
         ) : messages.length ? (
           <div className="px-5 pb-2 pt-8">
             <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--accent-subtle)] text-[var(--accent)]">
@@ -296,7 +310,7 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
             message.seq >= firstUnreadSeq &&
             (!previous || previous.seq < firstUnreadSeq) &&
             message.author.kind !== 'user';
-          const showHeader = !continued || newDay || unreadStart;
+          const showHeader = !continued || newDay || unreadStart || Boolean(message.viaChat);
           const display = authorDisplay(message.author);
           const time = formatClockTime(message.createdAt);
           const fullTime = new Date(message.createdAt).toLocaleString();
@@ -322,7 +336,7 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
                 className={`dh-channel-message group relative px-5 transition-colors duration-300 ${showHeader ? 'pt-4' : ''} ${
                   flashId === message.id
                     ? 'bg-[var(--accent-subtle)]'
-                    : message.mentionsUser
+                    : message.mentionsUser && tintMentions
                       ? 'bg-[color-mix(in_srgb,var(--yellow)_6%,transparent)] shadow-[inset_2px_0_0_var(--yellow)]'
                       : 'hover:bg-[color-mix(in_srgb,var(--fg)_2.5%,transparent)]'
                 }`}
@@ -353,6 +367,14 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
                         <span className="shrink-0 text-11 tabular-nums text-[var(--muted-dim)]" title={fullTime}>
                           {time}
                         </span>
+                        {message.viaChat ? (
+                          <span
+                            className="shrink-0 text-11 text-[var(--muted-dim)]"
+                            title="It answered in its chat instead of here, so the Hub copied its final message."
+                          >
+                            · from its chat
+                          </span>
+                        ) : null}
                       </div>
                     ) : null}
                     <div className="dh-channel-message-body min-w-0 text-[length:var(--chat-font-size,14px)] leading-relaxed text-[var(--fg)]">
@@ -370,6 +392,7 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
             </React.Fragment>
           );
         })}
+        {footer}
       </div>
       {awaySeq !== null ? (
         <button

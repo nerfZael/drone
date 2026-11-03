@@ -6347,8 +6347,7 @@ async function startDroneHubApiServerWithLifecycle(
   });
 
   registerResourceSubscriptionRoutes(apiRouter, resourceSubscriptionService);
-  registerChannelRoutes(
-    apiRouter,
+  const channelService =
     channelRepository && resourceSubscriptionRepository
       ? new ChannelService({
           repository: channelRepository,
@@ -6365,13 +6364,54 @@ async function startDroneHubApiServerWithLifecycle(
               chatName: author.chatName,
               channelId: channel.id,
               channelName: channel.name,
+              channelKind: channel.directWithUser ? 'user_direct' : channel.kind,
               body: message.text.slice(0, 500),
             }),
+          deliveryStates: (eventIds) => resourceSubscriptionRepository.eventDeliveryStates(eventIds),
+          readChatStatus: (location) => readIdleStatus(location),
+          promptsAfter: (location, sinceIso) =>
+            resourceSubscriptionRepository.countPromptsAfter(location.droneId, location.chatName, sinceIso),
           log: hubLog,
         })
-      : null,
+      : null;
+  registerChannelRoutes(
+    apiRouter,
+    channelService,
     (chatId) => resourceSubscriptionRepository?.resolveChatResource(chatId) ?? null,
   );
+  // An agent that answers the user's direct message in its chat gets that answer copied over.
+  if (channelService && channelRepository) {
+    // The idle state can settle after the last chat write, so an unfinished check retries a few times.
+    const replyChecks = new Map<string, ReturnType<typeof setTimeout>>();
+    const scheduleReplyCheck = (droneId: string, chatName: string, delayMs: number, retriesLeft: number) => {
+      const key = `${droneId}\u0000${chatName}`;
+      const pending = replyChecks.get(key);
+      if (pending) clearTimeout(pending);
+      const timer = setTimeout(() => {
+        replyChecks.delete(key);
+        // Member names can lag a rename; then the chat is looked up by where it is now.
+        const chatId =
+          channelRepository.awaitingReplyChatId(droneId, chatName) ??
+          (channelRepository.hasAwaitingReplyOnDrone(droneId) ? channelRepository.findChat(droneId, chatName)?.chatId : null);
+        if (!chatId) return;
+        void channelService
+          .copyReplyFromChat(chatId)
+          .then((result) => {
+            if (result === 'pending' && retriesLeft > 0) scheduleReplyCheck(droneId, chatName, 5_000, retriesLeft - 1);
+          })
+          .catch((error) =>
+            hubLog('warn', 'could not copy a chat reply into its direct messages', {
+              droneId,
+              chatName,
+              error: error instanceof Error ? error.message : String(error),
+            }),
+          );
+      }, delayMs);
+      timer.unref?.();
+      replyChecks.set(key, timer);
+    };
+    hubChangeEvents.onChatWrite(({ droneId, chatName }) => scheduleReplyCheck(droneId, chatName, 750, 6));
+  }
 
   registerFleetRoutes(apiRouter, {
     fleet: hubApplication.fleet,

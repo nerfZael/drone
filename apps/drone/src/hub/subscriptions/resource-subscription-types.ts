@@ -17,6 +17,7 @@ export const RESOURCE_SUBSCRIPTION_EVENTS = [
   'custom.emitted',
   'channel.message',
   'channel.mention',
+  'channel.direct_from_user',
   'workspace.files_changed',
 ] as const;
 

@@ -10,6 +10,14 @@ export const CHANNEL_MEMBERS_MAX = 100;
 /** Runaway agents talking to each other stop here; the subscription run budget usually stops them first. */
 export const CHANNEL_CHAT_MESSAGES_PER_HOUR = 500;
 export const USER_HANDLE = 'user';
+/**
+ * Agents in a direct message pause after this many messages in a row without the user;
+ * the user resumes them from the conversation.
+ */
+export const DIRECT_MESSAGE_RUN_LIMIT = 40;
+
+/** A room is a channel the user made; a direct channel holds two agent chats' private conversation. */
+export type ChannelKind = 'room' | 'direct';
 
 export type ChannelSubscriptionMode = 'none' | 'mentions' | 'all';
 
@@ -26,7 +34,18 @@ export type ChannelChatLocation = {
 
 export type Channel = {
   id: string;
+  kind: ChannelKind;
   name: string;
+  /** Rooms: members may message each other directly. */
+  allowDirectMessages: boolean;
+  /** Direct channels: the seq of the last message the user wrote, or where the user resumed it. */
+  directRunStartSeq: number;
+  /** A direct channel between the user and one agent chat, its only member. */
+  directWithUser: boolean;
+  /** The user muted this conversation: no badge or notification. */
+  userMuted: boolean;
+  /** Direct channels with the user: the user's latest message the agent has not answered here yet, or 0. */
+  awaitingReplySeq: number;
   createdAt: string;
   updatedAt: string;
   lastSeq: number;
@@ -65,6 +84,8 @@ export type ChannelMessageRecord = {
   mentions: ChannelMessageMention[];
   /** The user was @mentioned or someone replied to one of the user's messages. */
   mentionsUser: boolean;
+  /** Posted by the Hub from the agent's chat, because the agent answered there instead. */
+  viaChat: boolean;
 };
 
 export function normalizeChannelName(raw: unknown): string {
@@ -198,10 +219,40 @@ export function channelEventReachesSubscriber(
   if (!readers.includes(subscriberChatId)) return false;
   const mentioned = (Array.isArray(routing?.mentionedChatIds) ? routing!.mentionedChatIds : []).includes(subscriberChatId);
   if (eventType === 'channel.mention') return mentioned && subscriptionEvents.includes('channel.mention');
+  if (eventType === 'channel.direct_from_user') return mentioned && subscriptionEvents.includes('channel.direct_from_user');
   if (eventType === 'channel.message') {
     return subscriptionEvents.includes('channel.message') && !(mentioned && subscriptionEvents.includes('channel.mention'));
   }
   return false;
+}
+
+/** The stable key of the direct channel between two chats, whichever writes first. */
+export function directChannelKey(chatIdA: string, chatIdB: string): string {
+  return [chatIdA, chatIdB].sort().join('\n');
+}
+
+/** The key of the direct channel between the user and an agent chat. */
+export function userDirectChannelKey(chatId: string): string {
+  return `${USER_HANDLE}\n${chatId}`;
+}
+
+/** Ways an agent names the user as a direct message's recipient. */
+export function isUserRef(raw: unknown): boolean {
+  return String(raw ?? '').trim().replace(/^@/, '').toLowerCase() === USER_HANDLE;
+}
+
+/** What a member of a direct channel with the user subscribes to. */
+export const USER_DIRECT_SUBSCRIPTION_EVENTS = ['channel.direct_from_user', 'channel.mention'] as const;
+
+/** Agents have written this many messages in a row in a direct channel without the user. */
+export function directChannelRunLength(channel: Pick<Channel, 'lastSeq' | 'directRunStartSeq'>): number {
+  return Math.max(0, channel.lastSeq - channel.directRunStartSeq);
+}
+
+export function directChannelPaused(
+  channel: Pick<Channel, 'kind' | 'lastSeq' | 'directRunStartSeq' | 'directWithUser'>,
+): boolean {
+  return channel.kind === 'direct' && !channel.directWithUser && directChannelRunLength(channel) >= DIRECT_MESSAGE_RUN_LIMIT;
 }
 
 /** Event content as an agent sees it: the routing lists are internal. */
@@ -213,4 +264,7 @@ export function channelEventContentForAgent(content: Record<string, unknown>): R
 export const CHANNEL_SUBSCRIPTION_INTENT =
   'You are a member of the DroneHub channel named in this event. Messages whose author kind is "user" were written by your user; messages from chats were written by other agents. ' +
   'Decide whether the message needs a response or action from you. Answer in the channel with send_channel_message (replyTo answers a specific message; @handles mention members, @user mentions the user) and use read_channel_messages for earlier context. ' +
-  'Do not post messages that only acknowledge.';
+  'Do not post messages that only acknowledge. ' +
+  'When the channel shows directMessages: true, coordinate back-and-forth with another agent in a direct message (send_direct_message) and post only decisions, blockers and results in the channel. ' +
+  'An event whose channel kind is "direct" is a direct message to you from one agent; answer it with send_direct_message, and only when it needs an answer. ' +
+  'A channel.direct_from_user event is your user writing to you directly: treat it as a message from the user, do what it asks, and answer with send_direct_message to "user". The user reads that conversation, not your chat; anything you only write in your chat they may not see.';

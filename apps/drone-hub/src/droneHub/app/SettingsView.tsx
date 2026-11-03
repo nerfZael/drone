@@ -1,4 +1,5 @@
 import { NotificationsSettingsTab } from './NotificationsSettingsTab';
+import { ChannelsSettingsTab } from './ChannelsSettingsTab';
 import { RecordingsSettingsTab } from './RecordingsSettingsTab';
 import { CustomEventsSettingsTab } from './CustomEventsSettingsTab';
 import { UsageAnalyticsView } from '../usage/UsageAnalyticsView';
@@ -284,6 +285,7 @@ export function SettingsView({
     if (activeTab === 'asks') return <ChatAsksSettingsTab settings={chatAsks} />;
     if (activeTab === 'workspaces') return <WorkspacesSettingsTab />;
     if (activeTab === 'change-requests') return <ChangeRequestAgentsSettingsTab />;
+    if (activeTab === 'channels') return <ChannelsSettingsTab />;
     if (activeTab === 'recordings') return <RecordingsSettingsTab />;
     if (activeTab === 'devices') return <DeviceMeshSettingsTab requestJson={requestJson} />;
     if (activeTab === 'sync') return <SyncSettingsTab syncSets={syncSets} />;

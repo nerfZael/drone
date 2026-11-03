@@ -6,8 +6,13 @@ import {
   CHANNEL_CHAT_MESSAGES_PER_HOUR,
   CHANNEL_MEMBERS_MAX,
   CHANNEL_MESSAGES_PAGE_MAX,
+  DIRECT_MESSAGE_RUN_LIMIT,
+  USER_DIRECT_SUBSCRIPTION_EVENTS,
   USER_HANDLE,
   channelMemberHandles,
+  isUserRef,
+  directChannelPaused,
+  directChannelRunLength,
   channelSubscriptionModeFromEvents,
   normalizeChannelMessageText,
   normalizeChannelName,
@@ -17,13 +22,14 @@ import {
   type ChannelActor,
   type ChannelChatLocation,
   type ChannelEventRouting,
+  type ChannelKind,
   type ChannelMemberRecord,
   type ChannelMessageAuthor,
   type ChannelMessageMention,
   type ChannelMessageRecord,
   type ChannelSubscriptionMode,
 } from './channel-model';
-import type { ChannelRepository } from './channel-repository';
+import { ReplyAlreadySettledError, type ChannelRepository, type ChannelSettings } from './channel-repository';
 
 export class ChannelError extends Error {
   constructor(
@@ -72,11 +78,29 @@ export type ChannelMessageView = {
   replyTo: { id: string; author: ChannelAuthorView; text: string } | null;
   mentions: ChannelMessageMention[];
   mentionsUser: boolean;
+  /** The Hub copied this from the agent's chat, because the agent answered there. */
+  viaChat?: boolean;
+  /** The user's messages in a direct channel with an agent: whether the agent has it yet. */
+  delivery?: 'waiting' | 'delivered' | 'failed';
 };
 
 export type ChannelSummaryView = {
   id: string;
+  kind: ChannelKind;
+  /** Rooms: the user's name for it. Direct channels: the two members' handles. */
   name: string;
+  /** Rooms: members may message each other directly. */
+  allowDirectMessages: boolean;
+  /** Direct channels: the two member chats. */
+  directMembers?: Array<{ chatId: string; handle: string; droneId: string; droneName: string; chatName: string; available: boolean }>;
+  /** Direct channels: agent messages in a row since the user last wrote or resumed it. */
+  directRunLength?: number;
+  /** Direct channels: the agents are paused until the user resumes or writes. */
+  directPaused?: boolean;
+  /** A direct channel between the user and one agent. */
+  directWithUser?: boolean;
+  /** No badge or notification for this conversation. */
+  userMuted?: boolean;
   createdAt: string;
   updatedAt: string;
   lastSeq: number;
@@ -106,6 +130,17 @@ export type ChannelServiceDependencies = {
   appendEventInTransaction: ((connection: HubDatabaseConnection, event: ResourceEvent) => void) | null;
   resolveChats: (chatIds: string[]) => Map<string, ChannelChatLocation>;
   notifyUserMention?: (notification: ChannelMentionNotification) => void;
+  /** Whether events reached their subscriber, for the user's direct messages to an agent. */
+  deliveryStates?: (
+    eventIds: string[],
+  ) => Map<string, { state: 'waiting' | 'delivered' | 'failed'; deliveredAt: string | null }>;
+  /** Prompts the chat was given after a time, so a later turn's answer is never taken for the reply. */
+  promptsAfter?: (location: ChannelChatLocation, sinceIso: string) => number;
+  /** A chat's latest message and whether it is idle, to catch replies written in the chat. */
+  readChatStatus?: (location: ChannelChatLocation) => Promise<{
+    idle: boolean;
+    latest: { role?: string; status?: string; at?: string; text?: string; textOriginalLength?: number } | null;
+  }>;
   log?: (level: 'info' | 'warn', message: string, details?: Record<string, unknown>) => void;
 };
 
@@ -121,32 +156,91 @@ export class ChannelService {
   listChannels(): ChannelSummaryView[] {
     return this.repository.listChannels().map((channel) => ({
       id: channel.id,
-      name: channel.name,
+      kind: channel.kind,
+      name: channel.kind === 'direct' ? this.directName(channel) : channel.name,
+      allowDirectMessages: channel.allowDirectMessages,
+      ...(channel.kind === 'direct'
+        ? {
+            directMembers: this.memberViews(channel.id).map((member) => ({
+              chatId: member.chatId,
+              handle: member.handle,
+              droneId: member.droneId,
+              droneName: member.droneName,
+              chatName: member.chatName,
+              available: member.available,
+            })),
+            directRunLength: directChannelRunLength(channel),
+            directPaused: directChannelPaused(channel),
+          }
+        : {}),
       createdAt: channel.createdAt,
       updatedAt: channel.updatedAt,
       lastSeq: channel.lastSeq,
       lastMessageAt: channel.lastMessageAt,
       memberCount: channel.memberCount,
       unreadCount: channel.unreadCount,
-      mentionCount: channel.mentionCount,
+      // A muted conversation keeps its unread count but raises no badge.
+      mentionCount: channel.userMuted ? 0 : channel.mentionCount,
       userLastReadSeq: channel.userLastReadSeq,
+      ...(channel.directWithUser ? { directWithUser: true, userMuted: channel.userMuted } : {}),
     }));
   }
 
   channelName(id: string): string | null {
-    return this.repository.getChannel(id)?.name ?? null;
+    const channel = this.repository.getChannel(id);
+    if (!channel) return null;
+    return channel.kind === 'direct' ? `direct: ${this.directName(channel)}` : channel.name;
+  }
+
+  readSettings(): ChannelSettings {
+    return this.repository.readSettings();
+  }
+
+  async updateSettings(actor: ChannelActor, input: { directMessagesByDefault?: unknown }): Promise<ChannelSettings> {
+    this.requireUser(actor, 'change channel settings');
+    const patch: Partial<ChannelSettings> = {};
+    if (input.directMessagesByDefault !== undefined) {
+      patch.directMessagesByDefault = requireBoolean(input.directMessagesByDefault, 'directMessagesByDefault');
+    }
+    const settings = await this.repository.updateSettings(patch);
+    hubChangeEvents.emitChannelsChange(null);
+    return settings;
   }
 
   async createChannel(actor: ChannelActor, rawName: unknown): Promise<Channel> {
     this.requireUser(actor, 'create channels');
-    const channel = await this.repository.createChannel(normalizeChannelName(rawName));
+    const channel = await this.repository.createChannel(
+      normalizeChannelName(rawName),
+      this.repository.readSettings().directMessagesByDefault,
+    );
     hubChangeEvents.emitChannelsChange(null);
+    return channel;
+  }
+
+  /** The user lets a room's members message each other directly, or stops them. */
+  async setAllowDirectMessages(actor: ChannelActor, channelId: string, raw: unknown): Promise<Channel> {
+    this.requireUser(actor, 'change who can message each other');
+    const room = this.requireRoom(channelId);
+    const channel = await this.repository.setAllowDirectMessages(room.id, requireBoolean(raw, 'allowDirectMessages'));
+    if (!channel) throw new ChannelError(404, 'channel not found');
+    hubChangeEvents.emitChannelsChange(null);
+    return channel;
+  }
+
+  /** The user lets agents carry on in a direct channel that paused. */
+  async resumeDirectChannel(actor: ChannelActor, channelId: string): Promise<Channel> {
+    this.requireUser(actor, 'resume direct messages');
+    const direct = this.requireChannel(channelId);
+    if (direct.kind !== 'direct') throw new ChannelError(400, 'only direct messages pause');
+    const channel = await this.repository.resumeDirectChannel(direct.id);
+    if (!channel) throw new ChannelError(404, 'channel not found');
+    hubChangeEvents.emitChannelsChange(channel.id);
     return channel;
   }
 
   async renameChannel(actor: ChannelActor, channelId: string, rawName: unknown): Promise<Channel> {
     this.requireUser(actor, 'rename channels');
-    const channel = await this.repository.renameChannel(this.requireChannel(channelId).id, normalizeChannelName(rawName));
+    const channel = await this.repository.renameChannel(this.requireRoom(channelId).id, normalizeChannelName(rawName));
     if (!channel) throw new ChannelError(404, 'channel not found');
     hubChangeEvents.emitChannelsChange(channel.id);
     return channel;
@@ -172,16 +266,211 @@ export class ChannelService {
     const subscriptions = this.deps.subscriptions;
     return this.repository.membershipsForChat(chatId).map(({ channel, member }) => {
       const subscription = subscriptions?.channelSubscriptions(channel.id).get(chatId);
-      return {
+      const common = {
         id: channel.id,
-        name: channel.name,
+        kind: channel.kind,
         lastMessageAt: channel.lastMessageAt,
         lastSeq: channel.lastSeq,
         canRead: member.canRead,
         canSend: member.canSend,
         subscription: channelSubscriptionModeFromEvents(subscription?.events),
       };
+      if (channel.kind === 'room') {
+        return { ...common, name: channel.name, directMessages: channel.allowDirectMessages };
+      }
+      if (channel.directWithUser) {
+        return { ...common, name: `@${USER_HANDLE}`, with: { kind: 'user', handle: USER_HANDLE }, paused: false };
+      }
+      const other = this.directOther(channel.id, chatId);
+      return {
+        ...common,
+        name: other ? `@${other.handle}` : 'direct message',
+        with: other ? { kind: 'chat', chatId: other.chatId, handle: other.handle, drone: other.droneName, chat: other.chatName } : null,
+        paused: directChannelPaused(channel),
+      };
     });
+  }
+
+  /**
+   * The chats this chat may message directly: the other members of its rooms where direct
+   * messages are on, each with the handle it has there.
+   */
+  directMessageContactsForChat(chatId: string) {
+    const contacts = this.repository.directMessageContacts(chatId);
+    const locations = this.deps.resolveChats(contacts.map((contact) => contact.member.chatId));
+    return contacts
+      .filter((contact) => locations.has(contact.member.chatId))
+      .map(({ member, rooms }) => {
+        const location = locations.get(member.chatId)!;
+        const handle = this.memberHandles(this.repository.listMembers(rooms[0]!.id)).get(member.chatId)!;
+        return {
+          chatId: member.chatId,
+          handle,
+          drone: location.droneName || member.droneName,
+          chat: location.chatName,
+          via: rooms.map((room) => `#${room.name}`),
+        };
+      });
+  }
+
+  /**
+   * A chat messages another directly. Allowed while both are members of a room with direct
+   * messages on; the first message opens their direct channel and subscribes both to it.
+   */
+  async sendDirectMessage(
+    actor: Extract<ChannelActor, { kind: 'chat' }>,
+    input: { to: unknown; text: unknown; replyTo?: unknown },
+  ): Promise<{ channel: { id: string; name: string }; message: ChannelMessageView; warning?: string }> {
+    let subscribeWarning: string | null = null;
+    if (isUserRef(input.to)) {
+      const self = this.deps.resolveChats([actor.chatId]).get(actor.chatId);
+      if (!self) throw new ChannelError(403, 'this chat is not known to the Hub');
+      const { channel, warning } = await this.ensureUserDirect(self);
+      const message = await this.postMessage(actor, channel.id, { text: input.text, replyTo: input.replyTo });
+      return { channel: { id: channel.id, name: `@${USER_HANDLE}` }, message, ...(warning ? { warning } : {}) };
+    }
+    const target = this.resolveDirectTarget(actor.chatId, input.to);
+    if (target.chatId === actor.chatId) throw new ChannelError(400, 'a chat cannot message itself');
+    const self = this.deps.resolveChats([actor.chatId]).get(actor.chatId);
+    if (!self) throw new ChannelError(403, 'this chat is not known to the Hub');
+    const existing = this.repository.getDirectChannel(actor.chatId, target.chatId);
+    if (!existing) this.requireDirectPermission(actor.chatId, target.chatId, target.handle);
+    let channel = existing;
+    if (!channel) {
+      const handles = channelMemberHandles([self, target].map((chat) => ({ ...chat, droneName: chat.droneName || chat.droneId })));
+      const ensured = await this.repository.ensureDirectChannel(
+        [self, target],
+        [...handles.values()].map((handle) => `@${handle}`).join(' ↔ '),
+      );
+      channel = ensured.channel;
+      if (ensured.created) {
+        const members = this.repository.listMembers(channel.id);
+        // The recipient must be woken by the conversation, or it is not opened at all.
+        const recipient = members.find((member) => member.chatId === target.chatId)!;
+        try {
+          await this.setSubscription(channel.id, recipient, 'mentions');
+        } catch (error) {
+          await this.repository.deleteChannel(channel.id);
+          const reason = error instanceof Error ? error.message : String(error);
+          throw new ChannelError(409, `@${target.handle} cannot receive direct messages: ${reason}`);
+        }
+        const sender = members.find((member) => member.chatId === actor.chatId)!;
+        try {
+          await this.setSubscription(channel.id, sender, 'mentions');
+        } catch (error) {
+          subscribeWarning = `replies will not wake you: ${error instanceof Error ? error.message : String(error)}`;
+        }
+        hubChangeEvents.emitChannelsChange(null);
+      }
+    }
+    const message = await this.postMessage(actor, channel.id, { text: input.text, replyTo: input.replyTo });
+    return {
+      channel: { id: channel.id, name: `@${target.handle}` },
+      message,
+      ...(subscribeWarning ? { warning: subscribeWarning } : {}),
+    };
+  }
+
+  /** The user opens (or returns to) a direct conversation with an agent chat. */
+  async startUserDirect(actor: ChannelActor, ref: ChannelChatRef): Promise<Channel> {
+    this.requireUser(actor, 'start a direct conversation with an agent');
+    const location = this.resolveChatRef(ref);
+    if (!location) throw new ChannelError(404, `chat not found: ${describeChatRef(ref)}`);
+    // Without a subscription, the user's first message restores it or says why it cannot.
+    return (await this.ensureUserDirect(location)).channel;
+  }
+
+  async setUserMuted(actor: ChannelActor, channelId: string, raw: unknown): Promise<Channel> {
+    this.requireUser(actor, 'mute conversations');
+    const target = this.requireChannel(channelId);
+    // Only your direct conversations show a mute control, so only they can be muted.
+    if (!target.directWithUser) throw new ChannelError(400, 'only direct conversations with you can be muted');
+    const channel = await this.repository.setUserMuted(target.id, requireBoolean(raw, 'muted'));
+    if (!channel) throw new ChannelError(404, 'channel not found');
+    hubChangeEvents.emitChannelsChange(channel.id);
+    return channel;
+  }
+
+  /**
+   * After a chat's activity: when the agent finished the turn the user's direct message
+   * started but answered only in its chat, its final message is copied into the
+   * conversation, so the user never waits on a reply that went elsewhere.
+   */
+  async copyReplyFromChat(chatId: string): Promise<'copied' | 'pending' | 'none'> {
+    const channel = this.repository.getUserDirectChannel(chatId);
+    if (!channel?.awaitingReplySeq || !this.deps.readChatStatus || !this.deps.deliveryStates) return 'none';
+    const asked = this.repository.getMessageBySeq(channel.id, channel.awaitingReplySeq);
+    if (!asked || asked.author.kind !== 'user') return 'none';
+    const delivery = this.deps.deliveryStates([directEventId(asked.id)]).get(directEventId(asked.id));
+    if (delivery?.state === 'failed') return 'none';
+    // Not handed to the agent yet, or its turn is still running: check again later.
+    if (delivery?.state !== 'delivered' || !delivery.deliveredAt) return 'pending';
+    const location = this.deps.resolveChats([chatId]).get(chatId);
+    if (!location) return 'none';
+    const status = await this.deps.readChatStatus(location);
+    const latest = status.latest;
+    if (!status.idle) return 'pending';
+    if (!latest || latest.role !== 'agent' || latest.status !== 'completed') return 'none';
+    if (!latest.text?.trim() || !(Date.parse(latest.at ?? '') > Date.parse(delivery.deliveredAt))) return 'none';
+    // Something else reached the agent after the user's message: its last words may answer that instead.
+    if ((this.deps.promptsAfter?.(location, delivery.deliveredAt) ?? 0) > 0) return 'none';
+    const cut = (latest.textOriginalLength ?? 0) > latest.text.length;
+    const text = `${latest.text.trim()}${cut ? '\n\n*Cut short here; the full reply is in its chat.*' : ''}`;
+    const members = this.repository.listMembers(channel.id);
+    let message: ChannelMessageRecord;
+    try {
+      // Stored only while the message still waits: a second check, or the agent answering meanwhile, posts nothing.
+      message = await this.repository.appendMessage({
+        answersAwaitingSeq: channel.awaitingReplySeq,
+        channelId: channel.id,
+        author: {
+          kind: 'chat',
+          chatId,
+          droneId: location.droneId,
+          chatName: location.chatName,
+          droneName: location.droneName || members[0]?.droneName || location.droneId,
+        },
+        text: text.slice(0, 20_000),
+        replyToId: asked.id,
+        mentions: [],
+        mentionsUser: true,
+        viaChat: true,
+      });
+    } catch (error) {
+      if (error instanceof ReplyAlreadySettledError) return 'none';
+      throw error;
+    }
+    hubChangeEvents.emitChannelsChange(channel.id, 'messages');
+    if (!channel.userMuted && message.author.kind === 'chat') {
+      try {
+        this.deps.notifyUserMention?.({ channel, message, author: message.author });
+      } catch {
+        // A notification failure must not undo the copied reply.
+      }
+    }
+    return 'copied';
+  }
+
+  private async ensureUserDirect(location: ChannelChatLocation): Promise<{ channel: Channel; warning?: string }> {
+    const handle = channelMemberHandles([{ ...location, droneName: location.droneName || location.droneId }]).get(location.chatId)!;
+    const ensured = await this.repository.ensureUserDirectChannel(location, `@${USER_HANDLE} ↔ @${handle}`);
+    if (ensured.created) {
+      const member = this.repository.listMembers(ensured.channel.id)[0]!;
+      try {
+        await this.setSubscription(ensured.channel.id, member, 'mentions', USER_DIRECT_SUBSCRIPTION_EVENTS);
+      } catch (error) {
+        const reason = error instanceof Error ? error.message : String(error);
+        this.deps.log?.('warn', 'direct channel with the user could not subscribe its agent', {
+          channelId: ensured.channel.id,
+          chatId: member.chatId,
+          error: reason,
+        });
+        hubChangeEvents.emitChannelsChange(null);
+        return { channel: ensured.channel, warning: `the user's replies will not wake you: ${reason}` };
+      }
+      hubChangeEvents.emitChannelsChange(null);
+    }
+    return { channel: ensured.channel };
   }
 
   /**
@@ -193,11 +482,27 @@ export class ChannelService {
     if (!ref) throw new ChannelError(400, 'channel is required');
     const byId = this.repository.getChannel(ref);
     if (byId) return byId;
+    // A direct channel goes by the other member's @handle; the one with the user by @user.
+    // Only with the @: a room may be named "user".
+    if (ref.startsWith('@') && isUserRef(ref)) {
+      const direct = this.repository.getUserDirectChannel(chatId);
+      if (direct) return direct;
+      throw new ChannelError(404, 'no direct messages with the user yet; send one with send_direct_message to "user"');
+    }
+    if (ref.startsWith('@')) {
+      const handle = ref.slice(1).toLowerCase();
+      const direct = this.repository
+        .membershipsForChat(chatId)
+        .map(({ channel }) => channel)
+        .find((channel) => channel.kind === 'direct' && this.directOther(channel.id, chatId)?.handle.toLowerCase() === handle);
+      if (direct) return direct;
+      throw new ChannelError(404, `no direct messages with ${ref} yet; send one with send_direct_message`);
+    }
     const name = ref.replace(/^#+/, '').trim().toLowerCase();
     const matches = this.repository
       .membershipsForChat(chatId)
       .map(({ channel }) => channel)
-      .filter((channel) => channel.name.toLowerCase() === name);
+      .filter((channel) => channel.kind === 'room' && channel.name.toLowerCase() === name);
     if (matches.length === 1) return matches[0]!;
     if (matches.length > 1) throw new ChannelError(409, `several channels are named ${ref}; pass the channel ID`);
     throw new ChannelError(404, `channel not found: ${ref}`);
@@ -207,8 +512,9 @@ export class ChannelService {
   getChannel(actor: ChannelActor, channelId: string) {
     const channel = this.requireChannel(channelId);
     if (actor.kind === 'chat') this.requireMember(channel.id, actor);
-    const { userLastReadSeq, ...shared } = channel;
-    return { channel: actor.kind === 'user' ? channel : shared, members: this.memberViews(channel.id) };
+    const named = { ...channel, name: this.displayName(channel) };
+    const { userLastReadSeq, ...shared } = named;
+    return { channel: actor.kind === 'user' ? named : shared, members: this.memberViews(channel.id) };
   }
 
   listMembers(actor: ChannelActor, channelId: string): ChannelMemberView[] {
@@ -218,7 +524,7 @@ export class ChannelService {
   }
 
   async addMembers(actor: ChannelActor, channelId: string, refs: readonly ChannelChatRef[]) {
-    const channel = this.requireChannel(channelId);
+    const channel = this.requireRoom(channelId);
     if (actor.kind === 'chat') this.requireMember(channel.id, actor);
     if (!Array.isArray(refs) || refs.length === 0) throw new ChannelError(400, 'at least one chat is required');
     if (refs.length > CHANNEL_MEMBERS_MAX) throw new ChannelError(400, `at most ${CHANNEL_MEMBERS_MAX} chats at once`);
@@ -272,7 +578,7 @@ export class ChannelService {
 
   /** The user removes anyone; a chat removes itself and the chats it added. */
   async removeMember(actor: ChannelActor, channelId: string, ref: ChannelChatRef): Promise<void> {
-    const channel = this.requireChannel(channelId);
+    const channel = this.requireRoom(channelId);
     const chatId = this.memberChatId(channel.id, ref);
     const member = this.repository.getMember(channel.id, chatId);
     if (!member) throw new ChannelError(404, 'that chat is not a member of this channel');
@@ -309,7 +615,7 @@ export class ChannelService {
         throw new ChannelError(400, 'a chat without read access cannot subscribe');
       }
     }
-    if (mode !== undefined) await this.setSubscription(channel.id, member, mode);
+    if (mode !== undefined) await this.setSubscription(channel.id, member, mode, this.subscriptionEventsFor(channel, mode));
     if (Object.keys(permissions).length) await this.repository.setMemberPermissions(channel.id, chatId, permissions);
     hubChangeEvents.emitChannelsChange(channel.id, 'members');
     return this.memberViews(channel.id).find((view) => view.chatId === chatId)!;
@@ -323,7 +629,7 @@ export class ChannelService {
     if (mode !== 'none' && !member.canRead) {
       throw new ChannelError(403, 'read access to this channel is turned off for this chat');
     }
-    await this.setSubscription(channel.id, member, mode);
+    await this.setSubscription(channel.id, member, mode, this.subscriptionEventsFor(channel, mode));
     return { channelId: channel.id, subscription: mode };
   }
 
@@ -351,7 +657,8 @@ export class ChannelService {
     return {
       channel: {
         id: channel.id,
-        name: channel.name,
+        kind: channel.kind,
+        name: this.displayName(channel),
         lastSeq: channel.lastSeq,
         ...(actor.kind === 'user' ? { userLastReadSeq: channel.userLastReadSeq } : {}),
       },
@@ -370,6 +677,17 @@ export class ChannelService {
     if (actor.kind === 'chat') {
       const member = this.requireMember(channel.id, actor);
       if (!member.canSend) throw new ChannelError(403, 'send access to this channel is turned off for this chat');
+      if (channel.kind === 'direct' && !channel.directWithUser) {
+        const other = this.directOther(channel.id, actor.chatId);
+        if (other) this.requireDirectPermission(actor.chatId, other.chatId, other.handle);
+        if (directChannelPaused(channel)) {
+          throw new ChannelError(
+            409,
+            `this direct conversation is paused after ${DIRECT_MESSAGE_RUN_LIMIT} messages without the user. ` +
+              'Post a short summary of where you are in a channel you share, and wait: the user can resume it.',
+          );
+        }
+      }
       const since = new Date(Date.now() - 60 * 60_000).toISOString();
       if (this.repository.countChatMessagesSince(actor.chatId, since) >= CHANNEL_CHAT_MESSAGES_PER_HOUR) {
         throw new ChannelError(429, `channel message limit reached (${CHANNEL_CHAT_MESSAGES_PER_HOUR} per chat per hour)`);
@@ -394,6 +712,7 @@ export class ChannelService {
     const replyToId = String(input.replyTo ?? '').trim() || null;
     const replyTo = replyToId ? this.repository.getMessage(channel.id, replyToId) : null;
     if (replyToId && !replyTo) throw new ChannelError(404, 'the message to reply to is not in this channel');
+    if (channel.directWithUser && author.kind === 'user') await this.requireAgentListening(channel);
 
     const members = this.repository.listMembers(channel.id);
     const handles = this.memberHandles(members);
@@ -408,16 +727,29 @@ export class ChannelService {
     if (replyTo?.author.kind === 'chat' && replyTo.author.chatId !== authorChatId) {
       mentionedChatIds.add(replyTo.author.chatId);
     }
+    // Every message in a direct channel is addressed to the other member (both, when the user writes).
+    if (channel.kind === 'direct') {
+      for (const member of members) if (member.chatId !== authorChatId) mentionedChatIds.add(member.chatId);
+    }
+    // Everything an agent writes to the user directly is for the user.
     const mentionsUser =
       author.kind === 'chat' &&
-      (mentions.some((mention) => mention.kind === 'user') || replyTo?.author.kind === 'user');
+      (channel.directWithUser || mentions.some((mention) => mention.kind === 'user') || replyTo?.author.kind === 'user');
     const routing: ChannelEventRouting = {
       readerChatIds: members.filter((member) => member.canRead && member.chatId !== authorChatId).map((member) => member.chatId),
       mentionedChatIds: [...mentionedChatIds],
     };
     const appendEvent = this.deps.appendEventInTransaction;
     const message = await this.repository.appendMessage(
-      { channelId: channel.id, author, text, replyToId: replyTo?.id ?? null, mentions, mentionsUser },
+      {
+        channelId: channel.id,
+        author,
+        text,
+        replyToId: replyTo?.id ?? null,
+        mentions,
+        mentionsUser,
+        tracksReply: channel.directWithUser,
+      },
       appendEvent
         ? (connection, stored) => {
             for (const event of this.messageEvents(channel, stored, replyTo, handles, routing)) {
@@ -427,7 +759,7 @@ export class ChannelService {
         : undefined,
     );
     hubChangeEvents.emitChannelsChange(channel.id, 'messages');
-    if (mentionsUser && author.kind === 'chat') {
+    if (mentionsUser && author.kind === 'chat' && !channel.userMuted) {
       try {
         this.deps.notifyUserMention?.({ channel, message, author });
       } catch {
@@ -437,7 +769,28 @@ export class ChannelService {
     return this.messageViews(channel.id, [message])[0]!;
   }
 
-  private async setSubscription(channelId: string, member: ChannelMemberRecord, mode: ChannelSubscriptionMode) {
+  /**
+   * The user's message to an agent must be able to reach it: the agent's subscription is
+   * restored if it is gone, and the message is refused, not stored unseen, if that fails.
+   */
+  private async requireAgentListening(channel: Channel): Promise<void> {
+    const agent = this.repository.listMembers(channel.id)[0];
+    if (!agent) throw new ChannelError(409, 'the agent of this conversation is gone');
+    if (this.deps.subscriptions?.channelSubscriptions(channel.id).has(agent.chatId)) return;
+    try {
+      await this.setSubscription(channel.id, agent, 'mentions', USER_DIRECT_SUBSCRIPTION_EVENTS);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new ChannelError(409, `your message cannot reach ${agent.chatName}: ${reason}`);
+    }
+  }
+
+  private async setSubscription(
+    channelId: string,
+    member: ChannelMemberRecord,
+    mode: ChannelSubscriptionMode,
+    events?: readonly ('channel.direct_from_user' | 'channel.mention' | 'channel.message')[],
+  ) {
     const subscriptions = this.deps.subscriptions;
     if (!subscriptions) throw new ChannelError(409, 'channel subscriptions are unavailable');
     const location = this.deps.resolveChats([member.chatId]).get(member.chatId);
@@ -451,6 +804,7 @@ export class ChannelService {
         },
         channelId,
         mode,
+        ...(events ? { events } : {}),
       });
     } catch (error) {
       throw new ChannelError(409, error instanceof Error ? error.message : String(error));
@@ -466,8 +820,14 @@ export class ChannelService {
   ): ResourceEvent[] {
     const author = eventAuthor(message.author, handles);
     const authorLabel = author.kind === 'user' ? 'The user' : `@${author.handle}`;
+    const direct = channel.kind === 'direct';
+    const withUser = channel.directWithUser;
     const content = {
-      channel: { id: channel.id, name: channel.name },
+      channel: withUser
+        ? { id: channel.id, kind: 'direct', with: USER_HANDLE, name: `@${USER_HANDLE}` }
+        : direct
+        ? { id: channel.id, kind: 'direct', name: [...handles.values()].map((handle) => `@${handle}`).join(' ↔ ') }
+        : { id: channel.id, kind: 'room', name: channel.name, directMessages: channel.allowDirectMessages },
       message: {
         id: message.id,
         seq: message.seq,
@@ -499,16 +859,31 @@ export class ChannelService {
         id: `${message.id}:message`,
         providerEventId: `channel:${message.id}:message`,
         eventType: 'channel.message',
-        summary: `${authorLabel} posted in #${channel.name}.`,
+        summary: direct ? `${authorLabel} wrote in a direct message.` : `${authorLabel} posted in #${channel.name}.`,
       },
     ];
-    if (routing.mentionedChatIds.length) {
+    if (withUser) {
+      // The user's direct message has its own event type, so it can be delivered ASAP.
+      if (message.author.kind === 'user' && routing.mentionedChatIds.length) {
+        events.push({
+          ...base,
+          id: directEventId(message.id),
+          providerEventId: `channel:${message.id}:direct`,
+          eventType: 'channel.direct_from_user',
+          summary: 'The user sent you a direct message.',
+        });
+      }
+    } else if (routing.mentionedChatIds.length) {
       events.push({
         ...base,
         id: `${message.id}:mention`,
         providerEventId: `channel:${message.id}:mention`,
         eventType: 'channel.mention',
-        summary: `${authorLabel} mentioned you or replied to your message in #${channel.name}.`,
+        summary: direct
+          ? author.kind === 'user'
+            ? 'The user wrote in your direct messages.'
+            : `${authorLabel} sent you a direct message.`
+          : `${authorLabel} mentioned you or replied to your message in #${channel.name}.`,
       });
     }
     return events;
@@ -591,8 +966,15 @@ export class ChannelService {
         handle: handles.get(author.chatId) ?? null,
       };
     };
+    const channel = this.repository.getChannel(channelId);
+    const deliveries = channel?.directWithUser
+      ? this.deps.deliveryStates?.(
+          messages.filter((message) => message.author.kind === 'user').map((message) => directEventId(message.id)),
+        )
+      : undefined;
     return messages.map((message) => {
       const reply = message.replyToId ? loaded.get(message.replyToId) : undefined;
+      const delivery = deliveries?.get(directEventId(message.id))?.state;
       return {
         id: message.id,
         seq: message.seq,
@@ -602,6 +984,8 @@ export class ChannelService {
         replyTo: reply ? { id: reply.id, author: authorView(reply.author), text: preview(reply.text, REPLY_PREVIEW_CHARS) } : null,
         mentions: message.mentions,
         mentionsUser: message.mentionsUser,
+        ...(message.viaChat ? { viaChat: true } : {}),
+        ...(delivery ? { delivery } : {}),
       };
     });
   }
@@ -653,6 +1037,83 @@ export class ChannelService {
     return location.chatId;
   }
 
+  private displayName(channel: Channel): string {
+    return channel.kind === 'direct' ? this.directName(channel) : channel.name;
+  }
+
+  /** A direct channel's name: its two members' handles (one of them may be the user). */
+  private directName(channel: Channel): string {
+    const handles = [...this.memberHandles(this.repository.listMembers(channel.id)).values()].map((handle) => `@${handle}`);
+    return (channel.directWithUser ? [`@${USER_HANDLE}`, ...handles] : handles).join(' ↔ ');
+  }
+
+  /** In a direct channel with the user, the user's messages keep reaching the agent whatever the mode. */
+  private subscriptionEventsFor(channel: Channel, mode: ChannelSubscriptionMode) {
+    if (!channel.directWithUser || mode === 'none') return undefined;
+    return mode === 'all' ? [...USER_DIRECT_SUBSCRIPTION_EVENTS, 'channel.message' as const] : USER_DIRECT_SUBSCRIPTION_EVENTS;
+  }
+
+  /** The member of a direct channel that is not this chat. */
+  private directOther(channelId: string, chatId: string) {
+    const members = this.repository.listMembers(channelId);
+    const other = members.find((member) => member.chatId !== chatId);
+    if (!other) return null;
+    const location = this.deps.resolveChats([other.chatId]).get(other.chatId);
+    return {
+      chatId: other.chatId,
+      handle: this.memberHandles(members).get(other.chatId)!,
+      droneName: location?.droneName || other.droneName,
+      chatName: location?.chatName ?? other.chatName,
+    };
+  }
+
+  private requireDirectPermission(chatId: string, otherChatId: string, otherHandle: string): void {
+    if (this.repository.sharedDirectMessageRooms(chatId, otherChatId).length) return;
+    throw new ChannelError(
+      403,
+      `you and @${otherHandle} do not share a channel that allows direct messages; write in a shared channel instead`,
+    );
+  }
+
+  /**
+   * Who a direct message is for: a chat ID, drone/chat, or an @handle, among the chats this
+   * one may message and the ones it already has a conversation with.
+   */
+  private resolveDirectTarget(chatId: string, raw: unknown): ChannelChatLocation & { handle: string } {
+    const value = String(raw ?? '').trim();
+    if (!value) throw new ChannelError(400, 'to is required');
+    const candidates: Array<{ chatId: string; handle: string; drone: string; chat: string }> = [
+      ...this.directMessageContactsForChat(chatId),
+    ];
+    for (const { channel } of this.repository.membershipsForChat(chatId)) {
+      if (channel.kind !== 'direct') continue;
+      const other = this.directOther(channel.id, chatId);
+      if (other && !candidates.some((item) => item.chatId === other.chatId)) {
+        candidates.push({ chatId: other.chatId, handle: other.handle, drone: other.droneName, chat: other.chatName });
+      }
+    }
+    const bare = value.replace(/^@/, '').toLowerCase();
+    let match =
+      candidates.find((item) => item.chatId === value) ??
+      candidates.find((item) => item.handle.toLowerCase() === bare) ??
+      candidates.find((item) => `${item.drone}/${item.chat}`.toLowerCase() === bare);
+    if (!match && bare.includes('/')) {
+      const found = this.repository.findChat(bare.slice(0, bare.indexOf('/')), value.replace(/^@/, '').slice(bare.indexOf('/') + 1));
+      match = found ? candidates.find((item) => item.chatId === found.chatId) : undefined;
+    }
+    const location = match ? this.deps.resolveChats([match.chatId]).get(match.chatId) : undefined;
+    if (!match || !location) {
+      throw new ChannelError(404, `${value} is not someone you can message directly: list_channels shows directMessageContacts`);
+    }
+    return { ...location, handle: match.handle };
+  }
+
+  private requireRoom(channelId: string): Channel {
+    const channel = this.requireChannel(channelId);
+    if (channel.kind !== 'room') throw new ChannelError(400, 'direct messages always have the same two members');
+    return channel;
+  }
+
   private requireChannel(channelId: string): Channel {
     const channel = this.repository.getChannel(String(channelId ?? '').trim());
     if (!channel) throw new ChannelError(404, 'channel not found');
@@ -668,6 +1129,11 @@ export class ChannelService {
   private requireUser(actor: ChannelActor, action: string): void {
     if (actor.kind !== 'user') throw new ChannelError(403, `only the user can ${action}`);
   }
+}
+
+/** The event a user's direct message to an agent produces; its delivery shows in the conversation. */
+function directEventId(messageId: string): string {
+  return `${messageId}:direct`;
 }
 
 function eventAuthor(author: ChannelMessageAuthor, handles: ReadonlyMap<string, string>) {

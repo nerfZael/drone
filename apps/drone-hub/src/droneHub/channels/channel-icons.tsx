@@ -88,3 +88,12 @@ export const IconCheckSmall = ({ className }: { className?: string }) => (
 export const IconArrowDown = ({ className }: { className?: string }) => (
   <Stroke className={className}><path d="M12 5v14M19 12l-7 7-7-7" /></Stroke>
 );
+
+export const IconChevronRight = ({ className }: { className?: string }) => (
+  <Stroke className={className}><path d="m9 6 6 6-6 6" /></Stroke>
+);
+
+
+export const IconPause = ({ className }: { className?: string }) => (
+  <Stroke className={className}><path d="M9 5v14M15 5v14" /></Stroke>
+);

@@ -9,7 +9,7 @@ import {
 } from './custom-events';
 import { PROMPT_QUEUE_MIGRATIONS } from '../../host/prompt-queue-repository';
 import crypto from 'node:crypto';
-import { resourceSubscriptionDeliveryMode } from './resource-subscription-delivery';
+import { effectiveEventDeliveryModes, resourceSubscriptionDeliveryMode } from './resource-subscription-delivery';
 import { channelEventReachesSubscriber, type ChannelEventRouting } from '../channels/channel-model';
 
 import {
@@ -1474,7 +1474,7 @@ export class ResourceSubscriptionRepository {
           hourAgo,
           settings.maxAutomatedRunsPerConversationPerHour,
           settings.maxEventsPerPrompt,
-          JSON.stringify(settings.eventDeliveryModes),
+          JSON.stringify(effectiveEventDeliveryModes(settings)),
           settings.deliveryMode,
           scope,
           scope,
@@ -1532,7 +1532,7 @@ export class ResourceSubscriptionRepository {
             subscriber.subscriber_chat_id,
             selectedIds,
             selectedIds,
-            JSON.stringify(settings.eventDeliveryModes),
+            JSON.stringify(effectiveEventDeliveryModes(settings)),
             settings.deliveryMode,
             settings.maxEventsPerPrompt,
           ) as DeliveryJoinRow[];
@@ -1610,6 +1610,56 @@ export class ResourceSubscriptionRepository {
       }
       return null;
     });
+  }
+
+  /**
+   * How far each event got toward its subscribers: still waiting (not yet handed to the agent),
+   * delivered, or failed. Events without a delivery are left out.
+   */
+  eventDeliveryStates(
+    eventIds: readonly string[],
+  ): Map<string, { state: 'waiting' | 'delivered' | 'failed'; deliveredAt: string | null }> {
+    if (!eventIds.length) return new Map();
+    return this.database.read((connection) => {
+      const rows = connection
+        .prepare(
+          `
+          SELECT d.event_id, d.state, d.delivered_at,
+            (SELECT p.state FROM prompts p
+              WHERE p.drone_id = b.subscriber_drone_id
+                AND p.prompt_id = COALESCE((SELECT canonical_prompt_id FROM prompt_submission_receipts r
+                  WHERE r.drone_id = b.subscriber_drone_id
+                    AND r.idempotency_key = 'subscription-batch:' || b.id), b.prompt_id)
+              LIMIT 1) AS prompt_state
+          FROM subscription_deliveries d
+          LEFT JOIN subscription_batches b ON b.id = d.batch_id
+          WHERE d.event_id IN (${eventIds.map(() => '?').join(', ')})
+        `,
+        )
+        .all(...eventIds) as Array<{ event_id: string; state: string; delivered_at: string | null; prompt_state: string | null }>;
+      const states = new Map<string, { state: 'waiting' | 'delivered' | 'failed'; deliveredAt: string | null }>();
+      for (const row of rows) {
+        const state =
+          row.state === 'failed' || row.prompt_state === 'failed' || row.prompt_state === 'cancelled'
+            ? 'failed'
+            : row.state !== 'delivered' || row.prompt_state === 'queued' || row.prompt_state === 'sending'
+              ? 'waiting'
+              : 'delivered';
+        states.set(row.event_id, { state, deliveredAt: row.delivered_at });
+      }
+      return states;
+    });
+  }
+
+  /** Prompts a chat was given after a time, whoever sent them (the user, an event, another chat). */
+  countPromptsAfter(droneId: string, chatName: string, sinceIso: string): number {
+    return this.database.read((connection) =>
+      Number(
+        (connection
+          .prepare('SELECT COUNT(*) AS count FROM prompts WHERE drone_id = ? AND chat_name = ? AND created_at > ?')
+          .get(droneId, chatName, sinceIso) as { count: number }).count,
+      ),
+    );
   }
 
   async completeBatch(batchId: string): Promise<void> {

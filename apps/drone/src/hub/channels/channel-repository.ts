@@ -14,6 +14,7 @@ import type {
   ChannelMessageMention,
   ChannelMessageRecord,
 } from './channel-model';
+import { USER_HANDLE, directChannelKey, userDirectChannelKey } from './channel-model';
 
 export const CHANNEL_MIGRATIONS: readonly HubDatabaseMigration[] = [
   {
@@ -67,11 +68,46 @@ export const CHANNEL_MIGRATIONS: readonly HubDatabaseMigration[] = [
       `);
     },
   },
+  {
+    version: 2,
+    name: 'direct channels',
+    migrate(connection) {
+      connection.exec(`
+        ALTER TABLE channels ADD COLUMN kind TEXT NOT NULL DEFAULT 'room';
+        ALTER TABLE channels ADD COLUMN direct_key TEXT;
+        ALTER TABLE channels ADD COLUMN allow_direct_messages INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE channels ADD COLUMN direct_run_start_seq INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE channels ADD COLUMN user_muted INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE channels ADD COLUMN awaiting_reply_seq INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE channel_messages ADD COLUMN via_chat INTEGER NOT NULL DEFAULT 0;
+        CREATE INDEX idx_channel_messages_user_mentions ON channel_messages (channel_id, seq) WHERE mentions_user = 1;
+        CREATE UNIQUE INDEX idx_channels_direct_key ON channels (direct_key) WHERE direct_key IS NOT NULL;
+
+        CREATE TABLE channel_settings (
+          key TEXT NOT NULL PRIMARY KEY,
+          value_json TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
+
+export type ChannelSettings = {
+  /** New rooms let their members message each other directly. */
+  directMessagesByDefault: boolean;
+};
+
+const DEFAULT_CHANNEL_SETTINGS: ChannelSettings = { directMessagesByDefault: true };
 
 type ChannelRow = {
   id: string;
+  kind: string;
   name: string;
+  allow_direct_messages: number;
+  direct_run_start_seq: number;
+  direct_key: string | null;
+  user_muted: number;
+  awaiting_reply_seq: number;
   created_at: string;
   updated_at: string;
   last_seq: number;
@@ -105,6 +141,7 @@ type MessageRow = {
   reply_to_id: string | null;
   mentions_json: string;
   mentions_user: number;
+  via_chat: number;
 };
 
 export type ChannelSummaryRecord = Channel & {
@@ -120,7 +157,22 @@ export type NewChannelMessage = {
   replyToId: string | null;
   mentions: ChannelMessageMention[];
   mentionsUser: boolean;
+  viaChat?: boolean;
+  /** Direct channels with the user: the user's message now waits for an answer; an agent's settles it. */
+  tracksReply?: boolean;
+  /**
+   * Stored only while the user's message at this seq still waits for its answer, which the
+   * message then settles; otherwise nothing is stored and ReplyAlreadySettledError is thrown.
+   */
+  answersAwaitingSeq?: number;
 };
+
+/** A reply copied from an agent's chat lost the race: the user's message was already answered. */
+export class ReplyAlreadySettledError extends Error {
+  constructor() {
+    super('the message was already answered');
+  }
+}
 
 export class ChannelRepository {
   constructor(private readonly database: HubDatabase) {
@@ -134,8 +186,11 @@ export class ChannelRepository {
           `
           SELECT c.*,
             (SELECT COUNT(*) FROM channel_members m WHERE m.channel_id = c.id) AS member_count,
-            (SELECT COUNT(*) FROM channel_messages x
-              WHERE x.channel_id = c.id AND x.seq > c.user_last_read_seq AND x.author_kind != 'user') AS unread_count,
+            -- Agents' own conversations raise no unread count, and can grow long: they are not counted.
+            CASE WHEN c.kind = 'direct' AND c.direct_key NOT LIKE 'user' || char(10) || '%' THEN 0 ELSE
+              (SELECT COUNT(*) FROM channel_messages x
+                WHERE x.channel_id = c.id AND x.seq > c.user_last_read_seq AND x.author_kind != 'user')
+            END AS unread_count,
             (SELECT COUNT(*) FROM channel_messages x
               WHERE x.channel_id = c.id AND x.seq > c.user_last_read_seq AND x.mentions_user = 1) AS mention_count
           FROM channels c
@@ -169,15 +224,259 @@ export class ChannelRepository {
     });
   }
 
-  async createChannel(name: string): Promise<Channel> {
+  async createChannel(name: string, allowDirectMessages: boolean): Promise<Channel> {
     const now = new Date().toISOString();
     const id = crypto.randomUUID();
     return await this.database.writeTransaction('create channel', (connection) => {
       connection
-        .prepare('INSERT INTO channels (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)')
-        .run(id, name, now, now);
+        .prepare('INSERT INTO channels (id, name, created_at, updated_at, allow_direct_messages) VALUES (?, ?, ?, ?, ?)')
+        .run(id, name, now, now, allowDirectMessages ? 1 : 0);
       return channelFromRow(connection.prepare('SELECT * FROM channels WHERE id = ?').get(id) as ChannelRow);
     });
+  }
+
+  /** The direct channel between two chats, created with both as members the first time. */
+  async ensureDirectChannel(
+    chats: readonly [ChannelChatLocation, ChannelChatLocation],
+    name: string,
+  ): Promise<{ channel: Channel; created: boolean }> {
+    const key = directChannelKey(chats[0].chatId, chats[1].chatId);
+    const existing = this.getDirectChannel(chats[0].chatId, chats[1].chatId);
+    if (existing) return { channel: existing, created: false };
+    const now = new Date().toISOString();
+    const id = crypto.randomUUID();
+    return await this.database.writeTransaction('create direct channel', (connection) => {
+      const raced = connection.prepare('SELECT * FROM channels WHERE direct_key = ?').get(key) as ChannelRow | undefined;
+      if (raced) return { channel: channelFromRow(raced), created: false };
+      connection
+        .prepare(
+          `INSERT INTO channels (id, kind, direct_key, name, created_at, updated_at, allow_direct_messages)
+           VALUES (?, 'direct', ?, ?, ?, ?, 0)`,
+        )
+        .run(id, key, name, now, now);
+      const insert = connection.prepare(`
+        INSERT INTO channel_members (
+          channel_id, chat_id, drone_id, chat_name, drone_name, can_read, can_send, added_by_chat_id, added_at
+        ) VALUES (?, ?, ?, ?, ?, 1, 1, NULL, ?)
+      `);
+      for (const chat of chats) {
+        insert.run(id, chat.chatId, chat.droneId, chat.chatName, chat.droneName || chat.droneId, now);
+      }
+      return {
+        channel: channelFromRow(connection.prepare('SELECT * FROM channels WHERE id = ?').get(id) as ChannelRow),
+        created: true,
+      };
+    });
+  }
+
+  /** The direct channel between the user and an agent chat, created the first time. */
+  async ensureUserDirectChannel(chat: ChannelChatLocation, name: string): Promise<{ channel: Channel; created: boolean }> {
+    const key = userDirectChannelKey(chat.chatId);
+    const existing = this.getUserDirectChannel(chat.chatId);
+    if (existing) return { channel: existing, created: false };
+    const now = new Date().toISOString();
+    const id = crypto.randomUUID();
+    return await this.database.writeTransaction('create user direct channel', (connection) => {
+      const raced = connection.prepare('SELECT * FROM channels WHERE direct_key = ?').get(key) as ChannelRow | undefined;
+      if (raced) return { channel: channelFromRow(raced), created: false };
+      connection
+        .prepare(
+          `INSERT INTO channels (id, kind, direct_key, name, created_at, updated_at, allow_direct_messages)
+           VALUES (?, 'direct', ?, ?, ?, ?, 0)`,
+        )
+        .run(id, key, name, now, now);
+      connection
+        .prepare(
+          `INSERT INTO channel_members (
+            channel_id, chat_id, drone_id, chat_name, drone_name, can_read, can_send, added_by_chat_id, added_at
+          ) VALUES (?, ?, ?, ?, ?, 1, 1, NULL, ?)`,
+        )
+        .run(id, chat.chatId, chat.droneId, chat.chatName, chat.droneName || chat.droneId, now);
+      return {
+        channel: channelFromRow(connection.prepare('SELECT * FROM channels WHERE id = ?').get(id) as ChannelRow),
+        created: true,
+      };
+    });
+  }
+
+  getUserDirectChannel(chatId: string): Channel | null {
+    return this.database.read((connection) => {
+      const row = connection.prepare('SELECT * FROM channels WHERE direct_key = ?').get(userDirectChannelKey(chatId)) as
+        | ChannelRow
+        | undefined;
+      return row ? channelFromRow(row) : null;
+    });
+  }
+
+  async setUserMuted(id: string, muted: boolean): Promise<Channel | null> {
+    return await this.database.writeTransaction('mute channel', (connection) => {
+      connection.prepare('UPDATE channels SET user_muted = ? WHERE id = ?').run(muted ? 1 : 0, id);
+      const row = connection.prepare('SELECT * FROM channels WHERE id = ?').get(id) as ChannelRow | undefined;
+      return row ? channelFromRow(row) : null;
+    });
+  }
+
+  /** Some direct message from the user to a chat on this drone still waits for its answer. */
+  hasAwaitingReplyOnDrone(droneId: string): boolean {
+    return this.database.read((connection) =>
+      Boolean(
+        connection
+          .prepare(
+            `SELECT 1 FROM channel_members m INNER JOIN channels c ON c.id = m.channel_id
+             WHERE m.drone_id = ? AND c.awaiting_reply_seq > 0 AND c.direct_key LIKE 'user' || char(10) || '%' LIMIT 1`,
+          )
+          .get(droneId),
+      ),
+    );
+  }
+
+  /** The chat, by where it is, when a direct message from the user is waiting for its answer. */
+  awaitingReplyChatId(droneId: string, chatName: string): string | null {
+    return this.database.read((connection) => {
+      const row = connection
+        .prepare(
+          `SELECT m.chat_id FROM channel_members m
+           INNER JOIN channels c ON c.id = m.channel_id
+           WHERE m.drone_id = ? AND m.chat_name = ? AND c.awaiting_reply_seq > 0 AND c.direct_key LIKE 'user' || char(10) || '%'
+           LIMIT 1`,
+        )
+        .get(droneId, chatName) as { chat_id: string } | undefined;
+      return row?.chat_id ?? null;
+    });
+  }
+
+  getMessageBySeq(channelId: string, seq: number): ChannelMessageRecord | null {
+    return this.database.read((connection) => {
+      const row = connection
+        .prepare('SELECT * FROM channel_messages WHERE channel_id = ? AND seq = ?')
+        .get(channelId, seq) as MessageRow | undefined;
+      return row ? messageFromRow(row) : null;
+    });
+  }
+
+  getDirectChannel(chatIdA: string, chatIdB: string): Channel | null {
+    return this.database.read((connection) => {
+      const row = connection
+        .prepare('SELECT * FROM channels WHERE direct_key = ?')
+        .get(directChannelKey(chatIdA, chatIdB)) as ChannelRow | undefined;
+      return row ? channelFromRow(row) : null;
+    });
+  }
+
+  /**
+   * Rooms with direct messages on where both chats are members: what lets them message
+   * each other directly.
+   */
+  sharedDirectMessageRooms(chatIdA: string, chatIdB: string): Channel[] {
+    return this.database.read((connection) => {
+      const rows = connection
+        .prepare(
+          `
+          SELECT c.* FROM channels c
+          INNER JOIN channel_members a ON a.channel_id = c.id AND a.chat_id = ? AND a.can_send = 1
+          INNER JOIN channel_members b ON b.channel_id = c.id AND b.chat_id = ? AND b.can_read = 1
+          WHERE c.kind = 'room' AND c.allow_direct_messages = 1
+          ORDER BY lower(c.name), c.created_at
+        `,
+        )
+        .all(chatIdA, chatIdB) as ChannelRow[];
+      return rows.map(channelFromRow);
+    });
+  }
+
+  /**
+   * The other members of rooms with direct messages on that this chat belongs to: who it may
+   * message. A room counts only where this chat may send and the other may read.
+   */
+  directMessageContacts(chatId: string): Array<{ member: ChannelMemberRecord; rooms: Channel[] }> {
+    return this.database.read((connection) => {
+      const rows = connection
+        .prepare(
+          `
+          SELECT c.*, o.chat_id AS o_chat_id, o.drone_id AS o_drone_id, o.chat_name AS o_chat_name,
+            o.drone_name AS o_drone_name, o.can_read AS o_can_read, o.can_send AS o_can_send,
+            o.added_by_chat_id AS o_added_by_chat_id, o.added_at AS o_added_at
+          FROM channels c
+          INNER JOIN channel_members me ON me.channel_id = c.id AND me.chat_id = ? AND me.can_send = 1
+          INNER JOIN channel_members o ON o.channel_id = c.id AND o.chat_id != me.chat_id AND o.can_read = 1
+          WHERE c.kind = 'room' AND c.allow_direct_messages = 1
+          ORDER BY lower(c.name), c.created_at, o.added_at
+        `,
+        )
+        .all(chatId) as Array<ChannelRow & Record<string, any>>;
+      const byChat = new Map<string, { member: ChannelMemberRecord; rooms: Channel[] }>();
+      for (const row of rows) {
+        const entry = byChat.get(row.o_chat_id) ?? {
+          member: memberFromRow({
+            channel_id: row.id,
+            chat_id: row.o_chat_id,
+            drone_id: row.o_drone_id,
+            chat_name: row.o_chat_name,
+            drone_name: row.o_drone_name,
+            can_read: row.o_can_read,
+            can_send: row.o_can_send,
+            added_by_chat_id: row.o_added_by_chat_id,
+            added_at: row.o_added_at,
+          }),
+          rooms: [],
+        };
+        entry.rooms.push(channelFromRow(row));
+        byChat.set(row.o_chat_id, entry);
+      }
+      return [...byChat.values()];
+    });
+  }
+
+  async setAllowDirectMessages(id: string, allow: boolean): Promise<Channel | null> {
+    return await this.database.writeTransaction('set channel direct messages', (connection) => {
+      connection
+        .prepare("UPDATE channels SET allow_direct_messages = ?, updated_at = ? WHERE id = ? AND kind = 'room'")
+        .run(allow ? 1 : 0, new Date().toISOString(), id);
+      const row = connection.prepare('SELECT * FROM channels WHERE id = ?').get(id) as ChannelRow | undefined;
+      return row ? channelFromRow(row) : null;
+    });
+  }
+
+  /** The user lets paused agents carry on in a direct channel. */
+  async resumeDirectChannel(id: string): Promise<Channel | null> {
+    return await this.database.writeTransaction('resume direct channel', (connection) => {
+      connection
+        .prepare("UPDATE channels SET direct_run_start_seq = last_seq WHERE id = ? AND kind = 'direct'")
+        .run(id);
+      const row = connection.prepare('SELECT * FROM channels WHERE id = ?').get(id) as ChannelRow | undefined;
+      return row ? channelFromRow(row) : null;
+    });
+  }
+
+  readSettings(): ChannelSettings {
+    return this.database.read((connection) => {
+      const rows = connection.prepare('SELECT key, value_json FROM channel_settings').all() as Array<{
+        key: string;
+        value_json: string;
+      }>;
+      const settings = { ...DEFAULT_CHANNEL_SETTINGS };
+      for (const row of rows) {
+        try {
+          const value = JSON.parse(row.value_json);
+          if (row.key === 'directMessagesByDefault' && typeof value === 'boolean') settings.directMessagesByDefault = value;
+        } catch {
+          // A broken value keeps the default.
+        }
+      }
+      return settings;
+    });
+  }
+
+  async updateSettings(patch: Partial<ChannelSettings>): Promise<ChannelSettings> {
+    await this.database.writeTransaction('update channel settings', (connection) => {
+      const upsert = connection.prepare(
+        'INSERT INTO channel_settings (key, value_json) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json',
+      );
+      for (const [key, value] of Object.entries(patch)) {
+        if (value !== undefined) upsert.run(key, JSON.stringify(value));
+      }
+    });
+    return this.readSettings();
   }
 
   async renameChannel(id: string, name: string): Promise<Channel | null> {
@@ -384,6 +683,9 @@ export class ChannelRepository {
         | ChannelRow
         | undefined;
       if (!channel) throw new Error('channel not found');
+      if (input.answersAwaitingSeq !== undefined && Number(channel.awaiting_reply_seq) !== input.answersAwaitingSeq) {
+        throw new ReplyAlreadySettledError();
+      }
       const seq = Number(channel.last_seq) + 1;
       const author = input.author;
       connection
@@ -391,8 +693,8 @@ export class ChannelRepository {
           `
           INSERT INTO channel_messages (
             id, channel_id, seq, created_at, author_kind, author_chat_id, author_drone_id,
-            author_chat_name, author_drone_name, text, reply_to_id, mentions_json, mentions_user
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            author_chat_name, author_drone_name, text, reply_to_id, mentions_json, mentions_user, via_chat
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
         )
         .run(
@@ -409,13 +711,19 @@ export class ChannelRepository {
           input.replyToId,
           JSON.stringify(input.mentions),
           input.mentionsUser ? 1 : 0,
+          input.viaChat ? 1 : 0,
         );
       // The user has read everything up to their own message.
       connection
         .prepare(
-          `UPDATE channels SET last_seq = ?, last_message_at = ?, updated_at = ?${author.kind === 'user' ? ', user_last_read_seq = ?' : ''} WHERE id = ?`,
+          `UPDATE channels SET last_seq = ?, last_message_at = ?, updated_at = ?${author.kind === 'user' ? ', user_last_read_seq = ?, direct_run_start_seq = ?' : ''} WHERE id = ?`,
         )
-        .run(...[seq, now, now, ...(author.kind === 'user' ? [seq] : []), input.channelId]);
+        .run(...[seq, now, now, ...(author.kind === 'user' ? [seq, seq] : []), input.channelId]);
+      if (input.tracksReply || input.answersAwaitingSeq !== undefined) {
+        connection
+          .prepare('UPDATE channels SET awaiting_reply_seq = ? WHERE id = ?')
+          .run(author.kind === 'user' ? seq : 0, input.channelId);
+      }
       const message = messageFromRow(
         connection.prepare('SELECT * FROM channel_messages WHERE id = ?').get(id) as MessageRow,
       );
@@ -530,7 +838,13 @@ export class ChannelRepository {
 function channelFromRow(row: ChannelRow): Channel {
   return {
     id: row.id,
+    kind: row.kind === 'direct' ? 'direct' : 'room',
     name: row.name,
+    allowDirectMessages: Boolean(row.allow_direct_messages),
+    directRunStartSeq: Number(row.direct_run_start_seq ?? 0),
+    directWithUser: String(row.direct_key ?? '').startsWith(`${USER_HANDLE}\n`),
+    userMuted: Boolean(row.user_muted),
+    awaitingReplySeq: Number(row.awaiting_reply_seq ?? 0),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     lastSeq: Number(row.last_seq),
@@ -580,5 +894,6 @@ function messageFromRow(row: MessageRow): ChannelMessageRecord {
     replyToId: row.reply_to_id,
     mentions,
     mentionsUser: Boolean(row.mentions_user),
+    viaChat: Boolean(row.via_chat),
   };
 }

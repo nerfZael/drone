@@ -3,6 +3,11 @@ import { eventNotificationEventLabel } from '@drone/assistant-chat';
 import { UiButton, UiMenuSelect, UiSwitch } from '../../ui/components';
 import type { UseResourceSubscriptionSettingsResult } from './use-resource-subscription-settings';
 
+/** Mirrors EVENT_DEFAULT_DELIVERY_MODES in apps/drone: event types that do not follow the Hub-wide default. */
+const EVENT_DEFAULT_DELIVERY_MODES: Record<string, 'queue' | 'asap'> = {
+  'channel.direct_from_user': 'asap',
+};
+
 type Props = { subscriptions: UseResourceSubscriptionSettingsResult };
 
 const fields = [
@@ -97,7 +102,9 @@ export function ResourceSubscriptionSettingsSection({ subscriptions }: Props) {
                     entries={[
                       {
                         value: 'inherit',
-                        label: `Use default (${draft?.deliveryMode === 'asap' ? 'ASAP' : 'Queued'})`,
+                        label: EVENT_DEFAULT_DELIVERY_MODES[eventType]
+                          ? `Use default for this event (${EVENT_DEFAULT_DELIVERY_MODES[eventType] === 'asap' ? 'ASAP' : 'Queued'})`
+                          : `Use default (${draft?.deliveryMode === 'asap' ? 'ASAP' : 'Queued'})`,
                       },
                       { value: 'queue', label: 'Queued' },
                       { value: 'asap', label: 'ASAP' },

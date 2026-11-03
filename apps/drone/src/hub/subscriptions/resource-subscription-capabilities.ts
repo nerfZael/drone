@@ -21,7 +21,7 @@ const GITHUB_PULL_REQUEST_EVENTS = [
 const GITHUB_PULL_REQUEST_TERMINAL_EVENTS = ['pull_request.merged', 'pull_request.closed'] as const;
 const CHANGE_REQUEST_TERMINAL_EVENTS = ['change_request.merged', 'change_request.closed'] as const;
 const CRON_EVENTS = ['cron.triggered'] as const;
-const CHANNEL_EVENTS = ['channel.message', 'channel.mention'] as const;
+const CHANNEL_EVENTS = ['channel.message', 'channel.mention', 'channel.direct_from_user'] as const;
 const WORKSPACE_EVENTS = ['workspace.files_changed'] as const;
 
 export const MCP_RESOURCE_SUBSCRIPTION_EVENTS = [

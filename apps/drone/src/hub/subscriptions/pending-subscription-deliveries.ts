@@ -1,5 +1,5 @@
 import type { HubDatabase } from '../../host/hub-database';
-import { resourceSubscriptionDeliveryMode } from './resource-subscription-delivery';
+import { effectiveEventDeliveryModes, resourceSubscriptionDeliveryMode } from './resource-subscription-delivery';
 import type {
   ResourceSubscriptionEventType,
   ResourceSubscriptionSettings,
@@ -58,7 +58,7 @@ export function readPendingSubscriptionDeliveries(
           new Date(now.getTime() - 3_600_000).toISOString(),
           settings.maxAutomatedRunsPerConversationPerHour,
           settings.maxEventsPerPrompt,
-          JSON.stringify(settings.eventDeliveryModes),
+          JSON.stringify(effectiveEventDeliveryModes(settings)),
           settings.deliveryMode,
           droneId,
           chatName,

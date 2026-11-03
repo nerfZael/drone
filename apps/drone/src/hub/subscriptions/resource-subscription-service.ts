@@ -395,7 +395,8 @@ export class ResourceSubscriptionService {
     }
     if (subscription.provider === 'drone-hub' && subscription.resourceType === 'channel') {
       const name = this.deps.resolveChannelName?.(subscription.resourceId);
-      return name ? { ...subscription, resourceLabel: `#${name}` } : subscription;
+      // Direct channels are named by their members' @handles.
+      return name ? { ...subscription, resourceLabel: name.startsWith('@') ? name : `#${name}` } : subscription;
     }
     if (subscription.provider === 'drone-hub' && subscription.resourceType === 'question_request') {
       return {
@@ -830,6 +831,8 @@ export class ResourceSubscriptionService {
     subscriber: ResourceSubscriptionSubscriber;
     channelId: string;
     mode: ChannelSubscriptionMode;
+    /** Replaces the events the mode stands for, as a direct channel with the user does. */
+    events?: readonly ResourceSubscriptionEventType[];
   }): Promise<ResourceSubscription | null> {
     const subscriber = normalizeSubscriber(input.subscriber);
     const channelId = String(input.channelId ?? '').trim();
@@ -848,7 +851,7 @@ export class ResourceSubscriptionService {
       provider: 'drone-hub',
       resourceType: 'channel',
       resourceId: channelId,
-      events: [...channelSubscriptionEvents(input.mode)],
+      events: [...(input.events ?? channelSubscriptionEvents(input.mode))],
       intent: CHANNEL_SUBSCRIPTION_INTENT,
       cursor: {},
       maxActive: settings.maxActiveSubscriptionsPerConversation,
@@ -1732,7 +1735,8 @@ function subscriptionPromptEvents(batch: ResourceSubscriptionBatch) {
     resourceId: item.event.resourceId,
     eventType: item.event.eventType,
     occurredAt: item.event.occurredAt,
-    intent: item.subscription.intent,
+    // Channel guidance follows the current Hub, not the text stored when the chat subscribed.
+    intent: item.event.resourceType === 'channel' ? CHANNEL_SUBSCRIPTION_INTENT : item.subscription.intent,
     summary: item.event.summary,
     providerContent:
       item.event.resourceType === 'channel'

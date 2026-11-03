@@ -6,9 +6,31 @@ import { subscribeDesktopEvents } from '../app/desktop-events';
 /** Mirrors apps/drone/src/hub/channels/channel-service.ts. */
 export type ChannelSubscriptionMode = 'none' | 'mentions' | 'all';
 
+export type ChannelDirectMember = {
+  chatId: string;
+  handle: string;
+  droneId: string;
+  droneName: string;
+  chatName: string;
+  available: boolean;
+};
+
 export type ChannelSummary = {
   id: string;
+  /** A room is a channel you made; a direct channel is two agents' private conversation. */
+  kind: 'room' | 'direct';
+  /** Rooms: your name for it. Direct channels: both members' handles. */
   name: string;
+  /** Rooms: members may message each other directly. */
+  allowDirectMessages: boolean;
+  directMembers?: ChannelDirectMember[];
+  /** Direct channels: agent messages in a row since you last wrote or resumed it. */
+  directRunLength?: number;
+  directPaused?: boolean;
+  /** A direct conversation between you and one agent (its only member). */
+  directWithUser?: boolean;
+  /** You muted it: no badge or notification. */
+  userMuted?: boolean;
   createdAt: string;
   updatedAt: string;
   lastSeq: number;
@@ -49,6 +71,10 @@ export type ChannelMessage = {
   replyTo: { id: string; author: ChannelAuthor; text: string } | null;
   mentions: ChannelMention[];
   mentionsUser: boolean;
+  /** The Hub copied this from the agent's chat, because it answered there. */
+  viaChat?: boolean;
+  /** Your messages to an agent: whether it has them yet. */
+  delivery?: 'waiting' | 'delivered' | 'failed';
 };
 
 export type ChannelDetail = {
@@ -87,6 +113,25 @@ export const updateChannelMember = (
   chatId: string,
   input: { canRead?: boolean; canSend?: boolean; subscription?: ChannelSubscriptionMode },
 ) => post<{ member: ChannelMember }>(`${path(channelId)}/members/${encodeURIComponent(chatId)}`, input);
+export const setChannelMuted = (channelId: string, muted: boolean) => post(`${path(channelId)}/mute`, { muted });
+/** Opens (or returns to) your direct conversation with an agent chat. */
+export const startUserDirectMessage = async (chat: ChannelChatRef) =>
+  (await post<{ channel: { id: string } }>('/api/channel-user-direct', { chat })).channel;
+export const setChannelDirectMessages = (channelId: string, allow: boolean) =>
+  post(`${path(channelId)}/direct-messages`, { allow });
+export const resumeDirectChannel = (channelId: string) => post(`${path(channelId)}/resume`, {});
+
+export type ChannelSettings = { directMessagesByDefault: boolean };
+export const updateChannelSettings = async (patch: Partial<ChannelSettings>) =>
+  (await post<{ settings: ChannelSettings }>('/api/channel-settings', patch)).settings;
+export function useChannelSettings(enabled = true) {
+  return useQuery({
+    queryKey: ['channels', 'settings'],
+    queryFn: async ({ signal }) => (await requestJson<{ settings: ChannelSettings }>('/api/channel-settings', { signal })).settings,
+    enabled,
+  });
+}
+
 export const loadOlderChannelMessages = (channelId: string, beforeSeq: number) =>
   requestJson<ChannelMessagesPage>(`${path(channelId)}/messages?${new URLSearchParams({ beforeSeq: String(beforeSeq), limit: '100' })}`);
 
@@ -145,6 +190,11 @@ function listenForChannelChanges(client: QueryClient): () => void {
   };
 }
 
+/** Refetches the channel list in every window showing channels, and waits for it. */
+export async function refetchChannelLists(): Promise<void> {
+  await Promise.all([...invalidationListeners.keys()].map((client) => client.refetchQueries({ queryKey: LIST_KEY, exact: true })));
+}
+
 function useChannelInvalidation(): void {
   const client = useQueryClient();
   React.useEffect(() => {
@@ -189,6 +239,11 @@ export function useChannelMessages(channelId: string | null) {
     queryFn: ({ signal }) =>
       requestJson<ChannelMessagesPage>(`${path(channelId!)}/messages?limit=200`, { signal }),
     enabled: Boolean(channelId),
+    // Handing your message to an agent changes no channel, so its status is polled until it lands.
+    refetchInterval: (query) => {
+      const messages = query.state.data?.messages ?? [];
+      return messages[messages.length - 1]?.delivery === 'waiting' ? 3_000 : false;
+    },
   });
 }
 

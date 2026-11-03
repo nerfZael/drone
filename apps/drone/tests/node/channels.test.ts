@@ -50,7 +50,7 @@ test('member handles are short when unique and qualified by drone when they coll
   ]);
 });
 
-test('channels route messages to member chats through MCP and durable subscriptions', async () => {
+async function withChannelsHarness(run: (h: any) => Promise<void>) {
   const previous = {
     data: process.env.DRONE_DATA_DIR,
     url: process.env.DRONE_HUB_BASE_URL,
@@ -109,12 +109,16 @@ test('channels route messages to member chats through MCP and durable subscripti
       log: () => {},
     });
     const notifications: ChannelMentionNotification[] = [];
+    const chatStatus: { current: { idle: boolean; latest: any } } = { current: { idle: false, latest: null } };
     const channels = new ChannelService({
       repository: channelRepository,
       subscriptions: service,
       appendEventInTransaction: (connection, event) => repository.appendEventInTransaction(connection, event),
       resolveChats: (ids) => repository.resolveChatResources(ids),
       notifyUserMention: (notification) => notifications.push(notification),
+      deliveryStates: (ids) => repository.eventDeliveryStates(ids),
+      readChatStatus: async () => chatStatus.current,
+      promptsAfter: (location, since) => repository.countPromptsAfter(location.droneId, location.chatName, since),
     });
     const router = new HubRouter(
       (res, status, body) => {
@@ -157,12 +161,33 @@ test('channels route messages to member chats through MCP and durable subscripti
       await service!.tick();
     };
 
+    await run({ alpha, beta, gamma, delta, repository, channelRepository, service, notifications, ui, call, callRaw, pending, deliver, changes, settings, clients, channels, chatStatus, database });
+  } finally {
+    offChanges();
+    for (const client of clients) await client.close();
+    await service?.stop();
+    globalThis.fetch = previous.fetch;
+    await closeHubDatabase();
+    for (const [name, value] of [
+      ['DRONE_DATA_DIR', previous.data],
+      ['DRONE_HUB_BASE_URL', previous.url],
+      ['DRONE_TOKEN', previous.token],
+    ]) {
+      if (value === undefined) delete process.env[name!];
+      else process.env[name!] = value;
+    }
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test('channels route messages to member chats through MCP and durable subscriptions', async () => {
+  await withChannelsHarness(async ({ alpha, beta, gamma, delta, repository, channelRepository, service, notifications, ui, call, callRaw, pending, deliver, changes, settings, clients }) => {
     const tools = (await clients[0]!.listTools()).tools;
     for (const name of ['list_channels', 'read_channel_messages', 'send_channel_message', 'list_channel_members',
       'add_channel_members', 'remove_channel_members', 'set_channel_subscription']) {
-      assert.ok(tools.some((tool) => tool.name === name), name);
+      assert.ok(tools.some((tool: any) => tool.name === name), name);
     }
-    assert.equal(tools.find((tool) => tool.name === 'read_channel_messages')!.annotations!.readOnlyHint, true);
+    assert.equal(tools.find((tool: any) => tool.name === 'read_channel_messages')!.annotations!.readOnlyHint, true);
 
     // The user creates a channel and adds three chats; each starts subscribed to its mentions.
     const created = await ui('POST', '/api/channels', { name: '  #Release   Train ' });
@@ -177,7 +202,7 @@ test('channels route messages to member chats through MCP and durable subscripti
       ['beta', 'mentions', true, true],
       ['gamma', 'mentions', true, true],
     ]);
-    assert.ok(changes.some((change) => change.channelId === channelId && change.scope === 'members'));
+    assert.ok(changes.some((change: any) => change.channelId === channelId && change.scope === 'members'));
 
     // Only members see the channel; it can be named by #name.
     assert.deepEqual((await call(3, 'list_channels', {})).channels, []);
@@ -296,24 +321,210 @@ test('channels route messages to member chats through MCP and durable subscripti
     const none = await ui('POST', `/api/channels/${channelId}/members/${alpha.chatId}`, { subscription: 'none' });
     assert.equal(none.json.member.subscription, 'none');
     assert.equal((await ui('POST', `/api/channels/${channelId}/rename`, { name: 'Ship it' })).json.channel.name, 'Ship it');
-    assert.equal(service.list(gamma.chatId).find((item) => item.resourceType === 'channel')?.resourceLabel, '#Ship it');
+    assert.equal(service.list(gamma.chatId).find((item: any) => item.resourceType === 'channel')?.resourceLabel, '#Ship it');
     await ui('DELETE', `/api/channels/${channelId}`);
     assert.deepEqual((await ui('GET', '/api/channels')).json.channels, []);
     assert.equal(service.channelSubscriptions(channelId).size, 0);
-  } finally {
-    offChanges();
-    for (const client of clients) await client.close();
-    await service?.stop();
-    globalThis.fetch = previous.fetch;
-    await closeHubDatabase();
-    for (const [name, value] of [
-      ['DRONE_DATA_DIR', previous.data],
-      ['DRONE_HUB_BASE_URL', previous.url],
-      ['DRONE_TOKEN', previous.token],
-    ]) {
-      if (value === undefined) delete process.env[name!];
-      else process.env[name!] = value;
+  });
+});
+
+test('agents in a shared channel message each other directly, and the user decides whether they may', async () => {
+  await withChannelsHarness(async ({ alpha, beta, gamma, ui, call, callRaw, pending, deliver, service, notifications, settings }) => {
+    const created = await ui('POST', '/api/channels', { name: 'Launch' });
+    const roomId = created.json.channel.id as string;
+    assert.equal(created.json.channel.allowDirectMessages, true, 'new rooms allow direct messages by default');
+    await ui('POST', `/api/channels/${roomId}/members`, { members: [{ chatId: alpha.chatId }, { chatId: beta.chatId }] });
+
+    // The room advertises direct messages, and each member sees whom it can message.
+    const listed = await call(0, 'list_channels', {});
+    assert.equal(listed.channels[0].directMessages, true);
+    assert.deepEqual(listed.directMessageContacts.map((contact: any) => [contact.handle, contact.via]), [['beta', ['#Launch']]]);
+    assert.equal((await call(2, 'list_channels', {})).directMessageContacts.length, 0);
+
+    // Gamma shares no channel with alpha, so it cannot message it.
+    const refused = await callRaw(2, 'send_direct_message', { to: alpha.chatId, text: 'hi' });
+    assert.equal(refused.isError, true);
+
+    // A recipient that cannot be subscribed (at its limit) gets no conversation, and the sender is told.
+    settings.maxActiveSubscriptionsPerConversation = 1;
+    const full = await callRaw(0, 'send_direct_message', { to: '@beta', text: 'hello?' });
+    assert.equal(full.isError, true);
+    assert.match(JSON.stringify(full.content), /@beta cannot receive direct messages: active subscription limit reached/);
+    assert.equal((await ui('GET', '/api/channels')).json.channels.some((channel: any) => channel.kind === 'direct'), false);
+    settings.maxActiveSubscriptionsPerConversation = 50;
+
+    // The first message opens a direct channel that wakes the other chat, and not the room.
+    const sent = await call(0, 'send_direct_message', { to: '@beta', text: 'I take the API, you take the UI?' });
+    assert.equal(sent.channel.name, '@beta');
+    await deliver();
+    assert.equal(pending(alpha).length, 0);
+    const betaPrompts = pending(beta);
+    assert.equal(betaPrompts.length, 1);
+    assert.match(betaPrompts[0]!, /sent you a direct message/);
+    assert.match(betaPrompts[0]!, /send_direct_message/);
+    assert.match(betaPrompts[0]!, /"kind": ?"direct"/);
+
+    // Beta answers by handle; the direct channel is found by @handle too.
+    await call(1, 'send_direct_message', { to: 'alpha', text: 'Deal.', replyTo: sent.message.id });
+    await deliver();
+    assert.equal(pending(alpha).length, 1);
+    const history = await call(1, 'read_channel_messages', { channel: '@alpha' });
+    assert.deepEqual(history.messages.map((message: any) => message.text), ['I take the API, you take the UI?', 'Deal.']);
+    const betaChannels = (await call(1, 'list_channels', {})).channels;
+    const direct = betaChannels.find((channel: any) => channel.kind === 'direct');
+    assert.equal(direct.name, '@alpha');
+    assert.equal(direct.with.chatId, alpha.chatId);
+
+    // The user sees the conversation, named by both handles; it is not a room anyone can join or rename.
+    const summaries = (await ui('GET', '/api/channels')).json.channels;
+    const dm = summaries.find((channel: any) => channel.kind === 'direct');
+    assert.equal(dm.name, '@alpha ↔ @beta');
+    assert.deepEqual(dm.directMembers.map((member: any) => member.handle), ['alpha', 'beta']);
+    assert.equal(dm.directPaused, false);
+    assert.equal((await ui('POST', `/api/channels/${dm.id}/members`, { members: [{ chatId: gamma.chatId }] })).status, 400);
+    assert.equal((await ui('POST', `/api/channels/${dm.id}/rename`, { name: 'x' })).status, 400);
+    assert.equal((await callRaw(0, 'remove_channel_members', { channel: dm.id, members: [alpha.chatId] })).isError, true);
+    assert.equal(service.list(beta.chatId).find((item: any) => item.resourceId === dm.id)?.resourceLabel, '@alpha ↔ @beta');
+
+    // Agents can still call for the user from a direct message.
+    await call(0, 'send_direct_message', { to: '@beta', text: '@user should we ship Friday?' });
+    assert.equal(notifications.length, 1);
+
+    // A room only lets a chat message others where it may send there, and they may read.
+    await ui('POST', `/api/channels/${roomId}/members/${alpha.chatId}`, { canSend: false });
+    assert.equal((await call(0, 'list_channels', {})).directMessageContacts.length, 0);
+    assert.equal((await callRaw(0, 'send_direct_message', { to: '@beta', text: 'psst' })).isError, true);
+    await ui('POST', `/api/channels/${roomId}/members/${alpha.chatId}`, { canSend: true });
+    await ui('POST', `/api/channels/${roomId}/members/${beta.chatId}`, { canRead: false });
+    assert.equal((await call(0, 'list_channels', {})).directMessageContacts.length, 0);
+    await ui('POST', `/api/channels/${roomId}/members/${beta.chatId}`, { canRead: true, subscription: 'mentions' });
+
+    // The user turns direct messages off in the room: the conversation stays readable but closed.
+    const off = await ui('POST', `/api/channels/${roomId}/direct-messages`, { allow: false });
+    assert.equal(off.json.channel.allowDirectMessages, false);
+    const closed = await callRaw(0, 'send_direct_message', { to: '@beta', text: 'still there?' });
+    assert.equal(closed.isError, true);
+    assert.match(JSON.stringify(closed.content), /do not share a channel that allows direct messages/);
+    assert.equal((await call(0, 'list_channels', {})).directMessageContacts.length, 0);
+    assert.equal((await call(0, 'read_channel_messages', { channel: '@beta' })).messages.length, 3);
+    await ui('POST', `/api/channels/${roomId}/direct-messages`, { allow: true });
+
+    // Agents writing back and forth without the user pause; the user resumes them, or writes.
+    for (let index = 3; index < 40; index += 1) {
+      await call(index % 2, 'send_direct_message', { to: index % 2 ? '@alpha' : '@beta', text: `step ${index}` });
     }
-    fs.rmSync(directory, { recursive: true, force: true });
-  }
+    const paused = await callRaw(1, 'send_direct_message', { to: '@alpha', text: 'one more' });
+    assert.equal(paused.isError, true);
+    assert.match(JSON.stringify(paused.content), /paused after 40 messages/);
+    assert.equal((await ui('GET', '/api/channels')).json.channels.find((channel: any) => channel.id === dm.id).directPaused, true);
+    await ui('POST', `/api/channels/${dm.id}/resume`);
+    await call(1, 'send_direct_message', { to: '@alpha', text: 'one more' });
+    assert.equal((await ui('GET', '/api/channels')).json.channels.find((channel: any) => channel.id === dm.id).directRunLength, 1);
+    await ui('POST', `/api/channels/${dm.id}/messages`, { text: 'Carry on, both of you.' });
+    assert.equal((await ui('GET', '/api/channels')).json.channels.find((channel: any) => channel.id === dm.id).directRunLength, 0);
+
+    // The hub-wide default decides whether new rooms allow direct messages.
+    const settingsOff = await ui('POST', '/api/channel-settings', { directMessagesByDefault: false });
+    assert.equal(settingsOff.json.settings.directMessagesByDefault, false);
+    assert.equal((await ui('POST', '/api/channels', { name: 'Quiet' })).json.channel.allowDirectMessages, false);
+    assert.equal((await ui('GET', '/api/channel-settings')).json.settings.directMessagesByDefault, false);
+  });
+});
+
+test('the user and an agent message each other directly, and replies left in the chat are copied over', async () => {
+  await withChannelsHarness(async ({ alpha, beta, ui, call, callRaw, pending, deliver, notifications, repository, settings, channels, chatStatus, database, service, channelRepository }) => {
+    // The agent reaches the user without sharing any channel; it is a mention of the user.
+    const opened = await call(0, 'send_direct_message', { to: 'user', text: 'Need a decision: ship Friday or Monday?' });
+    assert.equal(opened.channel.name, '@user');
+    assert.equal(notifications.length, 1);
+    const summary = (await ui('GET', '/api/channels')).json.channels.find((channel: any) => channel.directWithUser);
+    assert.equal(summary.name, '@user ↔ @alpha');
+    assert.deepEqual(summary.directMembers.map((member: any) => member.handle), ['alpha']);
+    assert.equal(summary.mentionCount, 1);
+    const listed = (await call(0, 'list_channels', {})).channels.find((channel: any) => channel.kind === 'direct');
+    assert.equal(listed.name, '@user');
+    assert.equal(listed.with.kind, 'user');
+    assert.equal((await call(0, 'read_channel_messages', { channel: '@user' })).messages.length, 1);
+
+    // The user can open one with any chat too: the same conversation comes back.
+    const started = await ui('POST', '/api/channel-user-direct', { chat: { chatId: alpha.chatId } });
+    assert.equal(started.json.channel.id, summary.id);
+    const second = await ui('POST', '/api/channel-user-direct', { chat: { droneId: beta.droneId, chatName: 'default' } });
+    assert.notEqual(second.json.channel.id, summary.id);
+
+    // The user's message is its own event type, delivered ASAP by default, and shows as waiting.
+    await ui('POST', `/api/channels/${summary.id}/messages`, { text: 'Monday. Also run the migration check first.' });
+    const waiting = await repository.pendingDeliveries(alpha.droneId, alpha.chatName, settings);
+    assert.equal(waiting.deliveries.length, 1);
+    assert.equal(waiting.deliveries[0].eventType, 'channel.direct_from_user');
+    assert.equal(waiting.deliveries[0].deliveryMode, 'asap');
+    const before = (await ui('GET', `/api/channels/${summary.id}/messages`)).json.messages;
+    assert.equal(before[1].delivery, 'waiting');
+    await deliver();
+    const prompts = pending(alpha);
+    assert.equal(prompts.length, 1);
+    assert.match(prompts[0]!, /channel\.direct_from_user/);
+    assert.match(prompts[0]!, /The user sent you a direct message/);
+    assert.match(prompts[0]!, /send_direct_message to "user"/);
+    database.read((db: any) => db.prepare("UPDATE prompts SET state = 'sent'").run());
+    assert.equal((await ui('GET', `/api/channels/${summary.id}/messages`)).json.messages[1].delivery, 'delivered');
+
+    // The agent answered only in its chat: its final message is copied in, once.
+    chatStatus.current = { idle: false, latest: null };
+    assert.equal(await channels.copyReplyFromChat(alpha.chatId), 'pending', 'not while the agent is working');
+    chatStatus.current = {
+      idle: true,
+      latest: { role: 'agent', status: 'completed', at: new Date(Date.now() + 1000).toISOString(), text: 'Monday it is; migration check passes.' },
+    };
+    // Another prompt reached the agent after the user's message: its last words may not be the reply.
+    const later = new Date(Date.now() + 500).toISOString();
+    database.read((db: any) =>
+      db
+        .prepare(
+          `INSERT INTO prompts (drone_id, chat_name, prompt_id, idempotency_key, created_at, updated_at, state, prompt, payload_json, next_attempt_at)
+           VALUES (?, ?, 'cron-1', 'cron-1', ?, ?, 'sent', 'cron', '{}', ?)`,
+        )
+        .run(alpha.droneId, alpha.chatName, later, later, later),
+    );
+    assert.equal(await channels.copyReplyFromChat(alpha.chatId), 'none');
+    database.read((db: any) => db.prepare("DELETE FROM prompts WHERE prompt_id = 'cron-1'").run());
+    assert.equal(await channels.copyReplyFromChat(alpha.chatId), 'copied');
+    assert.equal(await channels.copyReplyFromChat(alpha.chatId), 'none');
+    const after = (await ui('GET', `/api/channels/${summary.id}/messages`)).json.messages;
+    assert.equal(after[2].text, 'Monday it is; migration check passes.');
+    assert.equal(after[2].viaChat, true);
+    assert.equal(after[2].replyTo.id, after[1].id);
+    assert.equal(notifications.length, 2);
+
+    // A reply written in the conversation settles it: nothing is copied.
+    await ui('POST', `/api/channels/${summary.id}/messages`, { text: 'Thanks. Tag the release when done.' });
+    await call(0, 'send_direct_message', { to: '@user', text: 'Will do.' });
+    assert.equal(await channels.copyReplyFromChat(alpha.chatId), 'none');
+    assert.equal(channelRepository.awaitingReplyChatId(alpha.droneId, alpha.chatName), null);
+
+    // Muted: no badge, no notification.
+    await ui('POST', `/api/channels/${summary.id}/mute`, { muted: true });
+    await call(0, 'send_direct_message', { to: 'user', text: 'Tagged v1.4.0.' });
+    assert.equal(notifications.length, 3, 'only the unmuted "Will do." notified');
+    const muted = (await ui('GET', '/api/channels')).json.channels.find((channel: any) => channel.id === summary.id);
+    assert.equal(muted.userMuted, true);
+    assert.equal(muted.mentionCount, 0);
+
+    // An agent that dropped its subscription still gets the user's next message.
+    assert.equal((await call(0, 'set_channel_subscription', { channel: '@user', mode: 'none' })).subscription, 'none');
+    assert.equal(service.channelSubscriptions(summary.id).has(alpha.chatId), false);
+    await ui('POST', `/api/channels/${summary.id}/messages`, { text: 'Are you still there?' });
+    assert.deepEqual(service.channelSubscriptions(summary.id).get(alpha.chatId)?.events, ['channel.direct_from_user', 'channel.mention']);
+    assert.equal(channelRepository.awaitingReplyChatId(alpha.droneId, alpha.chatName), alpha.chatId);
+
+    // A room named "user" is still found by its name; @user is the direct conversation.
+    const roomUser = (await ui('POST', '/api/channels', { name: 'user' })).json.channel.id;
+    await ui('POST', `/api/channels/${roomUser}/members`, { members: [{ chatId: alpha.chatId }] });
+    assert.equal((await call(0, 'read_channel_messages', { channel: 'user' })).channel.id, roomUser);
+    assert.equal((await call(0, 'read_channel_messages', { channel: '@user' })).channel.id, summary.id);
+
+    // It is a fixed pair: no members join, and agents never pause in it.
+    assert.equal((await ui('POST', `/api/channels/${summary.id}/members`, { members: [{ chatId: beta.chatId }] })).status, 400);
+    assert.equal((await callRaw(1, 'read_channel_messages', { channel: summary.id })).isError, true);
+  });
 });

@@ -9,6 +9,7 @@ export const CHANNEL_MCP_TOOL_NAMES = [
   'list_channels',
   'read_channel_messages',
   'send_channel_message',
+  'send_direct_message',
   'list_channel_members',
   'add_channel_members',
   'remove_channel_members',
@@ -53,7 +54,7 @@ export function registerChannelMcpTools(
     {
       title: 'List channels',
       description:
-        'List the DroneHub channels this chat is a member of, with its read and send access and its subscription (none, mentions, or all). Channels are chat rooms shared by the user and member agent chats.',
+        'List the DroneHub channels this chat is a member of, with its read and send access and its subscription (none, mentions, or all). Channels are chat rooms shared by the user and member agent chats. Direct channels (kind "direct", named by the other chat\'s @handle) are private conversations with one other agent; the one named @user is your direct conversation with your user. directMessageContacts lists the chats you may message directly with send_direct_message: members of your channels where directMessages is true.',
       inputSchema: {},
     },
     async () => toolResult(await requestJson(`/api/channels?${actorQuery()}`, { method: 'GET' })),
@@ -100,6 +101,31 @@ export function registerChannelMcpTools(
           text: args.text,
           ...(args.replyTo ? { replyTo: args.replyTo } : {}),
           ...(args.mentions ? { mentions: args.mentions } : {}),
+        }),
+      ),
+  );
+
+  server.registerTool(
+    'send_direct_message',
+    {
+      title: 'Send direct message',
+      description:
+        'Message another agent chat, or your user, privately as this chat. ' +
+        'to "user" writes to your user in your direct conversation with them: use it to answer the user\'s direct messages, ask for a decision, or report results; it needs no shared channel, and the user is notified. ' +
+        'To another agent: use it for back-and-forth coordination instead of filling a shared channel, and post only decisions, blockers and results in the channel. You may message members of your channels that allow direct messages (list_channels shows them as directMessageContacts). The first message opens a direct channel that wakes the other chat on every message; read it with read_channel_messages and the channel ID or @handle (@user for the user). The user can read every direct message. After many messages in a row between agents without the user, the conversation pauses until the user resumes it. ' +
+        'Do not send messages that only acknowledge.',
+      inputSchema: {
+        to: z.string().min(1).max(400).describe('"user" for your user, or a chat: its @handle from directMessageContacts, drone/chat, or chat ID.'),
+        text: z.string().min(1).max(20_000),
+        replyTo: z.string().min(1).max(200).optional().describe('ID of the direct message this answers.'),
+      },
+    },
+    async (args) =>
+      toolResult(
+        await post('/api/channel-direct-messages', {
+          to: args.to,
+          text: args.text,
+          ...(args.replyTo ? { replyTo: args.replyTo } : {}),
         }),
       ),
   );

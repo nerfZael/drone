@@ -8,7 +8,8 @@ import { IconClose, IconReply } from './channel-icons';
 
 type Props = {
   channelId: string;
-  channelName: string;
+  /** How the conversation is named in the composer: `#name`, or a DM's two agents. */
+  label: string;
   members: ChannelMember[];
   replyTo: ChannelMessage | null;
   onCancelReply: () => void;
@@ -32,7 +33,7 @@ function composerTextarea(target: EventTarget | null): HTMLTextAreaElement | nul
  * shortcuts, editor mode and dictation all work as they do in a chat. Channels carry text
  * only, so attachments are off. Around it: `@` autocomplete over members and the reply bar.
  */
-export function ChannelComposer({ channelId, channelName, members, replyTo, onCancelReply, onSend }: Props) {
+export function ChannelComposer({ channelId, label, members, replyTo, onCancelReply, onSend }: Props) {
   const draftKey = channelDraftKey(channelId);
   const draft = useDroneHubUiStore((state) => state.chatInputDrafts[draftKey] ?? '');
   const setChatInputDraft = useDroneHubUiStore((state) => state.setChatInputDraft);
@@ -160,8 +161,8 @@ export function ChannelComposer({ channelId, channelName, members, replyTo, onCa
         resetKey={draftKey}
         draftPersistenceKey={draftKey}
         focusTargetId={draftKey}
-        droneName={`#${channelName}`}
-        placeholder={`Message #${channelName}`}
+        droneName={label}
+        placeholder={`Message ${label}`}
         promptError={error}
         waiting={false}
         attachmentsEnabled={false}

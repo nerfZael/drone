@@ -1,4 +1,5 @@
 import type { ChatModelOverrides } from '../chat/selected-chat-model-overrides';
+import { messageChatInChannels, warnDirectMessageFailed } from '../channels/channels-ui-store';
 import { chatPathRef } from './chat-identity';
 import { SelectedChatsComposer } from '../chat/SelectedChatsComposer';
 import type { CanvasSendPrompt } from '../canvas/canvas-messaging';
@@ -273,6 +274,8 @@ export function DroneChatsDock({ drone, selectedChat, options, onDeleteChats, on
           ...(menu.names.length ? [{ id: 'copy-chat', shortcut: 'Ctrl+C',
             label: menu.names.length === 1 ? 'Copy chat' : `Copy ${menu.names.length} chats`,
             onSelect: () => copyChats(menu.names) }] : []),
+          ...(menu.names.length === 1 ? [{ id: 'message-chat', label: 'Message directly',
+            onSelect: () => { void messageChatInChannels(drone.id, menu.names[0]!).catch(warnDirectMessageFailed); } }] : []),
           { id: 'paste-chat', label: 'Paste', shortcut: 'Ctrl+V', disabled: !clipboardHasChats || !onCloneChat,
             onSelect: () => { void pasteChats(); } },
           ...(menu.names.length ? [{ id: 'delete-chat', separatorBefore: true,
