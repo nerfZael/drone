@@ -40,9 +40,9 @@ export function RequestOverview({
       id={id}
       role="tabpanel"
       aria-labelledby={labelledBy}
-      className="min-h-0 flex-1 overflow-auto px-4 py-5 sm:px-6"
+      className="min-h-0 flex-1 overflow-auto px-4 py-5"
     >
-      <div className="mx-auto grid w-full max-w-5xl gap-8 lg:grid-cols-[minmax(0,1fr)_17rem] lg:gap-10">
+      <div className="grid w-full max-w-5xl gap-8 lg:grid-cols-[minmax(0,1fr)_18.5rem] lg:gap-10">
         <section className="min-w-0">
           {normalizedDescription ? (
             <MarkdownMessage
@@ -67,7 +67,7 @@ export function RequestOverview({
               const valueClass = `break-words text-[var(--fg-secondary)] ${fact.mono ? 'font-mono text-10' : 'text-11'}`;
               return fact.inline ? (
                 <div key={fact.label} className={`flex min-w-0 items-baseline gap-2 ${gap}`}>
-                  <dt className="shrink-0 text-10 text-[var(--muted-dim)]">{fact.label}</dt>
+                  <dt className="shrink-0 text-caption text-[var(--muted)]">{fact.label}</dt>
                   <dd className={`ml-auto flex min-w-0 items-baseline gap-2 text-right ${valueClass}`} title={fact.value}>
                     {value}
                     {fact.action}
@@ -75,7 +75,7 @@ export function RequestOverview({
                 </div>
               ) : (
                 <div key={fact.label} className={gap}>
-                  <dt className="text-10 text-[var(--muted-dim)]">{fact.label}</dt>
+                  <dt className="text-caption font-[var(--weight-medium)] text-[var(--muted)]">{fact.label}</dt>
                   <dd className={`mt-0.5 flex items-baseline justify-between gap-2 ${valueClass}`} title={fact.value}>
                     {value}
                     {fact.action}

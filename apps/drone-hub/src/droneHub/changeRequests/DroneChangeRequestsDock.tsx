@@ -123,6 +123,16 @@ export function DroneChangeRequestsDock({
       ].some((value) => String(value).toLowerCase().includes(normalizedQuery));
     });
   }, [query, requests, statusFilter]);
+  // Said once by the window, not on every row: the drone when all requests share one, and where most land.
+  const showDroneNames = React.useMemo(() => new Set(requests.map((request) => request.droneName)).size > 1, [requests]);
+  const usualDestination = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const request of requests) {
+      const label = destinationPlainLabel(request);
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((left, right) => right[1] - left[1])[0]?.[0] ?? null;
+  }, [requests]);
   const listItems = React.useMemo<UnifiedRequestListItem[]>(
     () =>
       visibleRequests.map((request) => ({
@@ -131,7 +141,13 @@ export function DroneChangeRequestsDock({
         state: request.status,
         updatedAt: request.updatedAt,
         lineStats: request.lineStats,
-        metadata: <ChangeRequestRowMetadata request={request} />,
+        metadata: (
+          <ChangeRequestRowMetadata
+            request={request}
+            showDrone={showDroneNames}
+            showDestination={destinationPlainLabel(request) !== usualDestination}
+          />
+        ),
         signals: (
           <>
             {request.status === 'open' ? <AgentReviewStatus runs={agentRuns[request.number] ?? []} /> : null}
@@ -156,7 +172,7 @@ export function DroneChangeRequestsDock({
         ),
         selectionDisabled: request.status !== 'open',
       })),
-    [agentRuns, visibleRequests],
+    [agentRuns, showDroneNames, usualDestination, visibleRequests],
   );
 
   const loadRequests = React.useCallback(
@@ -451,10 +467,10 @@ export function DroneChangeRequestsDock({
               : undefined
           }
           filters={[
-            { value: 'all', label: 'All', count: requestCounts.all },
             { value: 'open', label: 'Open', count: requestCounts.open },
             { value: 'merged', label: 'Merged', count: requestCounts.merged },
             { value: 'closed', label: 'Closed', count: requestCounts.closed },
+            { value: 'all', label: 'All', count: requestCounts.all },
           ]}
           activeFilter={statusFilter}
           onFilterChange={(value) => setStatusFilter(value as ChangeRequestFilter)}
@@ -490,42 +506,52 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Who opened the request and where it goes: "author2 · feature → main". */
-function ChangeRequestRowMetadata({ request }: { request: ChangeRequestView }) {
+/** Where a request lands, in words: "the host checkout", "origin". */
+function destinationPlainLabel(request: ChangeRequestView): string {
   const location = request.destination.location;
-  const destination =
-    location.kind === 'origin' ? null : checkoutPlainLabel(location.checkout, request.repoRoot, requestDroneNames(request));
+  return location.kind === 'origin' ? 'origin' : checkoutPlainLabel(location.checkout, request.repoRoot, requestDroneNames(request));
+}
+
+/** Where the request goes, "feature → main", with the drone and checkout only when they tell rows apart. */
+function ChangeRequestRowMetadata({
+  request,
+  showDrone,
+  showDestination,
+}: {
+  request: ChangeRequestView;
+  showDrone: boolean;
+  showDestination: boolean;
+}) {
+  const destination = destinationPlainLabel(request);
   return (
     <>
-      <span className="truncate" title={`Created by ${request.droneName} / ${request.chatName}`}>
-        {request.droneName}
-      </span>
-      <span className="flex min-w-0 items-center gap-1.5" title={changeRequestRouteLabel(request)}>
+      {showDrone ? (
+        <span className="truncate" title={`Created by ${request.droneName} / ${request.chatName}`}>
+          {request.droneName}
+        </span>
+      ) : null}
+      <span className="flex min-w-0 items-center gap-1.5" title={`${changeRequestRouteLabel(request)} (${destination})`}>
         {request.source ? (
           <>
-            <BranchChip branch={request.source.branch} />
+            <BranchName branch={request.source.branch} />
             <ArrowIcon />
           </>
         ) : null}
-        <BranchChip branch={request.destination.branch} />
-        {destination ? <span className="truncate text-[var(--muted-dim)]">in {destination}</span> : null}
+        <BranchName branch={request.destination.branch} />
+        {showDestination ? <span className="truncate text-[var(--muted-dim)]">in {destination}</span> : null}
       </span>
-      {request.revision > 1 ? <span className="text-[var(--muted-dim)]">revision {request.revision}</span> : null}
+      {request.revision > 1 ? <span>revision {request.revision}</span> : null}
     </>
   );
 }
 
-function BranchChip({ branch }: { branch: string }) {
-  return (
-    <span className="max-w-[14rem] truncate rounded-[var(--radius-small)] border border-[var(--border-subtle)] bg-[var(--surface-strong)] px-1.5 font-mono text-10 leading-4 text-[var(--fg-secondary)]">
-      {branch}
-    </span>
-  );
+function BranchName({ branch }: { branch: string }) {
+  return <span className="max-w-[16rem] truncate font-mono text-[0.95em] text-[var(--fg-secondary)]">{branch}</span>;
 }
 
 function ArrowIcon() {
   return (
-    <svg viewBox="0 0 16 16" fill="none" className="h-3 w-3 shrink-0 text-[var(--muted)]" role="img" aria-label="into">
+    <svg viewBox="0 0 16 16" fill="none" className="h-3 w-3 shrink-0 text-[var(--muted-dim)]" role="img" aria-label="into">
       <path d="M3 8h9m-3.5-3.5L12 8l-3.5 3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   );
@@ -537,7 +563,7 @@ function ThreadStatus({ request }: { request: ChangeRequestView }) {
   const open = request.openThreadCount;
   return (
     <span
-      className={`inline-flex items-center gap-1 whitespace-nowrap text-10 tabular-nums ${open > 0 ? 'text-[var(--fg-secondary)]' : 'text-[var(--muted-dim)]'}`}
+      className={`inline-flex items-center gap-1 whitespace-nowrap text-caption tabular-nums ${open > 0 ? 'text-[var(--fg-secondary)]' : 'text-[var(--muted-dim)]'}`}
       title={`${request.commentCount} ${request.commentCount === 1 ? 'comment' : 'comments'}, ${open} open ${open === 1 ? 'thread' : 'threads'}`}
     >
       <CommentIcon />
@@ -592,13 +618,13 @@ function SignalPill({
   children: React.ReactNode;
 }) {
   const classes = {
-    danger: 'border-[var(--red-border)] bg-[var(--red-subtle)] text-[var(--red)]',
-    warning: 'border-[var(--yellow-border)] bg-[var(--yellow-subtle)] text-[var(--yellow)]',
-    accent: 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--accent)]',
-    neutral: 'border-[var(--border-subtle)] bg-[var(--surface-soft)] text-[var(--muted)]',
+    danger: 'bg-[var(--red-subtle)] text-[var(--red)]',
+    warning: 'bg-[var(--yellow-subtle)] text-[var(--yellow)]',
+    accent: 'bg-[var(--accent-subtle)] text-[var(--accent)]',
+    neutral: 'bg-[var(--surface-strong)] text-[var(--muted)]',
   }[tone];
   return (
-    <span className={`whitespace-nowrap rounded-full border px-1.5 text-9 leading-4 ${classes}`} title={title}>
+    <span className={`inline-flex h-5 items-center whitespace-nowrap rounded-full px-2 text-micro font-[var(--weight-medium)] ${classes}`} title={title}>
       {children}
     </span>
   );

@@ -186,7 +186,7 @@ export function ChangeRequestAgentsSection({ request }: { request: ChangeRequest
       aria-labelledby={`change-request-${request.number}-agents`}
     >
       <div className="flex min-w-0 items-center gap-2">
-        <h3 id={`change-request-${request.number}-agents`} className="mr-auto text-10 text-[var(--muted-dim)]">
+        <h3 id={`change-request-${request.number}-agents`} className="mr-auto text-caption font-[var(--weight-medium)] text-[var(--muted)]">
           Agents
         </h3>
         {startMenu}
@@ -287,7 +287,7 @@ function AgentRunGroup({
   const toggle = () => setOpen((value) => !value);
   return (
     <li>
-      <div className="flex min-w-0 items-center gap-2 rounded-[var(--radius-small)] px-2 py-1 hover:bg-[var(--hover)]">
+      <div className="group flex min-w-0 items-center gap-2 rounded-[var(--radius-small)] px-2 py-1 hover:bg-[var(--hover)]">
         <button
           type="button"
           aria-expanded={open}
@@ -343,7 +343,8 @@ function StartButton({
       aria-label={label}
       disabled={disabled}
       onClick={onStart}
-      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--radius-small)] text-[var(--muted)] hover:text-[var(--green)] disabled:pointer-events-none ${starting ? 'animate-pulse text-[var(--accent)]' : 'disabled:opacity-40'}`}
+      // Starting again is a hover action on a row that ran; an agent that never ran shows it outright.
+      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--radius-small)] text-[var(--muted)] hover:text-[var(--green)] disabled:pointer-events-none ${starting ? 'animate-pulse text-[var(--accent)]' : again ? 'opacity-0 focus-visible:opacity-100 group-hover:opacity-100 disabled:!opacity-0' : 'disabled:opacity-40'}`}
     >
       <PlayIcon />
     </button>

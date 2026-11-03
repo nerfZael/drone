@@ -7,7 +7,7 @@ import type {
 } from '@drone/hub-model/change-requests';
 
 import { useAppConfirmDialog } from '../../ui/AppConfirmDialog';
-import { UiToolbarButton } from '../../ui/components';
+import { UiButton } from '../../ui/components';
 import { chatLocationForId } from '../app/chat-identity';
 import { requestOpenDroneChat } from '../app/open-drone-chat-request';
 import { CollapsibleMarkdown } from '../chat/CollapsibleMarkdown';
@@ -89,7 +89,8 @@ export function CommentComposer({
     }
   };
   return (
-    <div className="grid gap-1.5">
+    // One box: the text, and under it in the same frame, what sends it.
+    <div className="overflow-hidden rounded-[var(--radius-medium)] border border-[var(--field-border)] bg-[var(--field-bg)] transition-colors focus-within:border-[var(--accent-muted)]">
       <textarea
         autoFocus={autoFocus}
         value={body}
@@ -103,19 +104,19 @@ export function CommentComposer({
           }
           if (event.key === 'Escape' && onCancel) onCancel();
         }}
-        className="w-full resize-y rounded-[var(--radius-medium)] border border-[var(--field-border)] bg-[var(--field-bg)] px-2.5 py-2 text-11 text-[var(--field-fg)] focus:border-[var(--accent-muted)] focus:outline-none"
+        className="block w-full resize-y border-0 bg-transparent px-3 py-2.5 text-ui leading-relaxed text-[var(--field-fg)] placeholder:text-[var(--muted-dim)] focus:outline-none"
       />
-      <div className="flex items-center gap-1.5">
-        {error ? <span className="min-w-0 truncate text-10 text-[var(--red)]">{error}</span> : null}
-        <span className="ml-auto hidden text-9 text-[var(--muted-dim)] sm:inline">Ctrl+Enter to send</span>
+      <div className="flex items-center gap-1.5 px-2 pb-2">
+        {error ? <span className="min-w-0 truncate pl-1 text-caption text-[var(--red)]">{error}</span> : null}
+        <span className="ml-auto hidden text-micro text-[var(--muted-dim)] sm:inline">Ctrl+Enter</span>
         {onCancel ? (
-          <UiToolbarButton size="xsmall" disabled={busy} onClick={onCancel}>
+          <UiButton size="small" variant="ghost" disabled={busy} onClick={onCancel}>
             Cancel
-          </UiToolbarButton>
+          </UiButton>
         ) : null}
-        <UiToolbarButton size="xsmall" tone="accent" active loading={busy} disabled={!body.trim()} onClick={() => void submit()}>
+        <UiButton size="small" variant="primary" loading={busy} disabled={!body.trim()} onClick={() => void submit()}>
           {submitLabel}
-        </UiToolbarButton>
+        </UiButton>
       </div>
     </div>
   );
@@ -123,17 +124,24 @@ export function CommentComposer({
 
 /** Thread cards are solid so a collapsed comment can fade into them. */
 const THREAD_BACKGROUND = 'color-mix(in srgb, var(--fg) 3%, var(--bg))';
-/** Replies line up under the first comment's text (avatar 1.5rem + gap .625rem), with a rule to their left. */
-const REPLY_INDENT = 'ml-[2.125rem] border-l-2 border-[var(--border-subtle)] pl-3';
 const UUID_LABEL = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\//i;
 
 /**
  * Who wrote a comment. A chat's name opens that chat, and its drone with it, even a change
  * request's hidden agent drone; once the chat is gone it is only a name.
  */
-export function CommentAuthor({ author }: { author: ChangeRequestActor }) {
+/**
+ * The drone of the request being shown: its chats go by their own name ("MCP Server", not
+ * "MCP Server · StorySpark"); chats of other drones keep theirs.
+ */
+export const RequestDroneContext = React.createContext<string>('');
+
+export function CommentAuthor({ author, badge = true }: { author: ChangeRequestActor; badge?: boolean }) {
   const location = author.kind === 'chat' ? chatLocationForId(author.id) : null;
-  const label = authorLabel(author, location);
+  const droneName = React.useContext(RequestDroneContext);
+  const fullLabel = authorLabel(author, location);
+  const suffix = ` · ${droneName}`;
+  const label = droneName && fullLabel.endsWith(suffix) ? fullLabel.slice(0, -suffix.length) : fullLabel;
   return (
     <span className="flex min-w-0 items-center gap-1.5">
       {location ? (
@@ -150,8 +158,8 @@ export function CommentAuthor({ author }: { author: ChangeRequestActor }) {
           {label}
         </span>
       )}
-      {author.kind === 'chat' ? (
-        <span className="shrink-0 rounded-full border border-[var(--accent-border)] bg-[var(--accent-subtle)] px-1.5 text-9 leading-4 text-[var(--accent)]">
+      {author.kind === 'chat' && badge ? (
+        <span className="shrink-0 rounded-[var(--radius-small)] bg-[var(--surface-strong)] px-1.5 text-micro leading-4 text-[var(--muted)]">
           Agent
         </span>
       ) : null}
@@ -258,38 +266,35 @@ function CommentItem({
   // The Hub UI writes as the user; only those comments are editable here.
   const own = comment.author.kind === 'user' && comment.author.id === null && !comment.deleted;
   return (
-    <div className="flex min-w-0 gap-2.5">
+    <div className="group/comment flex min-w-0 gap-3 px-4 py-3.5">
       <AuthorAvatar author={comment.author} />
-      <div className="grid min-w-0 flex-1 gap-1">
-        <div className="flex min-h-6 min-w-0 items-center gap-2 text-11">
+      <div className="min-w-0 flex-1">
+        <div className="flex h-6 min-w-0 items-center gap-2 text-ui">
           <CommentAuthor author={comment.author} />
-          <span className="shrink-0 text-[var(--muted-dim)]" title={comment.createdAt}>
+          <span className="shrink-0 text-caption text-[var(--muted-dim)]" title={comment.createdAt}>
             {relativeChangeRequestTime(comment.createdAt)}
             {comment.editedAt && !comment.editCount ? ' · edited' : ''}
           </span>
           {comment.editedAt && comment.editCount && !comment.deleted ? (
             // Edits keep the earlier text; the author's replies may answer a version that's gone from view.
-            <span className="flex shrink-0 gap-1 text-[var(--muted-dim)]">
-              <span aria-hidden="true">·</span>
-              <button
-                type="button"
-                aria-expanded={showVersions}
-                className="hover:text-[var(--fg-secondary)] hover:underline"
-                onClick={() => setShowVersions((value) => !value)}
-              >
-                edited {relativeChangeRequestTime(comment.editedAt)}
-                {comment.editCount === 1 ? '' : ` (${comment.editCount}×)`}
-              </button>
-            </span>
+            <button
+              type="button"
+              aria-expanded={showVersions}
+              className="shrink-0 text-caption text-[var(--muted-dim)] hover:text-[var(--fg-secondary)] hover:underline"
+              onClick={() => setShowVersions((value) => !value)}
+            >
+              · edited {relativeChangeRequestTime(comment.editedAt)}
+              {comment.editCount === 1 ? '' : ` (${comment.editCount}×)`}
+            </button>
           ) : null}
           {own && !editing ? (
-            <span className="ml-auto flex shrink-0 gap-2">
-              <button type="button" className="text-[var(--muted)] hover:text-[var(--fg-secondary)]" onClick={() => setEditing(true)}>
-                Edit
-              </button>
-              <button
-                type="button"
-                className="text-[var(--muted)] hover:text-[var(--red)]"
+            <span className="ml-auto flex shrink-0 gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover/comment:opacity-100">
+              <CommentAction label="Edit comment" onClick={() => setEditing(true)}>
+                <PencilIcon />
+              </CommentAction>
+              <CommentAction
+                label="Delete comment"
+                danger
                 onClick={async () => {
                   if (
                     !(await confirm({
@@ -304,37 +309,39 @@ function CommentItem({
                   onChanged();
                 }}
               >
-                Delete
-              </button>
+                <TrashIcon />
+              </CommentAction>
             </span>
           ) : null}
         </div>
-        {comment.deleted ? (
-          <div className="text-11 italic text-[var(--muted)]">Comment deleted.</div>
-        ) : editing ? (
-          <CommentComposer
-            autoFocus
-            placeholder="Edit comment"
-            submitLabel="Save"
-            initialBody={comment.body}
-            onCancel={() => setEditing(false)}
-            onSubmit={async (body) => {
-              await editChangeRequestComment(requestNumber, comment.id, { body });
-              setEditing(false);
-              onChanged();
-            }}
-          />
-        ) : (
-          // Comment text at the UI size, not chat prose, and at a readable line length however wide the panel.
-          <CollapsibleMarkdown
-            text={comment.body}
-            className="dh-markdown max-w-[var(--chat-prose-max)] !text-[length:var(--type-ui)] !leading-[1.6]"
-            fadeTo={THREAD_BACKGROUND}
-            maxHeightPx={280}
-            collapseAfterLines={18}
-            resolveImageSrc={resolveImageSrc}
-          />
-        )}
+        <div className="mt-1">
+          {comment.deleted ? (
+            <div className="text-ui italic text-[var(--muted)]">Comment deleted.</div>
+          ) : editing ? (
+            <CommentComposer
+              autoFocus
+              placeholder="Edit comment"
+              submitLabel="Save"
+              initialBody={comment.body}
+              onCancel={() => setEditing(false)}
+              onSubmit={async (body) => {
+                await editChangeRequestComment(requestNumber, comment.id, { body });
+                setEditing(false);
+                onChanged();
+              }}
+            />
+          ) : (
+            // Comment text at the UI size, not chat prose, and at a readable line length however wide the panel.
+            <CollapsibleMarkdown
+              text={comment.body}
+              className="dh-markdown dh-cr-comment max-w-[var(--chat-prose-max)] !text-[length:var(--type-ui)] !leading-[1.6]"
+              fadeTo={THREAD_BACKGROUND}
+              maxHeightPx={280}
+              collapseAfterLines={18}
+              resolveImageSrc={resolveImageSrc}
+            />
+          )}
+        </div>
         {showVersions && !comment.deleted ? (
           <CommentVersions
             // A new edit reloads the list.
@@ -346,6 +353,32 @@ function CommentItem({
         ) : null}
       </div>
     </div>
+  );
+}
+
+function CommentAction({
+  label,
+  danger = false,
+  onClick,
+  children,
+}: {
+  label: string;
+  danger?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={onClick}
+      className={`flex h-6 w-6 items-center justify-center rounded-[var(--radius-small)] text-[var(--muted)] hover:bg-[var(--hover)] ${
+        danger ? 'hover:text-[var(--red)]' : 'hover:text-[var(--fg-secondary)]'
+      }`}
+    >
+      {children}
+    </button>
   );
 }
 
@@ -383,7 +416,7 @@ function CommentVersions({
           </div>
           <CollapsibleMarkdown
             text={version.body}
-            className="dh-markdown max-w-[var(--chat-prose-max)] !text-[length:var(--type-ui)] !leading-[1.6] text-[var(--muted)]"
+            className="dh-markdown dh-cr-comment max-w-[var(--chat-prose-max)] !text-[length:var(--type-ui)] !leading-[1.6] text-[var(--muted)]"
             fadeTo={THREAD_BACKGROUND}
             maxHeightPx={200}
             collapseAfterLines={12}
@@ -422,7 +455,9 @@ export function CommentThread({
       style={{ background: THREAD_BACKGROUND }}
     >
       {/* Every thread says up front where it is, whether it is open, and which revision it was written on. */}
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5 border-b border-[var(--border-subtle)] px-3 py-1.5 text-10">
+      <div
+        className={`flex min-h-9 min-w-0 flex-wrap items-center gap-2 px-4 py-1.5 text-caption ${expanded ? 'border-b border-[var(--border-subtle)]' : ''}`}
+      >
         {showLocation && location ? (
           <button
             type="button"
@@ -434,46 +469,55 @@ export function CommentThread({
           </button>
         ) : null}
         {outdated ? (
-          <span className="rounded-full bg-[var(--yellow-subtle)] px-1.5 py-0.5 text-9 text-[var(--yellow)]">
-            Outdated · revision {thread.revision}
-          </span>
+          <ThreadChip tone="warning" title={`Written on revision ${thread.revision}; the lines have changed since`}>
+            Outdated
+          </ThreadChip>
         ) : null}
         {thread.resolved ? (
-          <span className="rounded-full bg-[var(--green-subtle)] px-1.5 py-0.5 text-9 text-[var(--green)]">
-            Resolved{thread.resolvedBy ? ` by ${authorLabel(thread.resolvedBy)}` : ''}
-          </span>
+          <ThreadChip tone="success" title={thread.resolvedBy ? `Resolved by ${authorLabel(thread.resolvedBy)}` : 'Resolved'}>
+            Resolved
+          </ThreadChip>
         ) : null}
-        {open ? (
-          <span className="rounded-full bg-[var(--info-subtle)] px-1.5 py-0.5 text-9 text-[var(--info)]">Open</span>
-        ) : null}
-        {!outdated ? <span className="text-9 text-[var(--muted-dim)]">revision {thread.revision}</span> : null}
+        {open ? <ThreadChip tone="info">Open</ThreadChip> : null}
         {!expanded && first ? (
           <button
             type="button"
             className="min-w-0 flex-1 truncate text-left text-[var(--muted)] hover:text-[var(--fg-secondary)]"
             onClick={() => setExpanded(true)}
           >
-            {authorLabel(first.author)}: {first.deleted ? 'Comment deleted.' : plainMarkdownPreview(first.body)}
-            {thread.comments.length > 1 ? ` (+${thread.comments.length - 1})` : ''}
+            <span className="font-[var(--weight-medium)] text-[var(--fg-secondary)]">{authorLabel(first.author)}</span>
+            <span className="text-[var(--muted-dim)]"> · </span>
+            {first.deleted ? 'Comment deleted.' : plainMarkdownPreview(first.body)}
           </button>
         ) : (
           <span className="flex-1" />
         )}
+        {!expanded && thread.comments.length > 1 ? (
+          <span className="shrink-0 tabular-nums text-[var(--muted-dim)]">
+            {thread.comments.length - 1} {thread.comments.length === 2 ? 'reply' : 'replies'}
+          </span>
+        ) : null}
+        <span className="shrink-0 text-[var(--muted-dim)]">revision {thread.revision}</span>
         {expanded && (thread.resolved || outdated) ? (
-          <button type="button" className="text-[var(--muted)] hover:text-[var(--fg-secondary)]" onClick={() => setExpanded(false)}>
+          <button
+            type="button"
+            className="shrink-0 rounded-[var(--radius-small)] px-1.5 py-0.5 text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg-secondary)]"
+            onClick={() => setExpanded(false)}
+          >
             Collapse
           </button>
         ) : null}
       </div>
       {expanded ? (
-        <div className="grid gap-3 px-3 py-2.5">
+        <>
           {outdated && thread.anchor.kind === 'lines' ? (
-            <pre className="m-0 max-h-40 overflow-auto rounded bg-[var(--surface-inset)] px-2 py-1.5 font-mono text-10 text-[var(--muted)]">
+            <pre className="m-0 max-h-40 overflow-auto border-b border-[var(--border-subtle)] bg-[var(--surface-inset)] px-4 py-2 font-mono text-caption text-[var(--muted)]">
               {thread.anchor.excerpt}
             </pre>
           ) : null}
-          {thread.comments.map((comment, index) =>
-            index === 0 ? (
+          {/* The chain: every comment the same way, one under the other, a rule between. */}
+          <div className="divide-y divide-[var(--border-subtle)]">
+            {thread.comments.map((comment) => (
               <CommentItem
                 key={comment.id}
                 requestNumber={thread.requestNumber}
@@ -481,51 +525,95 @@ export function CommentThread({
                 comment={comment}
                 onChanged={onChanged}
               />
-            ) : (
-              // Replies sit under the comment's text, on a line of their own, so they read as answers.
-              <div key={comment.id} className={REPLY_INDENT}>
-                <CommentItem
-                  requestNumber={thread.requestNumber}
-                  revision={thread.revision}
-                  comment={comment}
-                  onChanged={onChanged}
+            ))}
+          </div>
+          <div className="flex items-start gap-2 border-t border-[var(--border-subtle)] px-4 py-2.5">
+            {replying ? (
+              <div className="min-w-0 flex-1">
+                <CommentComposer
+                  autoFocus
+                  placeholder="Reply"
+                  submitLabel="Reply"
+                  onCancel={() => setReplying(false)}
+                  onSubmit={async (body) => {
+                    await addChangeRequestComment(thread.requestNumber, { body, replyTo: thread.threadId });
+                    setReplying(false);
+                    onChanged();
+                  }}
                 />
               </div>
-            ),
-          )}
-          {replying ? (
-            <div className={REPLY_INDENT}>
-              <CommentComposer
-                autoFocus
-                placeholder="Reply"
-                submitLabel="Reply"
-                onCancel={() => setReplying(false)}
-                onSubmit={async (body) => {
-                  await addChangeRequestComment(thread.requestNumber, { body, replyTo: thread.threadId });
-                  setReplying(false);
-                  onChanged();
-                }}
-              />
-            </div>
-          ) : (
-            <div className="ml-[2.125rem] flex gap-1">
-              <UiToolbarButton size="xsmall" onClick={() => setReplying(true)}>
-                Reply
-              </UiToolbarButton>
-              <UiToolbarButton
-                size="xsmall"
+            ) : (
+              <button
+                type="button"
+                onClick={() => setReplying(true)}
+                className="flex h-8 min-w-0 flex-1 items-center rounded-[var(--radius-medium)] border border-[var(--field-border)] bg-[var(--field-bg)] px-3 text-left text-ui text-[var(--muted-dim)] hover:border-[var(--border)] hover:text-[var(--muted)]"
+              >
+                Reply…
+              </button>
+            )}
+            {!replying ? (
+              <UiButton
+                size="small"
+                variant={thread.resolved ? 'ghost' : 'secondary'}
+                className="h-8"
+                leadingIcon={thread.resolved ? undefined : <CheckIcon />}
                 onClick={async () => {
                   await resolveChangeRequestThread(thread.requestNumber, thread.threadId, !thread.resolved);
                   onChanged();
                 }}
               >
                 {thread.resolved ? 'Reopen' : 'Resolve'}
-              </UiToolbarButton>
-            </div>
-          )}
-        </div>
+              </UiButton>
+            ) : null}
+          </div>
+        </>
       ) : null}
     </div>
+  );
+}
+
+function ThreadChip({
+  tone,
+  title,
+  children,
+}: {
+  tone: 'success' | 'warning' | 'info';
+  title?: string;
+  children: React.ReactNode;
+}) {
+  const classes = {
+    success: 'bg-[var(--green-subtle)] text-[var(--green)]',
+    warning: 'bg-[var(--yellow-subtle)] text-[var(--yellow)]',
+    info: 'bg-[var(--info-subtle)] text-[var(--info)]',
+  }[tone];
+  return (
+    <span className={`inline-flex h-5 shrink-0 items-center rounded-full px-2 text-micro font-[var(--weight-medium)] ${classes}`} title={title}>
+      {children}
+    </span>
+  );
+}
+
+function PencilIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className="h-3.5 w-3.5" aria-hidden="true">
+      <path d="M10.5 2.5 13.5 5.5 6 13H3v-3l7.5-7.5Z" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function TrashIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className="h-3.5 w-3.5" aria-hidden="true">
+      <path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className="h-3.5 w-3.5" aria-hidden="true">
+      <path d="m3.5 8.5 3 3 6-7" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
   );
 }
 

@@ -8,6 +8,7 @@ import type {
 
 import { useAppConfirmDialog } from '../../ui/AppConfirmDialog';
 import {
+  UiButton,
   UiPanel,
   UiPanelStatusStrip,
   UiTabs,
@@ -34,7 +35,7 @@ import { ChangeRequestTimeline } from './ChangeRequestTimeline';
 import { ChangeRequestGithubMirrorPanel } from './ChangeRequestGithubMirrorPanel';
 import { ChangeRequestLandPanel } from './ChangeRequestLandPanel';
 import { requestOpenChangeRequest } from './change-request-navigation';
-import { CommentComposer, CommentThread, useChangeRequestThreads } from './ChangeRequestComments';
+import { CommentComposer, CommentThread, RequestDroneContext, useChangeRequestThreads } from './ChangeRequestComments';
 import type { DiffComments, DiffCommentSide } from '../changes/DiffBlock';
 import {
   addChangeRequestComment,
@@ -398,39 +399,19 @@ export function ChangeRequestDetail({
 
   const header = (
     <div className="border-b border-[var(--border-subtle)]">
-      <div className="flex min-h-10 items-center gap-2 px-2 py-1.5">
-        <UiToolbarIconButton
-          size="xsmall"
-          label="Back to change requests"
-          title="Back to change requests"
-          icon={<BackIcon />}
-          onClick={onBack}
-        />
+      {/* Back and the actions on one line; then the title in full, and what state the request is in. */}
+      <div className="flex h-10 items-center gap-1 pl-1.5 pr-2.5">
         <button
           type="button"
           onClick={onBack}
-          className="group min-w-0 flex-1 text-left"
+          className="inline-flex h-7 min-w-0 items-center gap-1.5 rounded-[var(--radius-medium)] pl-1.5 pr-2 text-caption text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg-secondary)]"
           title="Back to change requests"
           aria-label={`Back to change requests from #${request.number}: ${request.title}`}
         >
-          <span className="flex min-w-0 items-center gap-2">
-            <RequestStateIcon state={request.status} label={request.status === 'open' ? 'Open' : request.status === 'merged' ? 'Merged' : 'Closed'} />
-            <span className="truncate text-[16px] font-[var(--weight-bold)] text-[var(--fg)] group-hover:text-[var(--accent)]">
-              {request.title ? <InlineMarkdown text={request.title} /> : 'Untitled change request'}
-            </span>
-            <span className="shrink-0 font-mono text-10 font-[var(--weight-normal)] text-[var(--muted-dim)]">
-              #{request.number}
-            </span>
-          </span>
+          <BackIcon />
+          <span className="truncate">Change requests</span>
         </button>
-        <div className="flex shrink-0 items-center gap-0.5">
-          {isOpen && (request.conflicted || request.stale) ? (
-            <span
-              className={`inline-flex h-5 items-center rounded-full border px-1.5 text-9 font-[var(--weight-semibold)] ${changeRequestStatusClasses(request)}`}
-            >
-              {changeRequestStatusLabel(request)}
-            </span>
-          ) : null}
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           <UiToolbarIconButton
             size="xsmall"
             label="GitHub mirror options"
@@ -460,7 +441,7 @@ export function ChangeRequestDetail({
                 pinnedOlderRevisionRef.current = next !== request.revision;
                 setSelectedRevisionNumber(next);
               }}
-              className="h-6 rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--surface-inset)] px-1 text-9 text-[var(--muted)] focus:border-[var(--accent-muted)] focus:outline-none"
+              className="h-7 cursor-pointer rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-transparent pl-2 pr-1 text-caption text-[var(--fg-secondary)] hover:border-[var(--border)] focus:border-[var(--accent-muted)] focus:outline-none"
             >
               {revisions.map((revision) => (
                 <option key={revision.number} value={revision.number}>
@@ -471,45 +452,80 @@ export function ChangeRequestDetail({
             </select>
           ) : null}
           {request.status === 'merged' ? (
-            <UiToolbarButton
-              size="xsmall"
-              loading={busy === 'revert'}
-              disabled={actionDisabled}
-              onClick={() => void revert()}
-            >
+            <UiButton size="small" variant="ghost" loading={busy === 'revert'} disabled={actionDisabled} onClick={() => void revert()}>
               Revert
-            </UiToolbarButton>
+            </UiButton>
           ) : null}
           {isOpen ? (
             <>
-              <UiToolbarButton
-                size="xsmall"
+              <UiButton
+                size="small"
+                variant="ghost"
+                aria-pressed={editing}
                 onClick={() => setEditing((value) => !value)}
                 disabled={actionDisabled}
               >
-                {editing ? 'Cancel' : 'Edit'}
-              </UiToolbarButton>
-              <UiToolbarButton
-                size="xsmall"
-                tone="success"
-                active={showLand}
-                disabled={actionDisabled || request.conflicted}
-                title={request.conflicted ? 'Resolve the conflicts first' : 'Merge, commit, stage or publish'}
-                onClick={() => setShowLand((value) => !value)}
-              >
-                Land
-              </UiToolbarButton>
-              <UiToolbarButton
-                size="xsmall"
-                tone="danger"
+                {editing ? 'Cancel edit' : 'Edit'}
+              </UiButton>
+              <UiButton
+                size="small"
+                variant="ghost"
+                className="hover:!text-[var(--red)]"
                 loading={busy === 'close'}
                 disabled={actionDisabled}
                 onClick={() => void close()}
               >
                 Close
-              </UiToolbarButton>
+              </UiButton>
+              <UiButton
+                size="small"
+                variant="secondary"
+                aria-pressed={showLand}
+                className={
+                  showLand
+                    ? 'border-[var(--green)] bg-[color-mix(in_srgb,var(--green-subtle)_70%,var(--green)_30%)] text-[var(--green)]'
+                    : 'border-[var(--green-border)] bg-[var(--green-subtle)] text-[var(--green)] hover:border-[var(--green)] hover:bg-[color-mix(in_srgb,var(--green-subtle)_78%,var(--green)_22%)] hover:text-[var(--green)]'
+                }
+                leadingIcon={<LandIcon />}
+                disabled={actionDisabled || request.conflicted}
+                title={request.conflicted ? 'Resolve the conflicts first' : 'Merge, commit, stage or publish'}
+                onClick={() => setShowLand((value) => !value)}
+              >
+                Land
+              </UiButton>
             </>
           ) : null}
+        </div>
+      </div>
+      <div className="px-4 pb-3">
+        <h2 className="text-[1.0625rem] font-[var(--weight-semibold)] leading-snug text-[var(--fg-strong)]">
+          {request.title ? <InlineMarkdown text={request.title} /> : 'Untitled change request'}
+          <span className="ml-2 font-[var(--weight-normal)] tabular-nums text-[var(--muted-dim)]">#{request.number}</span>
+        </h2>
+        <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 text-caption text-[var(--muted)]">
+          <StatusPill status={request.status} />
+          {isOpen && (request.conflicted || request.stale) ? (
+            <span
+              className={`inline-flex h-[22px] items-center rounded-full border px-2 text-micro font-[var(--weight-medium)] ${changeRequestStatusClasses(request)}`}
+            >
+              {changeRequestStatusLabel(request)}
+            </span>
+          ) : null}
+          <span className="flex min-w-0 items-center gap-1.5" title={changeRequestRouteLabel(request)}>
+            {request.source ? (
+              <>
+                <span className="min-w-0 truncate font-mono text-[var(--fg-secondary)]">{request.source.branch}</span>
+                <svg viewBox="0 0 16 16" fill="none" className="h-3 w-3 shrink-0 text-[var(--muted-dim)]" aria-label="into" role="img">
+                  <path d="M3 8h9m-3.5-3.5L12 8l-3.5 3.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                </svg>
+              </>
+            ) : null}
+            <span className="min-w-0 truncate font-mono text-[var(--fg-secondary)]">{request.destination.branch}</span>
+          </span>
+          <span className="text-[var(--muted-dim)]">·</span>
+          <span className="whitespace-nowrap" title={formatDetailTime(request.updatedAt)}>
+            updated {relativeChangeRequestTime(request.updatedAt)}
+          </span>
         </div>
       </div>
 
@@ -693,7 +709,7 @@ export function ChangeRequestDetail({
           value={detailTab}
           onValueChange={setDetailTab}
           size="small"
-          className="shrink-0 !border-b-0 px-2"
+          className="shrink-0 !border-b-0 px-3"
           options={[
             {
               value: 'overview',
@@ -718,20 +734,11 @@ export function ChangeRequestDetail({
           ]}
         />
         <div className="ml-auto flex h-8 shrink-0 items-center gap-1.5 pr-1.5">
-          {/* The overview's sidebar shows the branches in full. */}
-          {detailTab !== 'overview' ? (
-            <span
-              className="max-w-80 truncate px-1 font-mono text-9 text-[var(--muted-dim)]"
-              title={changeRequestRouteLabel(request)}
-            >
-              {changeRequestRouteLabel(request)}
-            </span>
-          ) : null}
           {controls}
         </div>
       </div>
     ),
-    [changes?.counts.changed, detailTab, request, request.commentCount, request.lineStats?.files, request.number],
+    [changes?.counts.changed, detailTab, request.commentCount, request.lineStats?.files, request.number],
   );
 
   // One object per file until threads or drafts change, so diffs don't re-render for nothing.
@@ -752,16 +759,14 @@ export function ChangeRequestDetail({
       const draft = commentDraft?.path === path ? commentDraft : null;
       const built: DiffComments = {
         header: (
-          <div className="grid gap-2 border-b border-[var(--border-subtle)] px-3 py-2 text-10">
+          <div className="grid gap-2 border-b border-[var(--border-subtle)] px-3 py-1.5 text-caption">
             <div className="flex items-center gap-2 text-[var(--muted)]">
-              <span>
-                {current.length === 0
-                  ? 'No comments on this file.'
-                  : `${current.length} ${current.length === 1 ? 'thread' : 'threads'} on this file`}
-              </span>
+              {current.length > 0 ? (
+                <span>{`${current.length} ${current.length === 1 ? 'thread' : 'threads'} on this file`}</span>
+              ) : null}
               <button
                 type="button"
-                className="ml-auto text-[var(--link)] hover:text-[var(--link-hover)]"
+                className="ml-auto text-[var(--muted)] hover:text-[var(--link-hover)]"
                 onClick={() => setFileCommentPath(path)}
               >
                 Comment on file
@@ -921,16 +926,19 @@ export function ChangeRequestDetail({
       aria-labelledby={`change-request-${request.number}-files-tab`}
       className="h-full w-full"
     >
-      <DroneChangesDock
-        droneId={droneId}
-        repoAttached={repoAttached}
-        repoPath={repoPath}
-        fixedContextMode="pull-request"
-        reviewOverride={reviewOverride}
-        disabled={disabled}
-        onRevealFileInFiles={onRevealFileInFiles}
-        onOpenFileInEditor={onOpenFileInEditor}
-      />
+      {/* Line comments in the diffs name the request's own chats without its drone, as the conversation does. */}
+      <RequestDroneContext.Provider value={request.droneName}>
+        <DroneChangesDock
+          droneId={droneId}
+          repoAttached={repoAttached}
+          repoPath={repoPath}
+          fixedContextMode="pull-request"
+          reviewOverride={reviewOverride}
+          disabled={disabled}
+          onRevealFileInFiles={onRevealFileInFiles}
+          onOpenFileInEditor={onOpenFileInEditor}
+        />
+      </RequestDroneContext.Provider>
     </div>
   );
 }
@@ -1194,6 +1202,33 @@ function DestinationBranchPicker({
         </span>
       ) : null}
     </div>
+  );
+}
+
+function StatusPill({ status }: { status: ChangeRequestView['status'] }) {
+  const label = status === 'open' ? 'Open' : status === 'merged' ? 'Merged' : 'Closed';
+  const tone =
+    status === 'open'
+      ? 'bg-[var(--green-subtle)] text-[var(--green)]'
+      : status === 'merged'
+        ? 'bg-[var(--accent-subtle)] text-[var(--accent)]'
+        : 'bg-[var(--red-subtle)] text-[var(--red)]';
+  return (
+    <span className={`inline-flex h-[22px] shrink-0 items-center gap-1 rounded-full pl-1.5 pr-2 text-micro font-[var(--weight-semibold)] ${tone}`}>
+      <RequestStateIcon state={status} label={label} />
+      {label}
+    </span>
+  );
+}
+
+function LandIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className="h-3.5 w-3.5" aria-hidden="true">
+      <circle cx="4" cy="3" r="1.5" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="4" cy="13" r="1.5" stroke="currentColor" strokeWidth="1.4" />
+      <circle cx="12" cy="13" r="1.5" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M4 4.5v7M7 3h1a4 4 0 0 1 4 4v4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
   );
 }
 

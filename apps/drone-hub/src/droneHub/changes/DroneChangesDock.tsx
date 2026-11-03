@@ -967,6 +967,19 @@ const LiveDroneChangesDock = React.memo(function LiveDroneChangesDock({
     return sortRepoChangeEntries(toWorkingEntriesFromPull(activePullRequestChanges?.entries ?? []));
   }, [activePullRequestChanges?.entries]);
 
+  // Per-file line counts of a pull or change request, for its file rows.
+  const pullLineCountsByPath = React.useMemo(() => {
+    const source: ReadonlyArray<{ path: string; additions?: number; deletions?: number }> =
+      (dataMode === 'pull-request' ? activePullRequestChanges?.entries : pullChanges?.entries) ?? [];
+    const counts = new Map<string, { additions: number; deletions: number }>();
+    for (const entry of source) {
+      if (typeof entry.additions === 'number' && typeof entry.deletions === 'number') {
+        counts.set(entry.path, { additions: entry.additions, deletions: entry.deletions });
+      }
+    }
+    return counts;
+  }, [activePullRequestChanges?.entries, dataMode, pullChanges?.entries]);
+
   const allEntries =
     dataMode === 'working-tree'
       ? workingTreeEntries
@@ -3550,7 +3563,8 @@ const LiveDroneChangesDock = React.memo(function LiveDroneChangesDock({
               </div>
             </>
           ) : (
-            <div className="px-2 py-2 flex flex-col gap-2">
+            // One list, a row per file: the row opens its diff under it.
+            <div className="m-2 overflow-hidden rounded-[var(--radius-large)] border border-[var(--border-subtle)]">
               {entries.map((entry) => {
                 const open = expandedPullFiles[entry.path] === true;
                 const key =
@@ -3558,55 +3572,80 @@ const LiveDroneChangesDock = React.memo(function LiveDroneChangesDock({
                     ? reviewDiffStateKey(entry.path, activePullRequestChanges?.pullRequest.number ?? pullRequestNumber)
                     : pullPreviewDiffStateKey(entry.path, pullChanges?.baseSha, pullChanges?.headSha);
                 const state = diffByKey[key];
+                const slash = entry.path.lastIndexOf('/');
+                const directory = slash >= 0 ? entry.path.slice(0, slash + 1) : '';
+                const lineCounts = pullLineCountsByPath.get(entry.path);
+                const openThreads = dataMode === 'pull-request' ? (reviewOverride?.openThreadCount?.(entry.path) ?? 0) : 0;
+                const toggle = () => {
+                  setExpandedPullFiles((prev) => ({ ...prev, [entry.path]: !open }));
+                  if (!open) {
+                    if (reviewOverride) {
+                      void loadExternalReviewDiff(entry.path);
+                    } else if (dataMode === 'pull-preview') {
+                      void loadRangeDiff({
+                        filePath: entry.path,
+                        baseSha: pullChanges?.baseSha,
+                        headSha: pullChanges?.headSha,
+                        stateKey: key,
+                      });
+                    }
+                  }
+                };
                 return (
                   <section
                     key={`${dataMode === 'pull-request' ? 'pr' : 'apply'}:${entry.path}`}
-                    className="group/file rounded border border-[var(--border-subtle)] bg-[var(--surface-softest)] overflow-hidden"
+                    className="group/file border-b border-[var(--border-subtle)] last:border-b-0"
                   >
-                    <div className="px-2.5 py-1.5 border-b border-[var(--border-subtle)] bg-[var(--panel-raised)]/70 flex items-center gap-2">
-                      <span
-                        className={`inline-flex items-center justify-center min-w-[32px] h-5 rounded border px-1.5 text-9 font-[var(--weight-semibold)] ${badgeTone(entry)}`}
-                        title={statusBadgeTitle(entry, dataMode)}
+                    <div
+                      className={`flex h-9 items-center gap-2 pr-2 transition-colors hover:bg-[color-mix(in_srgb,var(--fg)_3%,transparent)] ${
+                        open ? 'sticky top-0 z-[1] border-b border-[var(--border-subtle)] bg-[var(--panel-raised)]' : ''
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={toggle}
+                        aria-expanded={open}
+                        className="flex h-full min-w-0 flex-1 items-center gap-2 pl-2.5 text-left"
+                        title={`${open ? 'Hide' : 'Show'} the diff of ${entry.path}`}
                       >
-                        {changesEntryStatusLabel(entry)}
-                      </span>
-                      <span className="text-11 text-[var(--fg-secondary)] font-mono truncate flex-1" title={entry.path}>
-                        {fileNameForChangesPath(entry.path)}
-                      </span>
-                      {dataMode === 'pull-request' && (reviewOverride?.openThreadCount?.(entry.path) ?? 0) > 0 ? (
+                        <svg
+                          viewBox="0 0 16 16"
+                          fill="none"
+                          className={`h-3 w-3 shrink-0 text-[var(--muted-dim)] transition-transform ${open ? 'rotate-90' : ''}`}
+                          aria-hidden="true"
+                        >
+                          <path d="m6 4 4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+                        </svg>
                         <span
-                          className="shrink-0 rounded-full bg-[var(--accent-subtle)] px-1.5 py-0.5 text-9 text-[var(--accent)]"
+                          className={`w-3 shrink-0 text-center font-mono text-caption font-[var(--weight-semibold)] ${changesEntryStatusTextClass(entry)}`}
+                          title={`${changesEntryStatusLabel(entry)} · ${statusBadgeTitle(entry, dataMode)}`}
+                        >
+                          {changesEntryStatusShortLabel(entry)}
+                        </span>
+                        <span className="flex min-w-0 flex-1 items-baseline font-mono text-caption">
+                          {directory ? (
+                            <span className="min-w-0 shrink truncate text-[var(--muted-dim)]" dir="rtl">
+                              <bdi>{directory}</bdi>
+                            </span>
+                          ) : null}
+                          <span className="shrink-0 truncate text-[var(--fg-secondary)]">{fileNameForChangesPath(entry.path)}</span>
+                        </span>
+                      </button>
+                      {openThreads > 0 ? (
+                        <span
+                          className="inline-flex h-5 shrink-0 items-center rounded-full bg-[var(--info-subtle)] px-2 text-micro font-[var(--weight-medium)] text-[var(--info)]"
                           title="Unresolved comment threads on this file"
                         >
-                          {reviewOverride!.openThreadCount!(entry.path)} open
+                          {openThreads} open
                         </span>
                       ) : null}
                       {renderFileQuickActions(entry)}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setExpandedPullFiles((prev) => {
-                            const next = { ...prev, [entry.path]: !open };
-                            return next;
-                          });
-                          if (!open) {
-                            if (reviewOverride) {
-                              void loadExternalReviewDiff(entry.path);
-                            } else if (dataMode === 'pull-preview') {
-                              void loadRangeDiff({
-                                filePath: entry.path,
-                                baseSha: pullChanges?.baseSha,
-                                headSha: pullChanges?.headSha,
-                                stateKey: key,
-                              });
-                            }
-                          }
-                        }}
-                        className="h-6 px-2 rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--surface-softest)] text-9 font-[var(--weight-semibold)] text-[var(--muted)] hover:text-[var(--fg-secondary)] hover:bg-[var(--hover)]"
-                        title={open ? 'Hide diff' : 'Show diff'}
-                      >
-                        {open ? 'Hide' : 'Show'}
-                      </button>
+                      {lineCounts ? (
+                        <span className="shrink-0 whitespace-nowrap font-mono text-micro tabular-nums">
+                          <span className="text-[var(--green)]">+{lineCounts.additions}</span>
+                          <span className="ml-1.5 text-[var(--red)]">−{lineCounts.deletions}</span>
+                        </span>
+                      ) : null}
                     </div>
                     {open ? (
                       <DiffBlock

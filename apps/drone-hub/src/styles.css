@@ -4443,3 +4443,37 @@ select:disabled optgroup {
 .dh-canvas-composer .dh-chat-composer-row--collapsed [data-chat-composer-collapsed-controls="true"] button {
   height: 1.625rem;
 }
+
+/* Request list rows: the facts under a title, separated by quiet dots. */
+.dh-request-row-meta > * + *::before {
+  content: '·';
+  margin: 0 .5rem;
+  color: var(--muted-dim);
+}
+
+/* Change request comments: headings a step above the text, not page titles; inline code without a frame. */
+.dh-cr-comment h1,
+.dh-cr-comment h2,
+.dh-cr-comment h3,
+.dh-cr-comment h4 {
+  margin: .9em 0 .3em;
+  font-family: var(--ui);
+  font-weight: 600;
+  color: var(--fg-strong);
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+.dh-cr-comment h1 { font-size: 1.1em; }
+.dh-cr-comment h2 { font-size: 1.05em; }
+.dh-cr-comment h3,
+.dh-cr-comment h4 { font-size: 1em; }
+.dh-cr-comment > :first-child,
+.dh-cr-comment > * > :first-child { margin-top: 0; }
+.dh-cr-comment p { margin: .35em 0; }
+.dh-cr-comment p + p { margin-top: .7em; }
+.dh-cr-comment :not(pre) > code {
+  font-size: .9em;
+  padding: .05em .35em;
+  border-color: transparent;
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+}

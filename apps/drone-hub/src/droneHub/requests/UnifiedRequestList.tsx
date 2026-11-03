@@ -189,12 +189,12 @@ export function UnifiedRequestList({
             }}
             title={`Open #${item.number}: ${item.title}`}
             className={cn(
-              'group flex cursor-pointer items-start gap-2.5 border-b border-[var(--border-subtle)] px-3 py-2.5 transition-colors hover:bg-[var(--hover)] focus-visible:bg-[var(--hover)] focus-visible:outline-none',
+              'group flex cursor-pointer items-start gap-3 border-b border-[var(--border-subtle)] px-4 py-3 transition-colors hover:bg-[color-mix(in_srgb,var(--fg)_3%,transparent)] focus-visible:bg-[color-mix(in_srgb,var(--fg)_3%,transparent)] focus-visible:outline-none',
               selectedNumbers.has(item.number) && 'bg-[var(--accent-subtle)] hover:bg-[var(--accent-subtle)]',
             )}
           >
             {/* One slot: the state icon, which the checkbox takes over on hover or while selecting. */}
-            <span onClick={(event) => event.stopPropagation()} className="relative mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
+            <span onClick={(event) => event.stopPropagation()} className="relative mt-px flex h-5 w-4 shrink-0 items-center justify-center">
               {showStateIcons && !selecting ? (
                 <span className="flex transition-opacity group-hover:opacity-0 group-focus-within:opacity-0">
                   <RequestStateIcon state={item.state} label={item.stateLabel ?? requestStateLabel(item.state)} />
@@ -215,48 +215,50 @@ export function UnifiedRequestList({
               </span>
             </span>
             <div className="min-w-0 flex-1">
-              <div className="flex min-w-0 items-baseline gap-2">
-                <span className="min-w-0 truncate text-[14px] font-[var(--weight-semibold)] leading-snug text-[var(--fg)]">
+              {/* The title, and how recent, on top; the rest says where it goes and what it holds. */}
+              <div className="flex min-w-0 items-baseline gap-3">
+                <span className="line-clamp-2 min-w-0 flex-1 text-ui font-[var(--weight-semibold)] leading-snug text-[var(--fg-strong)]">
                   <InlineMarkdown text={item.title} />
+                  <span className="ml-1.5 whitespace-nowrap font-[var(--weight-normal)] tabular-nums text-[var(--muted-dim)]">#{item.number}</span>
                 </span>
-                <span className="shrink-0 font-mono text-10 tabular-nums text-[var(--muted-dim)]">#{item.number}</span>
-              </div>
-              {/* Everything about the request on one line under its title: who, where, how big, how recent. */}
-              <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-10 text-[var(--muted)]">
-                {item.stateLabel && item.stateLabel !== requestStateLabel(item.state) ? (
-                  <span className={requestStateTextClass(item.state)}>{item.stateLabel}</span>
-                ) : null}
-                {item.metadata}
-                {item.lineStats ? <RequestLineStats stats={item.lineStats} /> : null}
                 {item.updatedAt ? (
                   <time
                     dateTime={item.updatedAt}
                     title={`Updated ${exactRequestTime(item.updatedAt)}`}
-                    className="whitespace-nowrap tabular-nums text-[var(--muted-dim)]"
+                    className="shrink-0 whitespace-nowrap text-caption tabular-nums text-[var(--muted-dim)]"
                   >
                     {relativeRequestTime(item.updatedAt)}
                   </time>
                 ) : null}
               </div>
-            </div>
-            {item.signals || item.externalHref ? (
-              <div className="flex min-h-5 max-w-[45%] shrink-0 flex-wrap items-center justify-end gap-1.5">
-                {item.signals}
-                {item.externalHref ? (
-                  <a
-                    href={item.externalHref}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={(event) => event.stopPropagation()}
-                    className="flex h-5 w-5 items-center justify-center rounded-[var(--radius-medium)] text-[var(--muted-dim)] opacity-60 transition-[background-color,color,opacity] hover:bg-[var(--surface-strong)] hover:text-[var(--fg)] hover:opacity-100 focus-visible:opacity-100"
-                    aria-label={`Open request #${item.number} externally`}
-                    title="Open externally"
-                  >
-                    <ExternalLinkIcon />
-                  </a>
+              <div className="mt-1 flex min-w-0 items-center gap-3">
+                <div className="dh-request-row-meta flex min-w-0 flex-1 flex-wrap items-center gap-y-1 text-caption text-[var(--muted)]">
+                  {item.stateLabel && item.stateLabel !== requestStateLabel(item.state) ? (
+                    <span className={requestStateTextClass(item.state)}>{item.stateLabel}</span>
+                  ) : null}
+                  {item.metadata}
+                  {item.lineStats ? <RequestLineStats stats={item.lineStats} /> : null}
+                </div>
+                {item.signals || item.externalHref ? (
+                  <div className="flex min-h-5 max-w-[50%] shrink-0 flex-wrap items-center justify-end gap-1.5">
+                    {item.signals}
+                    {item.externalHref ? (
+                      <a
+                        href={item.externalHref}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(event) => event.stopPropagation()}
+                        className="flex h-5 w-5 items-center justify-center rounded-[var(--radius-medium)] text-[var(--muted-dim)] opacity-60 transition-[background-color,color,opacity] hover:bg-[var(--surface-strong)] hover:text-[var(--fg)] hover:opacity-100 focus-visible:opacity-100"
+                        aria-label={`Open request #${item.number} externally`}
+                        title="Open externally"
+                      >
+                        <ExternalLinkIcon />
+                      </a>
+                    ) : null}
+                  </div>
                 ) : null}
               </div>
-            ) : null}
+            </div>
           </div>
         ))}
         {items.length === 0 ? (
@@ -332,13 +334,13 @@ function RequestLineStats({
   const netLabel = agentRunNetLineChangeLabel(additions - deletions);
   return (
     <span
-      className="inline-flex items-center gap-1.5 whitespace-nowrap font-mono tabular-nums"
+      className="whitespace-nowrap tabular-nums"
       aria-label={`${files} files changed, ${additions} additions, ${modifications} modifications, ${deletions} deletions, ${netLabel} net lines`}
       title={`~${modifications} modified · ${netLabel} net`}
     >
       <span className="text-[var(--muted-dim)]">{files} {files === 1 ? 'file' : 'files'}</span>
-      <span className="text-[var(--green)]">+{additions}</span>
-      <span className="text-[var(--red)]">−{deletions}</span>
+      <span className="ml-1.5 text-[var(--green)]">+{additions}</span>
+      <span className="ml-1.5 text-[var(--red)]">−{deletions}</span>
     </span>
   );
 }

@@ -10,7 +10,7 @@ import type {
 } from '@drone/hub-model/change-requests';
 
 import { requestOpenDroneChat } from '../app/open-drone-chat-request';
-import { AgentColorsProvider, CommentAuthor, CommentComposer, CommentThread } from './ChangeRequestComments';
+import { AgentColorsProvider, CommentAuthor, CommentComposer, CommentThread, RequestDroneContext } from './ChangeRequestComments';
 import { addChangeRequestComment, loadChangeRequestActivity } from './change-request-api';
 import { listChangeRequestAgentRuns } from './change-request-agents-api';
 import {
@@ -22,10 +22,10 @@ import {
 
 type TimelineEntry =
   | { kind: 'opened'; at: string }
-  | { kind: 'revision'; at: string; revision: ChangeRequestRevisionView }
+  | { kind: 'revision'; at: string; revision: ChangeRequestRevisionView; descriptionEdits?: number }
   | { kind: 'thread'; at: string; thread: ChangeRequestThreadView }
   | { kind: 'landing'; at: string; landing: ChangeRequestLanding }
-  | { kind: 'activity'; at: string; activity: ChangeRequestActivity }
+  | { kind: 'activity'; at: string; activity: ChangeRequestActivity; times?: number }
   | { kind: 'agents'; at: string; runs: ChangeRequestAgentRun[] };
 
 /**
@@ -76,7 +76,8 @@ export function ChangeRequestTimeline({
     ...agentRuns.map((run) => ({ kind: 'agents' as const, at: run.createdAt, runs: [run] })),
   ]
     .sort((left, right) => left.at.localeCompare(right.at))
-    .reduce<TimelineEntry[]>(foldAgentStarts, []);
+    .reduce<TimelineEntry[]>(foldAgentStarts, [])
+    .reduce<TimelineEntry[]>(foldDescriptionEdits, []);
 
   // Agents get their colours in the order they first comment.
   const commentAuthors = entries.flatMap((entry) =>
@@ -84,6 +85,7 @@ export function ChangeRequestTimeline({
   );
 
   return (
+    <RequestDroneContext.Provider value={request.droneName}>
     <AgentColorsProvider authors={commentAuthors}>
       <div
         id={`change-request-${request.number}-conversation-panel`}
@@ -91,13 +93,14 @@ export function ChangeRequestTimeline({
         aria-labelledby={`change-request-${request.number}-conversation-tab`}
         className="min-h-0 flex-1 overflow-auto"
       >
-        <div className="mx-auto grid max-w-4xl gap-3 px-4 py-4 text-11">
+        <div className="grid max-w-4xl gap-3 py-4 pl-1 pr-4 text-11">
           {/* The rail: events and comment cards hang off one line, from opening to the latest. */}
-          <ol className="relative grid gap-3 before:absolute before:inset-y-0 before:left-6 before:w-px before:bg-[var(--border-subtle)] before:content-['']">
+          <ol className="relative grid grid-cols-[minmax(0,1fr)] gap-3.5 before:absolute before:inset-y-3 before:left-[1.4375rem] before:w-px before:bg-[var(--border-subtle)] before:content-['']">
             {entries.map((entry) => (
-              <li key={entryKey(entry)} className="relative">{renderEntry(entry, request, onThreadsChanged, onOpenFiles)}</li>
+              <li key={entryKey(entry)} className="relative min-w-0">{renderEntry(entry, request, onThreadsChanged, onOpenFiles)}</li>
             ))}
           </ol>
+          <div className="pl-12">
           <CommentComposer
             placeholder="Comment on this change request"
             onSubmit={async (body) => {
@@ -105,9 +108,11 @@ export function ChangeRequestTimeline({
               onThreadsChanged();
             }}
           />
+          </div>
         </div>
       </div>
     </AgentColorsProvider>
+    </RequestDroneContext.Provider>
   );
 }
 
@@ -137,6 +142,33 @@ function foldAgentStarts(entries: TimelineEntry[], entry: TimelineEntry): Timeli
   return [...entries, entry];
 }
 
+const sameActor = (left: ChangeRequestActor | null | undefined, right: ChangeRequestActor | null | undefined) =>
+  Boolean(left && right && left.kind === right.kind && (left.id ?? left.label) === (right.id ?? right.label));
+
+const onlyDescription = (activity: ChangeRequestActivity) =>
+  activity.kind === 'edited' &&
+  activity.changes.description === true &&
+  !activity.changes.title &&
+  !activity.changes.destination &&
+  activity.changes.followSource === undefined;
+
+/**
+ * An author who pushes a revision and then rewrites the description reads as one step ("pushed
+ * revision 3 and edited the description"); description edits in a row by one author fold into
+ * one line with a count.
+ */
+function foldDescriptionEdits(entries: TimelineEntry[], entry: TimelineEntry): TimelineEntry[] {
+  const previous = entries[entries.length - 1];
+  if (entry.kind !== 'activity' || !onlyDescription(entry.activity) || !previous) return [...entries, entry];
+  if (previous.kind === 'revision' && sameActor(previous.revision.createdBy, entry.activity.actor)) {
+    return [...entries.slice(0, -1), { ...previous, descriptionEdits: (previous.descriptionEdits ?? 0) + 1 }];
+  }
+  if (previous.kind === 'activity' && onlyDescription(previous.activity) && sameActor(previous.activity.actor, entry.activity.actor)) {
+    return [...entries.slice(0, -1), { ...entry, times: (previous.times ?? 1) + 1 }];
+  }
+  return [...entries, entry];
+}
+
 function renderEntry(
   entry: TimelineEntry,
   request: ChangeRequestView,
@@ -145,7 +177,22 @@ function renderEntry(
 ): React.ReactNode {
   switch (entry.kind) {
     case 'thread':
-      return <CommentThread thread={entry.thread} showLocation onChanged={onThreadsChanged} onOpenLocation={onOpenFiles} />;
+      return (
+        // On the rail like every other entry: a bubble in the thread's state, the card beside it.
+        <div className="flex min-w-0 gap-3 pl-3">
+          <span
+            className={`mt-2 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--panel)] ${
+              entry.thread.resolved ? 'text-[var(--green)]' : entry.thread.position.status === 'outdated' ? 'text-[var(--yellow)]' : 'text-[var(--info)]'
+            }`}
+            aria-hidden="true"
+          >
+            <CommentIcon />
+          </span>
+          <div className="min-w-0 flex-1">
+            <CommentThread thread={entry.thread} showLocation onChanged={onThreadsChanged} onOpenLocation={onOpenFiles} />
+          </div>
+        </div>
+      );
     case 'opened':
       return (
         <TimelineEvent icon={<OpenedIcon />} actor={request.createdBy} at={entry.at}>
@@ -153,11 +200,11 @@ function renderEntry(
         </TimelineEvent>
       );
     case 'revision':
-      return <RevisionEvent revision={entry.revision} />;
+      return <RevisionEvent revision={entry.revision} descriptionEdits={entry.descriptionEdits ?? 0} />;
     case 'landing':
       return <LandingEvent landing={entry.landing} repoRoot={request.repoRoot} />;
     case 'activity':
-      return <ActivityEvent activity={entry.activity} />;
+      return <ActivityEvent activity={entry.activity} times={entry.times ?? 1} />;
     case 'agents':
       return <AgentsEvent runs={entry.runs} />;
   }
@@ -181,17 +228,17 @@ function TimelineEvent({
 }) {
   const color = { muted: 'var(--muted)', success: 'var(--green)', danger: 'var(--red)', accent: 'var(--accent)' }[tone];
   return (
-    <div className="flex min-w-0 gap-2.5 px-3">
+    <div className="flex min-w-0 gap-3 px-3">
       <span
-        className="mt-px flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[color-mix(in_srgb,var(--fg)_6%,var(--bg))]"
+        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-[var(--border-subtle)] bg-[var(--panel)]"
         style={{ color }}
         aria-hidden="true"
       >
         {icon}
       </span>
-      <div className="min-w-0 flex-1 pt-1">
+      <div className="min-w-0 flex-1 pt-[3px]">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5 text-[var(--muted)]">
-          {actor ? <CommentAuthor author={actor} /> : null}
+          {actor ? <CommentAuthor author={actor} badge={false} /> : null}
           <span className="min-w-0">{children}</span>
           <span className="text-[var(--muted-dim)]" title={at}>
             {relativeChangeRequestTime(at)}
@@ -203,7 +250,7 @@ function TimelineEvent({
   );
 }
 
-function RevisionEvent({ revision }: { revision: ChangeRequestRevisionView }) {
+function RevisionEvent({ revision, descriptionEdits }: { revision: ChangeRequestRevisionView; descriptionEdits: number }) {
   const [open, setOpen] = React.useState(false);
   const why = revisionOriginLabel(revision.origin);
   const commits = revision.commits.length;
@@ -221,9 +268,12 @@ function RevisionEvent({ revision }: { revision: ChangeRequestRevisionView }) {
               type="button"
               aria-expanded={open}
               onClick={() => setOpen((value) => !value)}
-              className="text-[var(--muted)] hover:text-[var(--fg-secondary)]"
+              className="inline-flex items-center gap-1 text-caption text-[var(--muted-dim)] hover:text-[var(--fg-secondary)]"
             >
-              {open ? 'Hide' : 'Show'} {commits} {commits === 1 ? 'commit' : 'commits'}
+              <svg viewBox="0 0 16 16" fill="none" className={`h-3 w-3 transition-transform ${open ? 'rotate-90' : ''}`} aria-hidden="true">
+                <path d="m6 4 4 4-4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              {commits} {commits === 1 ? 'commit' : 'commits'}
             </button>
           ) : null}
           {open ? (
@@ -243,6 +293,9 @@ function RevisionEvent({ revision }: { revision: ChangeRequestRevisionView }) {
       }
     >
       pushed <span className="font-[var(--weight-medium)] text-[var(--fg-secondary)]">revision {revision.number}</span>
+      {descriptionEdits > 0 ? (
+        <> and edited the description{descriptionEdits > 1 ? ` ${descriptionEdits} times` : ''}</>
+      ) : null}
     </TimelineEvent>
   );
 }
@@ -270,7 +323,7 @@ function LandingEvent({ landing, repoRoot }: { landing: ChangeRequestLanding; re
   );
 }
 
-function ActivityEvent({ activity }: { activity: ChangeRequestActivity }) {
+function ActivityEvent({ activity, times }: { activity: ChangeRequestActivity; times: number }) {
   if (activity.kind === 'closed') {
     return (
       <TimelineEvent icon={<ClosedIcon />} actor={activity.actor} at={activity.createdAt} tone="danger">
@@ -295,7 +348,7 @@ function ActivityEvent({ activity }: { activity: ChangeRequestActivity }) {
       </span>,
     );
   }
-  if (description) parts.push(<span key="description">edited the description</span>);
+  if (description) parts.push(<span key="description">edited the description{times > 1 ? ` ${times} times` : ''}</span>);
   if (destination) {
     parts.push(
       <span key="destination">
@@ -404,6 +457,19 @@ function EditIcon() {
   return (
     <svg viewBox="0 0 16 16" fill="none" className={ICON}>
       <path d="M10.5 2.5 13.5 5.5 6 13H3v-3l7.5-7.5Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function CommentIcon() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" className={ICON}>
+      <path
+        d="M3 3.5h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H8l-3 2.5v-2.5H3a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
     </svg>
   );
 }
