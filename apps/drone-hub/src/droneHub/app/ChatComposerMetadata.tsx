@@ -1,6 +1,7 @@
 import React from 'react';
 
 import { TopicChip } from '../topics/TopicChip';
+import { ChatRelated } from '../topics/ChatRelated';
 import { requestJson } from '../http';
 import { useDropdownDismiss } from '../../ui/dropdown';
 import { ChatBackgroundTaskIndicator, useChatBackgroundTasks } from './ChatBackgroundTaskIndicator';
@@ -252,6 +253,7 @@ export function DroneChatComposerMetadata({
           </div>
         ) : null}
         <TopicChip chatId={chatId} />
+        <ChatRelated chatId={chatId} />
         <ChatBackgroundTaskIndicator
           droneId={String(droneId ?? '').trim()}
           chatName={String(chatName ?? '').trim()}

@@ -8,6 +8,7 @@ import { TopicGrants } from './topic-grants';
 import { droneRootPath } from '../../host/paths';
 import { isFullTopic } from '@drone/hub-model';
 import { archiveTopic } from './topic-archive';
+import { chatRelated, readCreationLinks } from './topic-related';
 import {
   TopicService,
   workspaceIdOfTarget,
@@ -161,6 +162,22 @@ export function setUpTopics(input: {
     service,
     views,
     resolveChat: (chatId) => input.resolveChats([chatId]).get(chatId) ?? null,
+    related: (chatId) => chatRelated({
+      chatId,
+      service,
+      channels,
+      channelsForChat: input.channels
+        ? (id) => input.channels!.channelsForChat(id)
+          .filter((entry: any) => entry.kind !== 'direct')
+          .map((entry: any) => ({ id: String(entry.id), name: String(entry.name), subscription: String(entry.subscription ?? '') }))
+        : undefined,
+      workspaces: workspacePort,
+      access,
+      resolveChats: input.resolveChats,
+      changeRequests: input.changeRequests,
+      memberBranches: input.memberBranches,
+      creationLinks: readCreationLinks,
+    }),
   });
   return service;
 }

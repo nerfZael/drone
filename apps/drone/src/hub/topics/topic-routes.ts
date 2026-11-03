@@ -11,7 +11,12 @@ import type { TopicOwnedKind } from '@drone/hub-model';
  */
 export function registerTopicRoutes(
   router: HubRouter,
-  deps: { service: TopicService; views: TopicViews; resolveChat: (chatId: string) => TopicChatLocation | null },
+  deps: {
+    service: TopicService;
+    views: TopicViews;
+    resolveChat: (chatId: string) => TopicChatLocation | null;
+    related?: (chatId: string) => Promise<unknown>;
+  },
 ): void {
   const { service, views } = deps;
   const handle =
@@ -80,6 +85,10 @@ export function registerTopicRoutes(
     await service.setHome(String(body?.chatId ?? ''), body?.topicId ? String(body.topicId) : null);
   }));
 
+  router.get('/api/topics/related/:chatId', handle(async ({ params }) => {
+    if (!deps.related) throw new TopicError(503, 'Related links are not available here.');
+    return { related: await deps.related(decodeURIComponent(params.chatId!)) };
+  }));
   router.get('/api/topics/archive', handle(async () => ({ topics: await listArchivedTopics() })));
 
   router.get('/api/topics/:id', handle(async ({ params }) => ({ detail: await views.detail(params.id!) })));

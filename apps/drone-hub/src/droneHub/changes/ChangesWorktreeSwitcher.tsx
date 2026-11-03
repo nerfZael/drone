@@ -1,4 +1,7 @@
 import React from 'react';
+import { useTopicsContext } from '../topics/TopicsContext';
+import { useTopicsEnabled } from '../topics/topics-api';
+import { subscribeCanvasTopics, useCanvasTopicsStore } from '../canvas/canvas-topics-store';
 import { Popover } from 'radix-ui';
 import {
   setChangesWorktreeMode,
@@ -90,6 +93,36 @@ export function ChangesWorktreeSwitcher({
       : source === 'pinned'
         ? `Showing ${shown?.path ?? label}, picked by hand. Click to pick another worktree.`
         : `Showing the main checkout${main ? ` (${main.path})` : ''}. Click to pick a worktree.`;
+  // Worktrees of a Topic's branches come first, under the Topic: the ones its member chats are in, and ones added to it.
+  const { droneById } = useTopicsContext();
+  const topicsEnabled = useTopicsEnabled();
+  React.useEffect(() => (topicsEnabled ? subscribeCanvasTopics() : undefined), [topicsEnabled]);
+  const canvasTopics = useCanvasTopicsStore((state) => state.topics);
+  const sections = React.useMemo(() => {
+    if (!topicsEnabled) return [{ key: 'all', title: '', worktrees }];
+    const placed = new Set<string>();
+    const out: Array<{ key: string; title: string; worktrees: RepoWorktree[] }> = [];
+    for (const topic of canvasTopics) {
+      if (topic.trashedAt) continue;
+      const paths = new Set<string>();
+      for (const item of topic.items) {
+        if (item.kind === 'worktree' && item.droneId === droneId) paths.add(item.path);
+        if (item.kind === 'chat' && item.chatId) {
+          for (const drone of Object.values(droneById)) {
+            const name = Object.entries(drone.chatIds ?? {}).find(([, id]) => id === item.chatId)?.[0];
+            const worktreePath = name ? drone.chatWorktrees?.[name]?.path : undefined;
+            if (worktreePath) paths.add(worktreePath);
+          }
+        }
+      }
+      const mine = worktrees.filter((worktree) => !worktree.main && paths.has(worktree.path));
+      if (mine.length === 0) continue;
+      for (const worktree of mine) placed.add(worktree.path);
+      out.push({ key: `topic:${topic.id}`, title: topic.name, worktrees: mine });
+    }
+    if (out.length === 0) return [{ key: 'all', title: '', worktrees }];
+    return [...out, { key: 'rest', title: 'Other worktrees', worktrees: worktrees.filter((worktree) => !placed.has(worktree.path)) }];
+  }, [canvasTopics, droneById, droneId, topicsEnabled, worktrees]);
   const choose = (worktree: RepoWorktree) => {
     setPinnedChangesWorktree(droneId, worktree.path);
     setOpen(false);
@@ -131,7 +164,12 @@ export function ChangesWorktreeSwitcher({
             className="z-50 flex max-h-[min(60vh,var(--radix-popover-content-available-height))] w-[min(22rem,calc(100vw-1.25rem))] flex-col overflow-hidden rounded-[var(--radius-large)] border border-[var(--border)] bg-[var(--panel)] shadow-[var(--shadow-dialog)]"
           >
             <div role="listbox" aria-label="Worktrees" className="min-h-0 flex-1 overflow-y-auto p-1">
-              {worktrees.map((worktree) => {
+              {sections.map((section) => (
+                <React.Fragment key={section.key}>
+                  {section.title ? (
+                    <div className="px-2 pb-0.5 pt-2 text-[10px] font-[var(--weight-semibold)] uppercase tracking-[0.08em] text-[var(--muted-dim)]">{section.title}</div>
+                  ) : null}
+                  {section.worktrees.map((worktree) => {
                 const selected = shown?.path === worktree.path;
                 const chats = worktree.path === chatPath && !worktree.main;
                 return (
@@ -166,6 +204,8 @@ export function ChangesWorktreeSwitcher({
                   </button>
                 );
               })}
+                </React.Fragment>
+              ))}
             </div>
           </Popover.Content>
         </Popover.Portal>
