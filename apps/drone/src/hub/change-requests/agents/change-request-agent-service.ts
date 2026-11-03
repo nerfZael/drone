@@ -39,7 +39,10 @@ export type ChangeRequestAgentServiceDependencies = {
   };
   /** Every real and pending drone, with its registry entry. */
   listDrones: () => Promise<Array<{ id: string; drone: any; state: 'real' | 'pending' }>>;
+  /** The drone with its chats. Builds the full registry projection (seconds, ~1 GB): call it once, never in a loop. */
   resolveDrone: (droneId: string) => Promise<any>;
+  /** The drone's lifecycle only (state, phase, error), from the canonical store; cheap enough to poll. */
+  resolveDroneLifecycle: (droneId: string) => Promise<any>;
   localApiRequest: (method: 'POST' | 'DELETE', pathname: string, body?: unknown) => Promise<any>;
   tagDrone?: typeof tagChangeRequestAgentDrone;
   importDroneChats: (input: { droneId: string; chats: unknown }) => Promise<unknown>;
@@ -453,11 +456,14 @@ export class ChangeRequestAgentService {
     const sleep = this.deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     const deadline = Date.now() + DRONE_READY_TIMEOUT_MS;
     while (Date.now() < deadline) {
-      const resolved = await this.deps.resolveDrone(droneId);
+      // Provisioning takes minutes; polling the full resolver here blocked the Hub for all of it.
+      const resolved = await this.deps.resolveDroneLifecycle(droneId);
       if (!resolved) throw new Error('The agent container no longer exists.');
       if (resolved.kind === 'real') {
-        await this.deps.importDroneChats({ droneId, chats: resolved.drone?.chats ?? {} });
-        return { id: droneId, drone: resolved.drone };
+        const full = await this.deps.resolveDrone(droneId);
+        if (full?.kind !== 'real') throw new Error('The agent container no longer exists.');
+        await this.deps.importDroneChats({ droneId, chats: full.drone?.chats ?? {} });
+        return { id: droneId, drone: full.drone };
       }
       if (resolved.kind === 'pending' && String(resolved.pending?.phase) === 'error') {
         throw new Error(String(resolved.pending?.error || 'The agent container failed to start.'));

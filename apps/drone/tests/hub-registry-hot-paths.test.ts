@@ -30,6 +30,21 @@ describe('Hub registry hot-path boundaries', () => {
     expect(acceptance).toContain('getChatEntry');
   });
 
+  test('sidebar moves and provisioning waits never build the registry projection', () => {
+    const group = source('hub/application/set-drone-group.ts');
+    expect(group).not.toContain('resolveDroneOrPendingForReadRef');
+    expect(group).toContain('resolveDrone: resolveCanonicalDroneOrPendingForReadRef');
+
+    const parent = source('hub/application/set-drone-parent.ts');
+    expect(parent).not.toContain('resolveDroneOrPendingForReadRef');
+    expect(parent).toContain('readCanonicalDroneLifecycleModel() ?? (await loadRegistry())');
+
+    const server = source('hub/server.ts');
+    const lifecycleWirings = server.match(/resolveDroneLifecycle: resolveCanonicalDroneOrPendingForReadRef/g) ?? [];
+    // Change request agents and workflow child drones both wait for provisioning.
+    expect(lifecycleWirings.length).toBe(2);
+  });
+
   test('provisioning handoffs do not retain a registry snapshot', () => {
     const handoff = source('hub/provisioned-prompt-handoff.ts');
     const provisioning = source('hub/drone-provisioning.ts');

@@ -34,6 +34,8 @@ function dependencies() {
   const apiCalls: Array<{ method: string; pathname: string; body: any }> = [];
   const tags: any[] = [];
   let childReady = false;
+  let childLifecyclePolls = 0;
+  const resolves = { full: [] as string[], lifecycle: [] as string[] };
   const owner = {
     id: 'owner-drone',
     runtime: 'container',
@@ -46,14 +48,22 @@ function dependencies() {
     chats: { default: {} },
   };
   return {
-    state: { apiCalls, chats, tags },
+    state: { apiCalls, chats, tags, resolves },
     input: {
       nowIso: () => '2026-01-01T00:00:00.000Z',
       resolveDrone: async (droneId: string) => {
+        resolves.full.push(droneId);
         if (droneId === owner.id) return { kind: 'real', drone: owner };
         return childReady
           ? { kind: 'real', drone: child }
           : { kind: 'pending', pending: { phase: 'draft' } };
+      },
+      resolveDroneLifecycle: async (droneId: string) => {
+        resolves.lifecycle.push(droneId);
+        if (droneId === owner.id) return { kind: 'real', drone: { id: owner.id } };
+        // Provisioning outlasts a few polls.
+        if (childReady && ++childLifecyclePolls > 2) return { kind: 'real', drone: { id: child.id } };
+        return { kind: 'pending', pending: { phase: childReady ? 'starting' : 'draft' } };
       },
       importDroneChats: async ({ droneId }: any) => {
         if (droneId === child.id && !chats.has(`${droneId}:default`)) {
@@ -165,6 +175,9 @@ describe('workflow runner gateway', () => {
       },
     });
     expect(fixture.state.tags.map((entry) => entry.state)).toEqual(['pending', 'real']);
+    // Waiting polls the cheap lifecycle read; the full drone (with chats) is read once, when ready.
+    expect(fixture.state.resolves.lifecycle.filter((id) => id === 'child-drone').length).toBeGreaterThanOrEqual(3);
+    expect(fixture.state.resolves.full.filter((id) => id === 'child-drone')).toEqual(['child-drone']);
     expect(fixture.state.chats.get('child-drone:default').agent).toEqual({
       kind: 'builtin',
       id: 'codex',

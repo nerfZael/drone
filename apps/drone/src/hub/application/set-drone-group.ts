@@ -1,6 +1,6 @@
 import { InvalidRequestError, ResourceNotFoundError } from '../domain-errors';
 import { normalizeDroneIdentity } from '../drone-lifecycle-registry';
-import { resolveDroneOrPendingForReadRef } from '../drone-lifecycle-service';
+import { resolveCanonicalDroneOrPendingForReadRef } from '../drone-lifecycle-service';
 import { setDroneGroupMetadata } from '../drone-metadata-commands';
 import { resolveCanonicalGroupReference } from '../groups-repositories';
 import { isUngroupedGroupName, validateGroupName } from './group-name';
@@ -39,7 +39,8 @@ export type SetDroneGroupDependencies = {
 const defaultDependencies: SetDroneGroupDependencies = {
   normalizeDroneIdentity,
   resolveCanonicalGroupReference,
-  resolveDrone: resolveDroneOrPendingForReadRef,
+  // Repo path and group are lifecycle fields; the compatibility resolver rebuilt the whole registry per moved drone.
+  resolveDrone: resolveCanonicalDroneOrPendingForReadRef,
   setDroneGroupMetadata,
 };
 

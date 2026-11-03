@@ -6173,6 +6173,7 @@ async function startDroneHubApiServerWithLifecycle(
       ];
     },
     resolveDrone: resolveDroneOrPendingForReadRef,
+    resolveDroneLifecycle: resolveCanonicalDroneOrPendingForReadRef,
     localApiRequest: callLocalHubApi,
     importDroneChats: importDroneChatsFromRegistry,
     listChats: listChatsFromStore,
@@ -6244,6 +6245,7 @@ async function startDroneHubApiServerWithLifecycle(
   const stopWorkflowFeature = await registerWorkflowFeature(apiRouter, {
     nowIso,
     resolveDrone: resolveDroneOrPendingForReadRef,
+    resolveDroneLifecycle: resolveCanonicalDroneOrPendingForReadRef,
     importDroneChats: importDroneChatsFromRegistry,
     createChat: createChatInStore,
     updateChat: updateChatInStore,

@@ -12,7 +12,10 @@ import type { WorkflowAgent } from './workflow-types';
 
 export type DroneWorkflowRunnerGatewayDependencies = {
   nowIso: () => string;
+  /** The drone with its chats. Builds the full registry projection (seconds, ~1 GB): never poll it. */
   resolveDrone: (droneId: string) => Promise<any>;
+  /** The drone's lifecycle only (state, phase, error), from the canonical store; cheap enough to poll. */
+  resolveDroneLifecycle: (droneId: string) => Promise<any>;
   importDroneChats: (input: { droneId: string; chats: unknown }) => Promise<unknown>;
   createChat: (input: any) => Promise<any>;
   updateChat: (input: {
@@ -112,9 +115,14 @@ export function createDroneWorkflowRunnerGateway(
   const waitForRealDrone = async (droneId: string, signal: AbortSignal): Promise<any> => {
     while (true) {
       if (signal.aborted) throw abortError(signal);
-      const resolved = await dependencies.resolveDrone(droneId);
+      // Provisioning takes minutes; polling the full resolver here blocked the Hub for all of it.
+      const resolved = await dependencies.resolveDroneLifecycle(droneId);
       if (!resolved) throw new Error('workflow child drone no longer exists');
-      if (resolved?.kind === 'real') return resolved.drone;
+      if (resolved?.kind === 'real') {
+        const full = await dependencies.resolveDrone(droneId);
+        if (full?.kind !== 'real') throw new Error('workflow child drone no longer exists');
+        return full.drone;
+      }
       if (resolved?.kind === 'pending' && String(resolved.pending?.phase) === 'error') {
         throw new Error(String(resolved.pending?.error || 'workflow child drone failed to start'));
       }

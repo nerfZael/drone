@@ -5,7 +5,8 @@ import {
   findDroneIdByRef,
   resolveStableDroneOrPendingIdFromRef,
 } from '../drone-lifecycle-registry';
-import { resolveDroneOrPendingForReadRef } from '../drone-lifecycle-service';
+import { readCanonicalDroneLifecycleModel } from '../canonical-drone-read-model';
+import { resolveCanonicalDroneOrPendingForReadRef } from '../drone-lifecycle-service';
 import { updateDroneFleetMetadata } from '../drone-metadata-commands';
 
 export type SetDroneParentResult = {
@@ -27,8 +28,9 @@ export type SetDroneParentDependencies = {
 };
 
 const defaultDependencies: SetDroneParentDependencies = {
-  resolveDrone: resolveDroneOrPendingForReadRef,
-  loadRegistry,
+  // Parent checks read ids and fleet fields only; the full registry projection holds every transcript.
+  resolveDrone: resolveCanonicalDroneOrPendingForReadRef,
+  loadRegistry: async () => readCanonicalDroneLifecycleModel() ?? (await loadRegistry()),
   findDroneIdByRef,
   resolveStableDroneOrPendingIdFromRef,
   fleetDescendantIdsForActor,

@@ -45,6 +45,13 @@ function harness() {
   const created: any[] = [];
   const replySubscriptions: any[] = [];
   const commentChats = new Set<string>();
+  const resolves = { full: 0, lifecycle: 0 };
+  let provisioningMs = 5;
+  const resolveEntry = (id: string) => {
+    const entry = drones.get(id);
+    if (!entry) return null;
+    return entry.state === 'real' ? { kind: 'real', id, drone: entry.drone } : { kind: 'pending', id, pending: entry.drone };
+  };
   let nextDrone = 0;
   const service = new ChangeRequestAgentService({
     store,
@@ -65,9 +72,12 @@ function harness() {
     },
     listDrones: async () => [...drones].map(([id, entry]) => ({ id, ...entry })),
     resolveDrone: async (id) => {
-      const entry = drones.get(id);
-      if (!entry) return null;
-      return entry.state === 'real' ? { kind: 'real', id, drone: entry.drone } : { kind: 'pending', id, pending: entry.drone };
+      resolves.full += 1;
+      return resolveEntry(id);
+    },
+    resolveDroneLifecycle: async (id) => {
+      resolves.lifecycle += 1;
+      return resolveEntry(id);
     },
     localApiRequest: async (method, pathname, body) => {
       if (method === 'POST' && pathname === '/api/drones') {
@@ -80,7 +90,7 @@ function harness() {
       if (method === 'POST' && pathname.endsWith('/publish')) {
         const id = decodeURIComponent(pathname.split('/')[3]!);
         // Provisioning finishes a moment later.
-        setTimeout(() => drones.set(id, { ...drones.get(id)!, state: 'real' }), 5);
+        setTimeout(() => drones.set(id, { ...drones.get(id)!, state: 'real' }), provisioningMs);
         return { ok: true };
       }
       if (method === 'DELETE' && pathname.includes('/chats/')) {
@@ -126,7 +136,10 @@ function harness() {
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     log: () => {},
   });
-  return { service, store, requests, drones, chats, prompts, deleted, created, replySubscriptions, commentChats, close };
+  return {
+    service, store, requests, drones, chats, prompts, deleted, created, replySubscriptions, commentChats, resolves, close,
+    setProvisioningMs: (ms: number) => { provisioningMs = ms; },
+  };
 }
 
 async function settled(service: ChangeRequestAgentService): Promise<void> {
@@ -209,6 +222,22 @@ test('agents started at once share one hidden container; each gets its own chat,
     await settled(h.service);
     assert.equal(h.created.length, 1);
     assert.equal((await h.service.listRuns(7)).at(-1)!.chatName, 'Tests 2');
+  } finally {
+    h.close();
+  }
+});
+
+test('waiting for the agent container polls only the lifecycle, and reads the full drone once', async () => {
+  const h = harness();
+  try {
+    h.setProvisioningMs(1_600);
+    const agent = await h.service.createDefinition({ name: 'Security', initialMessage: 'Find holes' });
+    await Promise.all([h.service.start(7, agent.id), h.service.start(7, agent.id)]);
+    await settled(h.service);
+    assert.deepEqual((await h.service.listRuns(7)).map((run) => run.status), ['running', 'running']);
+    // The full resolver builds the whole registry projection; polling it every 500 ms froze the Hub.
+    assert.ok(h.resolves.lifecycle >= 3, `lifecycle polls: ${h.resolves.lifecycle}`);
+    assert.equal(h.resolves.full, 1);
   } finally {
     h.close();
   }
