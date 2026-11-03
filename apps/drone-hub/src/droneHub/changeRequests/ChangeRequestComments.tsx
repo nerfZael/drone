@@ -1,4 +1,5 @@
 import React from 'react';
+import { ComposerHomeContext, insertAtCursor, useHomeAttachments, type ThingHome } from '../homes/home-attachments';
 import type {
   ChangeRequestActor,
   ChangeRequestComment,
@@ -62,6 +63,7 @@ export function CommentComposer({
   submitLabel = 'Comment',
   autoFocus = false,
   initialBody = '',
+  home,
   onSubmit,
   onCancel,
 }: {
@@ -69,12 +71,17 @@ export function CommentComposer({
   submitLabel?: string;
   autoFocus?: boolean;
   initialBody?: string;
+  /** Where pasted or dropped files go; the comment links them by name. Defaults to the view's ComposerHomeContext. */
+  home?: ThingHome | null;
   onSubmit: (body: string) => Promise<void>;
   onCancel?: () => void;
 }) {
   const [body, setBody] = React.useState(initialBody);
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const textRef = React.useRef<HTMLTextAreaElement>(null);
+  const contextHome = React.useContext(ComposerHomeContext);
+  const attachments = useHomeAttachments(home === undefined ? contextHome : home, (snippet) => insertAtCursor(textRef.current, setBody, snippet), 'its home');
   const submit = async () => {
     if (!body.trim() || busy) return;
     setBusy(true);
@@ -92,11 +99,14 @@ export function CommentComposer({
     // One box: the text, and under it in the same frame, what sends it.
     <div className="overflow-hidden rounded-[var(--radius-medium)] border border-[var(--field-border)] bg-[var(--field-bg)] transition-colors focus-within:border-[var(--accent-muted)]">
       <textarea
+        ref={textRef}
         autoFocus={autoFocus}
         value={body}
         rows={3}
         placeholder={placeholder}
         onChange={(event) => setBody(event.target.value)}
+        onPaste={attachments.onPaste}
+        onDrop={attachments.onDrop}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
             event.preventDefault();
@@ -108,6 +118,7 @@ export function CommentComposer({
       />
       <div className="flex items-center gap-1.5 px-2 pb-2">
         {error ? <span className="min-w-0 truncate pl-1 text-caption text-[var(--red)]">{error}</span> : null}
+        {!error && attachments.note ? <span className="min-w-0 truncate pl-1 text-caption text-[var(--muted)]">{attachments.note}</span> : null}
         <span className="ml-auto hidden text-micro text-[var(--muted-dim)] sm:inline">Ctrl+Enter</span>
         {onCancel ? (
           <UiButton size="small" variant="ghost" disabled={busy} onClick={onCancel}>

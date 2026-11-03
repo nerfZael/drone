@@ -1,6 +1,6 @@
 # Issues
 
-Status: 2026-11-04. Steps 1–6 built (see Build order); phase 2 next. Branch `feat/issues` in `../drone-issues`, from `feat/topics` (52e9cd56).
+Status: 2026-11-04. Steps 1–6 and phase 2 (change request homes) built; see Build order. Branch `feat/issues` in `../drone-issues`, from `feat/topics` (52e9cd56).
 
 **How to read this doc:** later edits will be marked: ~~struck text~~ is removed, ✏️ marks added text. Open
 questions are at the bottom. ✏️ Round 2 (2026-11-04): Q1–Q7 answered and applied. Comments come in now, reusing what
@@ -141,7 +141,11 @@ On the Hub, in `hub.sqlite`, beside change requests:
 6. **Events:** issues as a subscription resource type. ✅ Built: `issue` (one issue: `issue.updated`,
    `issue.status_changed`, `issue.comment.created`) and `issues` (`all`, `profile`, `repo:<root>`, `topic:<id>`:
    `issue.created`, `issue.status_changed`). A chat is not told about its own changes. Assigning still wakes no one.
-7. ~~Later: a home for change requests (Q4), a board view, comments.~~ ✏️ **Phase 2: change request homes** (Q4).
+7. ~~Later: a home for change requests (Q4), a board view, comments.~~ ✏️ **Phase 2: change request homes** (Q4). ✅ Built: `change-request-homes/CR-12`
+   (workspace `host:change-request-home-12`). The request's chat gets read and write when the request is made (or
+   first heard of, for older ones); others read it with `read_change_request_home_file`. Relative images in the
+   description and comments load from the revision, then the home. Paste or drop into a comment or the description
+   saves into the home; the overview lists its files. Issue and change request homes share `NumberedHomes`.
    Later: a board view.
 
 ✏️ Comments are part of steps 1 and 2: first make the change request discussion store and thread view reusable, then

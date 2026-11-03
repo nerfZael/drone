@@ -14,8 +14,7 @@ import {
 import { relativeChangeRequestTime } from '../changeRequests/change-request-presentation';
 import { requestOpenChangeRequest } from '../changeRequests/change-request-navigation';
 import { openChannel } from '../channels/channels-ui-store';
-import { openWorkspaceLink } from '../workspaces/workspace-links';
-import { formatWorkspaceLink } from '@drone/assistant-chat';
+import { HomeFiles, insertAtCursor, useHomeAttachments } from '../homes/home-attachments';
 import { announceIssuesChanged, issueMediaResolver, issuesApi, type IssueDetail, type IssueMention } from './issues-api';
 import { actorValue, PersonSelect, ScopeSelect, StatusSelect, useActorLabel, useScopeLabel } from './issue-pickers';
 
@@ -42,29 +41,9 @@ function DescriptionEditor({ detail, initial, onSave, onCancel }: {
 }) {
   const [text, setText] = React.useState(initial);
   const [busy, setBusy] = React.useState(false);
-  const [note, setNote] = React.useState<string | null>(null);
   const ref = React.useRef<HTMLTextAreaElement>(null);
-  const insert = (snippet: string) => {
-    const element = ref.current;
-    if (!element) return setText((value) => `${value}${value.endsWith('\n') || !value ? '' : '\n'}${snippet}`);
-    const start = element.selectionStart ?? text.length;
-    const end = element.selectionEnd ?? text.length;
-    setText((value) => `${value.slice(0, start)}${snippet}${value.slice(end)}`);
-  };
-  const addFiles = async (files: File[]) => {
-    if (files.length === 0) return;
-    setNote(`Saving ${files.length} file${files.length === 1 ? '' : 's'} to the issue's home…`);
-    try {
-      for (const file of files) {
-        const name = await issuesApi.upload(detail.home, file);
-        const link = encodeURI(name);
-        insert(file.type.startsWith('image/') || file.type.startsWith('video/') ? `![${name}](${link})\n` : `[${name}](${link})\n`);
-      }
-      setNote(null);
-    } catch (cause) {
-      setNote(errorText(cause));
-    }
-  };
+  const attachments = useHomeAttachments(detail.home, (snippet) => insertAtCursor(ref.current, setText, snippet), "the issue's home");
+  const note = attachments.note;
   return (
     <div className="flex flex-col gap-2">
       <textarea
@@ -73,20 +52,8 @@ function DescriptionEditor({ detail, initial, onSave, onCancel }: {
         value={text}
         rows={10}
         onChange={(event) => setText(event.target.value)}
-        onPaste={(event) => {
-          const files = [...event.clipboardData.files];
-          if (files.length) {
-            event.preventDefault();
-            void addFiles(files);
-          }
-        }}
-        onDrop={(event) => {
-          const files = [...event.dataTransfer.files];
-          if (files.length) {
-            event.preventDefault();
-            void addFiles(files);
-          }
-        }}
+        onPaste={attachments.onPaste}
+        onDrop={attachments.onDrop}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
             event.preventDefault();
@@ -106,49 +73,6 @@ function DescriptionEditor({ detail, initial, onSave, onCancel }: {
           void onSave(text).finally(() => setBusy(false));
         }}>Save</UiButton>
       </div>
-    </div>
-  );
-}
-
-function HomeFiles({ detail, revision }: { detail: IssueDetail; revision: number }) {
-  const [entries, setEntries] = React.useState<Array<{ name: string; directory: boolean }> | null>(null);
-  React.useEffect(() => {
-    let cancelled = false;
-    requestJson<{ entries?: Array<{ name: string; directory: boolean }> }>(`/api/issues/${detail.issue.number}/file?path=`)
-      .then((result) => {
-        if (!cancelled) setEntries(result.entries ?? []);
-      })
-      .catch(() => {
-        if (!cancelled) setEntries([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [detail.issue.number, revision]);
-  const open = (name: string) => openWorkspaceLink(formatWorkspaceLink({ workspace: detail.home.workspaceId, path: name, line: null, column: null }));
-  if (!entries) return null;
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      {entries.length === 0 ? (
-        <span className="text-12 text-[var(--muted-dim)]">Nothing yet. Paste or drop files into the description, or write here from an agent.</span>
-      ) : entries.map((entry) => (
-        <button
-          key={entry.name}
-          type="button"
-          onClick={() => open(entry.name)}
-          className="max-w-[16rem] truncate rounded-[var(--radius-medium)] border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-11 text-[var(--fg-secondary)] hover:border-[var(--border)] hover:text-[var(--fg)]"
-          title={`Open ${entry.name}`}
-        >
-          {entry.name}{entry.directory ? '/' : ''}
-        </button>
-      ))}
-      <button
-        type="button"
-        onClick={() => openWorkspaceLink(formatWorkspaceLink({ workspace: detail.home.workspaceId, path: '', line: null, column: null }))}
-        className="rounded-[var(--radius-medium)] px-2 py-0.5 text-11 text-[var(--accent)] hover:underline"
-      >
-        Open home
-      </button>
     </div>
   );
 }
@@ -326,7 +250,12 @@ export function IssueDetailPane({ number, revision, onOpenIssue, onClose }: {
         </Section>
 
         <Section title="Files">
-          <HomeFiles detail={detail} revision={revision + reloads} />
+          <HomeFiles
+            home={detail.home}
+            listUrl={`/api/issues/${detail.issue.number}/file?path=`}
+            revision={revision + reloads}
+            emptyText="Nothing yet. Paste or drop files into the description or a comment, or write here from an agent."
+          />
         </Section>
 
         <Section title={`Comments${detail.threads.length ? ` · ${detail.threads.length}` : ''}`}>
@@ -347,6 +276,7 @@ export function IssueDetailPane({ number, revision, onOpenIssue, onClose }: {
                 />
               ))}
               <CommentComposer
+                home={detail.home}
                 placeholder="Comment"
                 onSubmit={async (body) => {
                   await issuesApi.comment(issue.number, body);

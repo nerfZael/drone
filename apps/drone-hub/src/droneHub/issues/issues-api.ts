@@ -1,3 +1,4 @@
+import { uploadToHome } from '../homes/home-attachments';
 import React from 'react';
 import { create } from 'zustand';
 import type {
@@ -69,15 +70,7 @@ export const issuesApi = {
     requestJson<{ versions: DiscussionCommentVersion[] }>(`/api/issues/${number}/comments/${encodeURIComponent(commentId)}/versions`)
       .then((result) => result.versions),
   /** Saves a file into the issue's home and answers its name there. */
-  upload: async (home: IssueDetail['home'], file: File) => {
-    const name = file.name && file.name !== 'image.png' ? file.name : `pasted-${new Date().toISOString().replace(/[:.]/g, '-')}.${(file.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`;
-    const result = await requestJson<{ path?: string }>(
-      `/api/drones/${encodeURIComponent(home.workspaceId)}/fs/upload?path=${encodeURIComponent(home.root)}&name=${encodeURIComponent(name)}`,
-      { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: file },
-    );
-    const saved = String(result?.path ?? '');
-    return saved ? saved.split('/').pop() || name : name;
-  },
+  upload: (home: IssueDetail['home'], file: File) => uploadToHome(home, file),
 };
 
 /** Where an issue's relative images and files load from: its home. */

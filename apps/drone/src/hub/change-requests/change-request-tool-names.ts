@@ -38,6 +38,7 @@ export const CHANGE_REQUEST_PUBLIC_REVIEW_TOOL_NAMES = [
   'prepare_change_request_review',
   'list_repository_checkouts',
   'list_change_request_comments',
+  'read_change_request_home_file',
 ] as const;
 
 export const CHANGE_REQUEST_MCP_TOOL_NAMES = [

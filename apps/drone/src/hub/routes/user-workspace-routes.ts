@@ -13,7 +13,7 @@ export type BrowsableWorkspace = {
   browseId: string;
   name: string;
   kind: 'folder' | 'drone';
-  category: 'Home' | 'Workspaces' | 'Repositories' | 'Folders' | 'Chat homes' | 'Issue homes' | 'Host drones' | 'Container drones';
+  category: 'Home' | 'Workspaces' | 'Repositories' | 'Folders' | 'Chat homes' | 'Issue homes' | 'Change request homes' | 'Host drones' | 'Container drones';
   path?: string;
   droneId?: string;
   status?: string;
@@ -81,6 +81,8 @@ export async function browsableWorkspaces(
         ? 'Chat homes'
         : (option as { issueHome?: unknown }).issueHome
           ? 'Issue homes'
+        : (option as { changeRequestHome?: unknown }).changeRequestHome
+          ? 'Change request homes'
         : option.repository
           ? 'Repositories'
           : option.runtime === 'host'

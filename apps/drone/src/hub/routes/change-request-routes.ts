@@ -1,6 +1,10 @@
 import type { ServerResponse } from 'node:http';
 
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { ChangeRequestError } from '../change-requests/change-request-error';
+import { changeRequestHomes, changeRequestHomeTargetId } from '../change-requests/change-request-homes';
+import { guessImageMimeType, guessVideoMimeType } from '../filesystem-media';
 import type { ChangeRequestGithubMirrorService } from '../change-requests/change-request-github-mirror-service';
 import type { ChangeRequestService } from '../change-requests/change-request-service';
 import type {
@@ -20,6 +24,8 @@ type ChangeRequestRouteDependencies = {
   subscribeToChanges?: (observer: (event: ChangeRequestDomainEvent) => void) => () => void;
   /** Subscribes the request's own chat to its comments, merge and close. */
   subscribeAuthorChat?: (request: ChangeRequestView) => Promise<void>;
+  /** Gives the request's own chat its home before the request is answered, so it can write there at once. */
+  grantAuthorHome?: (request: ChangeRequestView) => Promise<void>;
 };
 
 export function registerChangeRequestRoutes(
@@ -121,6 +127,7 @@ export function registerChangeRequestRoutes(
       createFrom: optionalString(body.createFrom),
       actor: requestActor(body.actor),
     });
+    await deps.grantAuthorHome?.(request);
     // Made from the Hub UI for one of a drone's chats: that chat hears about comments, as if it had made it.
     let subscriptionWarning: string | undefined;
     if (body.subscribeChat === true && deps.subscribeAuthorChat) {
@@ -139,7 +146,29 @@ export function registerChangeRequestRoutes(
     const request = droneId
       ? await service().getForDrone(params.requestNumber, droneId, { refresh })
       : await service().get(params.requestNumber, { refresh });
-    json(200, { ok: true, request });
+    const homes = changeRequestHomes();
+    json(200, {
+      ok: true,
+      request,
+      // Its home: screenshots and notes beside the change. Made when first used.
+      home: { workspaceId: changeRequestHomeTargetId(request.number), root: homes.root(request.number) },
+    });
+  });
+
+  route.get('/api/change-requests/:requestNumber/home', async ({ params, json }) => {
+    const number = Number(params.requestNumber);
+    if (!Number.isSafeInteger(number) || number <= 0) throw new ChangeRequestError('A change request number is required.');
+    json(200, { ok: true, home: { workspaceId: changeRequestHomeTargetId(number), root: changeRequestHomes().root(number) } });
+  });
+
+  // Reads the request's home: a folder's entries, or a text file. Anyone may read it.
+  route.get('/api/change-requests/:requestNumber/home-file', async ({ params, url, json }) => {
+    const request = await service().get(params.requestNumber);
+    const result = await changeRequestHomes().read(request.number, String(url.searchParams.get('path') ?? ''), HOME_READ_BYTES);
+    if (result.kind === 'outside') throw new ChangeRequestError('That path is outside the change request’s home.', 403);
+    if (result.kind === 'missing') throw new ChangeRequestError(`No ${result.path} in change request #${request.number}'s home.`, 404);
+    const { kind: _kind, ...rest } = result;
+    json(200, { ok: true, workspaceId: changeRequestHomeTargetId(request.number), ...rest });
   });
 
   route.get('/api/change-requests/:requestNumber/revisions', async ({ params, json }) => {
@@ -248,11 +277,21 @@ export function registerChangeRequestRoutes(
   });
 
   route.get('/api/change-requests/:requestNumber/media', async ({ req, params, url, res }) => {
-    const { bytes, contentType } = await service().revisionMedia(
-      params.requestNumber,
-      url.searchParams.get('revision') || undefined,
-      url.searchParams.get('path'),
-    );
+    let media: { bytes: Buffer; contentType: string };
+    try {
+      media = await service().revisionMedia(
+        params.requestNumber,
+        url.searchParams.get('revision') || undefined,
+        url.searchParams.get('path'),
+      );
+    } catch (error) {
+      // Not in the revision: the request's home may have it (a screenshot that isn't part of the change).
+      if (!(error instanceof ChangeRequestError) || error.code !== 'file_not_found') throw error;
+      const fromHome = await homeMedia(Number(params.requestNumber), String(url.searchParams.get('path') ?? ''));
+      if (!fromHome) throw error;
+      media = fromHome;
+    }
+    const { bytes, contentType } = media;
     const headers: Record<string, string> = {
       'Content-Type': contentType,
       'Accept-Ranges': 'bytes',
@@ -511,6 +550,28 @@ function requestActor(value: unknown): ChangeRequestActor {
     id: typeof input.id === 'string' && input.id.trim() ? input.id.trim() : null,
     label: String(input.label ?? '').trim() || 'DroneHub user',
   };
+}
+
+const HOME_READ_BYTES = 512 * 1024;
+const HOME_MEDIA_BYTES = 200 * 1024 * 1024;
+
+/** An image or video from a change request's home, or null. */
+async function homeMedia(requestNumber: number, relativeRaw: string): Promise<{ bytes: Buffer; contentType: string } | null> {
+  if (!Number.isSafeInteger(requestNumber) || requestNumber <= 0) return null;
+  const root = changeRequestHomes().root(requestNumber);
+  const relative = relativeRaw.trim().replace(/^\.\//, '').replace(/^\/+/, '');
+  const target = path.resolve(root, relative);
+  if (!relative || !target.startsWith(`${root}${path.sep}`)) return null;
+  const image = guessImageMimeType(target);
+  const contentType = image.startsWith('image/') ? image : guessVideoMimeType(target);
+  if (!contentType.startsWith('image/') && !contentType.startsWith('video/')) return null;
+  try {
+    const stat = await fs.stat(target);
+    if (!stat.isFile() || stat.size > HOME_MEDIA_BYTES) return null;
+    return { bytes: await fs.readFile(target), contentType };
+  } catch {
+    return null;
+  }
 }
 
 /** A single "bytes=start-end" range; anything else is served whole. */

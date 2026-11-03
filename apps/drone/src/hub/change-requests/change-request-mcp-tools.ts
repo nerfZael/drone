@@ -66,6 +66,24 @@ export function registerChangeRequestMcpTools(
   );
 
   server.registerTool(
+    'read_change_request_home_file',
+    {
+      title: 'Read a change request home file',
+      description:
+        "Read the change request's home: a folder beside the change for screenshots and notes that aren't part of it (workspace host:change-request-home-<number>). With no path, lists its top folder; a folder path lists that folder; a file path answers its text (up to 512 KB). Relative images in the request's description and comments load from the revision's files first, then from this home. Its author chat writes there with the workspace file tools; everyone reads it.",
+      inputSchema: { requestNumber: z.number().int().positive(), path: z.string().optional() },
+    },
+    async (args) => {
+      const response = await requestJson(
+        `${requestPath(args.requestNumber, '/home-file')}?path=${encodeURIComponent(args.path ?? '')}`,
+        { method: 'GET' },
+      );
+      const { ok: _ok, ...rest } = response ?? {};
+      return toolResult({ ok: true, ...rest });
+    },
+  );
+
+  server.registerTool(
     'list_change_request_revisions',
     {
       title: 'List change request revisions',
@@ -171,7 +189,7 @@ export function registerChangeRequestMcpTools(
     {
       title: 'Create change request',
       description:
-        "Capture committed work as a native DroneHub change request. sourceCheckout is a checkout id from list_repository_checkouts; it defaults to this chat's current worktree (set_current_worktree) or its drone's checkout, which must be clean and on a branch. Both destinationBranch and destinationLocation are required: the destination is destinationBranch at destinationLocation, which is 'origin' or a checkout id, so a branch inside another drone or on the host works too. If the user hasn't said where the change should land, ask them; don't guess. A checkout destination lands only by commit or stage in that checkout, and nothing is pushed; to merge on origin or publish a pull request, use an origin destination. If the destination branch doesn't exist yet, pass createFrom to create it from that branch when landing. To build on another open change request, target its source branch and checkout (or that branch on origin, when the source tracks it): the requests are stacked. This one then shows only its own changes; landing it updates the other request, and if the other lands first this one moves onto its destination. The description is Markdown; an image with a repository-relative path, such as ![screen](docs/screen.png), shows that file as this request proposes it, and the same syntax with a video file (.mp4, .webm, .mov) shows a player. This does not create a GitHub pull request. After creation, reference the returned number as CR #<number> in chat so DroneHub renders a linked change-request card.",
+        "Capture committed work as a native DroneHub change request. sourceCheckout is a checkout id from list_repository_checkouts; it defaults to this chat's current worktree (set_current_worktree) or its drone's checkout, which must be clean and on a branch. Both destinationBranch and destinationLocation are required: the destination is destinationBranch at destinationLocation, which is 'origin' or a checkout id, so a branch inside another drone or on the host works too. If the user hasn't said where the change should land, ask them; don't guess. A checkout destination lands only by commit or stage in that checkout, and nothing is pushed; to merge on origin or publish a pull request, use an origin destination. If the destination branch doesn't exist yet, pass createFrom to create it from that branch when landing. To build on another open change request, target its source branch and checkout (or that branch on origin, when the source tracks it): the requests are stacked. This one then shows only its own changes; landing it updates the other request, and if the other lands first this one moves onto its destination. The description is Markdown; an image with a repository-relative path, such as ![screen](docs/screen.png), shows that file as this request proposes it (or, when the change doesn't have it, the file of that name in the request's home, homeWorkspaceId in the result, where this chat can put screenshots), and the same syntax with a video file (.mp4, .webm, .mov) shows a player. This does not create a GitHub pull request. After creation, reference the returned number as CR #<number> in chat so DroneHub renders a linked change-request card.",
       inputSchema: {
         title: z.string(),
         description: z.string().optional(),
@@ -216,6 +234,9 @@ export function registerChangeRequestMcpTools(
       return toolResult({
         ...response,
         request: reviewRequest(response?.request),
+        // Its home: this chat writes screenshots and notes there (workspace file tools); relative images in the
+        // description and comments that aren't in the change load from it.
+        ...(response?.request?.number ? { homeWorkspaceId: `host:change-request-home-${response.request.number}` } : {}),
         ...((await subscribeCreator?.(response?.request?.number, args.subscribe)) ?? {}),
         instructions: LINK_INSTRUCTION(response?.request?.number),
       });

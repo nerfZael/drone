@@ -1,5 +1,3 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
 import { ISSUE_STATUSES, type IssueActor, type IssueStatus } from '@drone/hub-model';
 import type { HubRouteContext, HubRouter } from '../hub-router';
 import { IssueError, type IssueService } from './issue-service';
@@ -102,23 +100,10 @@ export function registerIssueRoutes(router: HubRouter, deps: { service: IssueSer
   router.get('/api/issues/:number/file', handle(async ({ params, url }) => {
     const issueNumber = number(params.number);
     service.require(issueNumber);
-    const root = deps.homes.root(issueNumber);
-    const relative = String(url.searchParams.get('path') ?? '').replace(/^\/+/, '');
-    const target = path.resolve(root, relative);
-    if (target !== root && !target.startsWith(`${root}${path.sep}`)) throw new IssueError(403, 'That path is outside the issue’s home.');
-    let stat;
-    try {
-      stat = await fs.stat(target);
-    } catch {
-      if (!relative) return { path: '', entries: [] };
-      throw new IssueError(404, `No ${relative} in I-${issueNumber}'s home.`);
-    }
-    if (stat.isDirectory()) {
-      const entries = await fs.readdir(target, { withFileTypes: true });
-      return { path: relative, entries: entries.map((entry) => ({ name: entry.name, directory: entry.isDirectory() })) };
-    }
-    if (stat.size > MAX_READ_BYTES) return { path: relative, size: stat.size, truncated: true, content: null };
-    const content = await fs.readFile(target, 'utf8');
-    return { path: relative, size: stat.size, content };
+    const result = await deps.homes.read(issueNumber, String(url.searchParams.get('path') ?? ''), MAX_READ_BYTES);
+    if (result.kind === 'outside') throw new IssueError(403, 'That path is outside the issue’s home.');
+    if (result.kind === 'missing') throw new IssueError(404, `No ${result.path} in I-${issueNumber}'s home.`);
+    const { kind: _kind, ...rest } = result;
+    return rest;
   }));
 }

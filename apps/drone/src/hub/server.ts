@@ -357,6 +357,8 @@ import { canvasTopics } from './canvas-topics';
 import { userWorkspaces } from './user-workspaces';
 import { setUpTopics } from './topics/topic-setup';
 import { setUpIssues } from './issues/issue-setup';
+import { createChangeRequestHomeAccess } from './change-requests/change-request-home-access';
+import { changeRequestHomes } from './change-requests/change-request-homes';
 import type { IssueService } from './issues/issue-service';
 import { appendBranchHistory, chatBranches } from './topics/topic-branches';
 import { chatHomes } from './chat-homes';
@@ -6104,6 +6106,11 @@ async function startDroneHubApiServerWithLifecycle(
   registerChatQuestionRoutes(apiRouter, hubApplication.questions);
   registerClaudeBackgroundTaskRoutes(apiRouter, claudeBackgroundTasksForChat);
   registerAgentRunDiffRoutes(apiRouter);
+  const grantChangeRequestHome = createChangeRequestHomeAccess({
+    homes: changeRequestHomes(),
+    workspaces: agentChatWorkspaces,
+    log: hubLog,
+  });
   const changeRequestFeature = registerChangeRequestFeature(apiRouter, {
     writeSseEvent: writeHubSseEvent,
     nowIso,
@@ -6170,7 +6177,9 @@ async function startDroneHubApiServerWithLifecycle(
     onGithubChanged: clearGithubPullRequestListCache,
     deliverEvent: async (event) => {
       await resourceSubscriptionService?.publishChangeRequest(event);
+      await grantChangeRequestHome({ ...event.request, number: event.requestNumber });
     },
+    grantAuthorHome: (request) => grantChangeRequestHome(request),
     log: hubLog,
   });
   registerBackgroundResource('change request events', changeRequestFeature.stop);

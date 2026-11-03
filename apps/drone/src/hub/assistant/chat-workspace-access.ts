@@ -210,6 +210,9 @@ export function localWorkspaceOptions(
           ? { status: `Home of chat “${workspace.chatHome.chatName}” in ${workspace.chatHome.droneName}` }
           : {}),
         ...(workspace.issueHome ? { status: `Home of issue I-${workspace.issueHome.number}`, issueHome: workspace.issueHome } : {}),
+        ...(workspace.changeRequestHome
+          ? { status: `Home of change request #${workspace.changeRequestHome.number}`, changeRequestHome: workspace.changeRequestHome }
+          : {}),
         read: true,
         write: true,
         execute: false,
