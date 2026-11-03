@@ -13,6 +13,7 @@ import { useMobileViewport } from './droneHub/app/use-mobile-viewport';
 import { useDroneHubUiStore } from './droneHub/app/use-drone-hub-ui-store';
 import { useDroneHubAppModel } from './use-drone-hub-app-model';
 import { TopicsContext } from './droneHub/topics/TopicsContext';
+import { TopicDialogs } from './droneHub/topics/TopicDialogs';
 import { applyDesktopTheme } from './theme';
 import { applyReadingDensity } from './reading-density';
 import { AppConfirmDialogProvider } from './ui/AppConfirmDialog';
@@ -71,6 +72,7 @@ function LocalDroneHubAppContent() {
         <GlobalDictationOverlay {...globalDictationProps} />
         <GuidedOnboarding />
         <FrontendUpdatePrompt />
+        <TopicDialogs />
       </div>
     </DroneHubDndProvider>
     </TopicsContext.Provider>

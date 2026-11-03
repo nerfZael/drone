@@ -339,9 +339,6 @@ export type CanvasTopicsChange =
   | { type: 'trash'; topicId: string; at: string }
   | { type: 'restore'; topicId: string };
 
-/** Change types a client may send to the Hub as they are; the others come from the Hub's Topic service. */
-export const CLIENT_CANVAS_TOPICS_CHANGE_TYPES = ['create', 'rename', 'delete', 'set-repo', 'set-chat-drone', 'add-items', 'remove-items', 'forget'] as const;
-
 function updateContainer(
   state: CanvasTopicsState,
   container: CanvasItemContainer,

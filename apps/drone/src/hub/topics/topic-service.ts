@@ -71,7 +71,10 @@ export type TopicChannelPort = {
   exists(channelId: string): boolean;
   name(channelId: string): string | null;
   rename(channelId: string, name: string): Promise<void>;
-  /** Adds chats that are not members yet, subscribed to mentions. */
+  /**
+   * Adds chats that are not members yet, subscribed to mentions. Like removeMember, it does not go through the Topic
+   * rules for channels: the Topic service calls it to apply what those rules decided.
+   */
   addMembers(channelId: string, chatIds: string[]): Promise<void>;
   removeMember(channelId: string, chatId: string): Promise<void>;
   memberIds(channelId: string): string[];
@@ -257,7 +260,7 @@ export class TopicService {
       if (owner) throw new TopicError(409, `That channel is already in the Topic “${state.topics.find((topic) => topic.id === owner)?.name ?? owner}”.`);
     }
     const memberIds = new Set(input.chatIds ?? []);
-    if (input.fromChannelId) for (const chatId of this.requireChannels().memberIds(input.fromChannelId)) memberIds.add(chatId);
+    if (input.fromChannelId) for (const chatId of this.liveChats(this.requireChannels().memberIds(input.fromChannelId))) memberIds.add(chatId);
     const items = this.chatItems([...memberIds], 'user');
     const changes: CanvasTopicsChange[] = [
       { type: 'create', id, name, repoPath: input.repoPath ?? '', items, createdAt: new Date().toISOString() },
@@ -344,7 +347,7 @@ export class TopicService {
       const channels = this.requireChannels();
       if (!channels.exists(id)) throw new TopicError(404, 'That channel no longer exists.');
       // A channel moving in brings its members.
-      const memberIds = channels.memberIds(id);
+      const memberIds = this.liveChats(channels.memberIds(id));
       if (memberIds.length) changes.unshift({ type: 'add-items', container: { topicId: topic.id }, items: this.chatItems(memberIds, 'user') });
     }
     await this.deps.topics.applyInternal(changes);
@@ -653,6 +656,7 @@ export class TopicService {
     const grantChanges: Array<{ chatId: string; workspaceId: string; topicId: string; level: TopicAccessLevel | null }> = [];
     const released: string[] = [];
     const announcements: Array<{ topic: CanvasTopic; chatIds: string[] }> = [];
+    let touchedAny = false;
     const ids = new Set([...before.topics, ...after.topics].map((topic) => topic.id));
     for (const topicId of ids) {
       const was = before.topics.find((topic) => topic.id === topicId);
@@ -676,6 +680,7 @@ export class TopicService {
       const joined = [...afterMembers].filter((chatId) => !beforeMembers.has(chatId));
       const left = [...beforeMembers].filter((chatId) => !afterMembers.has(chatId));
       const stayed = [...afterMembers].filter((chatId) => beforeMembers.has(chatId));
+      if (joined.length || left.length || wasActive !== nowActive) touchedAny = true;
 
       if (joined.length && now.defaultChannelId && channels?.exists(now.defaultChannelId)) {
         await channels.addMembers(now.defaultChannelId, joined).catch((error) =>
@@ -685,8 +690,10 @@ export class TopicService {
         for (const workspaceId of afterWorkspaces) grantChanges.push({ chatId, workspaceId, topicId, level: levelFor(chatId) });
       }
       for (const chatId of stayed) {
+        // A member that now belongs to the Topic (or no longer does) gets that kind's access on all its workspaces.
+        const ownershipChanged = (before.owners.chats[chatId] === topicId) !== (after.owners.chats[chatId] === topicId);
         for (const workspaceId of afterWorkspaces) {
-          if (!beforeWorkspaces.has(workspaceId)) grantChanges.push({ chatId, workspaceId, topicId, level: levelFor(chatId) });
+          if (!beforeWorkspaces.has(workspaceId) || ownershipChanged) grantChanges.push({ chatId, workspaceId, topicId, level: levelFor(chatId) });
         }
         for (const workspaceId of beforeWorkspaces) {
           if (!afterWorkspaces.has(workspaceId)) grantChanges.push({ chatId, workspaceId, topicId, level: null });
@@ -709,6 +716,8 @@ export class TopicService {
     if (grantChanges.length) await this.changeGrants(grantChanges);
     for (const topicId of released) await this.releaseGrants(topicId);
     for (const { topic, chatIds } of announcements) await this.announceAdded(topic, chatIds, actor);
+    // Open Topic pages read members' channels and access again, now that they are applied.
+    if (touchedAny || grantChanges.length || released.length) hubChangeEvents.emitCanvasTopicsChange();
   }
 
   /** "Timeline Agent added Researcher": a line in the default channel, so the user sees what an agent did. */
@@ -859,6 +868,12 @@ export class TopicService {
       const location = locations.get(chatId)!;
       return { kind: 'chat', droneId: location.droneId, chatName: location.chatName, chatId, addedBy };
     });
+  }
+
+  /** The chats that still exist: channels keep deleted chats as members, by name. */
+  private liveChats(chatIds: string[]): string[] {
+    const locations = this.deps.resolveChats(chatIds);
+    return chatIds.filter((chatId) => locations.has(chatId));
   }
 
   private requireChannels(): TopicChannelPort {

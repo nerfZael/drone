@@ -544,7 +544,8 @@ export class ChannelService {
     return this.memberViews(channel.id);
   }
 
-  async addMembers(actor: ChannelActor, channelId: string, refs: readonly ChannelChatRef[]) {
+  /** `options.topicRules: false` is for the Topic service itself, which keeps its channels' members in step. */
+  async addMembers(actor: ChannelActor, channelId: string, refs: readonly ChannelChatRef[], options: { topicRules?: boolean } = {}) {
     const channel = this.requireRoom(channelId);
     if (actor.kind === 'chat') this.requireMember(channel.id, actor);
     if (!Array.isArray(refs) || refs.length === 0) throw new ChannelError(400, 'at least one chat is required');
@@ -557,7 +558,7 @@ export class ChannelService {
       else notFound.push(describeChatRef(ref));
     }
     if (notFound.length) throw new ChannelError(404, `chat not found: ${notFound.join(', ')}`);
-    if (this.topicHooks) {
+    if (this.topicHooks && options.topicRules !== false) {
       try {
         await this.topicHooks.beforeMembersAdded(channel.id, locations.map((location) => location.chatId), actor);
       } catch (error: any) {
@@ -605,7 +606,7 @@ export class ChannelService {
   }
 
   /** The user removes anyone; a chat removes itself and the chats it added. */
-  async removeMember(actor: ChannelActor, channelId: string, ref: ChannelChatRef): Promise<void> {
+  async removeMember(actor: ChannelActor, channelId: string, ref: ChannelChatRef, options: { topicRules?: boolean } = {}): Promise<void> {
     const channel = this.requireRoom(channelId);
     const chatId = this.memberChatId(channel.id, ref);
     const member = this.repository.getMember(channel.id, chatId);
@@ -616,7 +617,7 @@ export class ChannelService {
         throw new ChannelError(403, 'a chat can only remove itself and the chats it added');
       }
     }
-    const blocker = await this.topicHooks?.leaveBlocker(channel.id, member.chatId);
+    const blocker = options.topicRules === false ? null : await this.topicHooks?.leaveBlocker(channel.id, member.chatId);
     if (blocker) throw new ChannelError(409, blocker);
     await this.deps.subscriptions?.cancelChannelSubscriptions(channel.id, [member.chatId]);
     await this.repository.removeMember(channel.id, member.chatId);

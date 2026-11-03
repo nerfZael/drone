@@ -31,13 +31,11 @@ function fixture(settings: Partial<TopicSettings> = {}) {
     exists: (id) => channels.has(id),
     name: (id) => channels.get(id)?.name ?? null,
     rename: async (id, name) => { channels.get(id)!.name = name; },
+    // As the real port: the Topic service applies its own decisions, without its channel rules.
     addMembers: async (id, chatIds) => {
-      await service.beforeChannelMembersAdded(id, chatIds, { kind: 'user' });
       for (const chatId of chatIds) if (!channels.get(id)!.members.has(chatId)) channels.get(id)!.members.set(chatId, 'mentions');
     },
     removeMember: async (id, chatId) => {
-      const blocker = await service.channelLeaveBlocker(id, chatId);
-      if (blocker) throw new Error(blocker);
       channels.get(id)!.members.delete(chatId);
     },
     memberIds: (id) => [...(channels.get(id)?.members.keys() ?? [])],
@@ -368,5 +366,33 @@ describe('Topics', () => {
     expect(hub.state().owners.chats).toEqual({});
     await hub.topics.apply([{ type: 'rename', topicId: topic.id, name: 'Renamed' }]);
     expect(hub.state().topics[0]!.name).toBe('Renamed');
+  });
+
+  test('a chat added and removed at once ends up out, and its effects never wait on themselves', async () => {
+    const hub = fixture();
+    const topic = await hub.service.createTopic({ name: 'T', full: true });
+    await Promise.all([
+      hub.service.addMembers(topic.id, ['c'], { owned: false }),
+    ]);
+    await hub.service.removeMember(topic.id, 'c');
+    await hub.service.settled();
+    expect(topicMemberChatIds(hub.state().topics[0]!)).toEqual([]);
+    expect(hub.channels.get('ch1')!.members.has('c')).toBe(false);
+    expect(hub.accessOf('c', 'w1')).toBeNull();
+  });
+
+  test('a linked member moved into the topic gets the owned access; deleted channel members are skipped', async () => {
+    const hub = fixture();
+    const topic = await hub.service.createTopic({ name: 'T', full: true, chatIds: ['b'] });
+    await hub.service.settled();
+    expect(hub.accessOf('b', 'w1')).toEqual(R);
+    await hub.service.moveToTopic('chats', 'b', topic.id);
+    await hub.service.settled();
+    expect(hub.accessOf('b', 'w1')).toEqual(RW);
+    // A channel whose member chat was deleted becomes a topic all the same.
+    const loose = { id: 'chX', name: 'loose', members: new Map([['a', 'mentions' as const], ['gone', 'mentions' as const]]) };
+    hub.channels.set(loose.id, { name: loose.name, members: loose.members });
+    const fromChannel = await hub.service.createTopic({ name: 'Loose', full: true, fromChannelId: 'chX' });
+    expect(topicMemberChatIds(fromChannel)).toEqual(['a']);
   });
 });

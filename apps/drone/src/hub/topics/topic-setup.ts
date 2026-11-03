@@ -35,9 +35,9 @@ export function channelPort(channels: ChannelService): TopicChannelPort {
       await channels.renameChannel(USER, channelId, name);
     },
     addMembers: async (channelId, chatIds) => {
-      if (chatIds.length) await channels.addMembers(USER, channelId, chatIds.map((chatId) => ({ chatId })));
+      if (chatIds.length) await channels.addMembers(USER, channelId, chatIds.map((chatId) => ({ chatId })), { topicRules: false });
     },
-    removeMember: (channelId, chatId) => channels.removeMember(USER, channelId, { chatId }),
+    removeMember: (channelId, chatId) => channels.removeMember(USER, channelId, { chatId }, { topicRules: false }),
     memberIds: (channelId) => channels.listMembers(USER, channelId).map((member) => member.chatId),
     members: (channelId) => channels.listMembers(USER, channelId).map((member) => ({ chatId: member.chatId, subscription: member.subscription })),
     setSubscription: async (channelId, chatId, mode) => {
