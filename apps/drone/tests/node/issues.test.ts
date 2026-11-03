@@ -165,3 +165,27 @@ test("issues: a trashed Topic's issues are hidden; a deleted one's move to the p
     assert.deepEqual(service.require(1).scope, { kind: 'profile' });
   });
 });
+
+test('issues: changes become subscription events on the issue, its scope and all issues', async () => {
+  const { issueResourceEvents } = await import('../../src/hub/subscriptions/issue-subscription-events');
+  const published: Array<import('../../src/hub/issues/issue-service').IssueDomainEvent> = [];
+  await withIssues(async ({ service, chat }) => {
+    (service as any).deps.publish = (event: any) => { published.push(event); };
+    await service.create({ title: 'Watch me' }, chat('a'));
+    await service.update(1, { status: 'in_progress', title: 'Watch me now' }, USER_ACTOR);
+    await service.comment(1, { body: 'Started.' }, chat('b'));
+  });
+  const events = published.flatMap(issueResourceEvents).map((event) => `${event.eventType} ${event.resourceType}:${event.resourceId}`);
+  assert.deepEqual(events, [
+    'issue.created issues:topic:t1',
+    'issue.created issues:all',
+    'issue.status_changed issue:1',
+    'issue.status_changed issues:topic:t1',
+    'issue.status_changed issues:all',
+    'issue.updated issue:1',
+    'issue.comment.created issue:1',
+  ]);
+  const created = issueResourceEvents(published[0]!)[0]!;
+  assert.equal(created.providerContent.actorChatId, 'a');
+  assert.match(created.summary, /logged I-1: Watch me/);
+});

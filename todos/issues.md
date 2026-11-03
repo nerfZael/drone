@@ -1,6 +1,6 @@
 # Issues
 
-Status: plan, 2026-11-04. Nothing built. Branch `feat/issues` in `../drone-issues`, from `feat/topics` (52e9cd56).
+Status: 2026-11-04. Steps 1–6 built (see Build order); phase 2 next. Branch `feat/issues` in `../drone-issues`, from `feat/topics` (52e9cd56).
 
 **How to read this doc:** later edits will be marked: ~~struck text~~ is removed, ✏️ marks added text. Open
 questions are at the bottom. ✏️ Round 2 (2026-11-04): Q1–Q7 answered and applied. Comments come in now, reusing what
@@ -138,7 +138,9 @@ On the Hub, in `hub.sqlite`, beside change requests:
    between scopes. Topic trash and restore carry their issues.
 5. **References:** `I-12` links in chats, channels, change requests and issues; mention recording; backlinks in the
    detail; issues in a chat's Related.
-6. **Events:** issues as a subscription resource type.
+6. **Events:** issues as a subscription resource type. ✅ Built: `issue` (one issue: `issue.updated`,
+   `issue.status_changed`, `issue.comment.created`) and `issues` (`all`, `profile`, `repo:<root>`, `topic:<id>`:
+   `issue.created`, `issue.status_changed`). A chat is not told about its own changes. Assigning still wakes no one.
 7. ~~Later: a home for change requests (Q4), a board view, comments.~~ ✏️ **Phase 2: change request homes** (Q4).
    Later: a board view.
 

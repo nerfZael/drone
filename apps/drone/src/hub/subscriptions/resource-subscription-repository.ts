@@ -1107,6 +1107,7 @@ export class ResourceSubscriptionRepository {
       if (!parseEvents(row.events_json).includes(event.eventType)) continue;
       if (isChangeRequestEventAtOrBeforeBaseline(row, event)) continue;
       if (isOwnChangeRequestComment(row, event)) continue;
+      if (isOwnIssueChange(row, event)) continue;
       if (!changeRequestReplyReachesSubscriber(row, event)) continue;
       if (
         event.resourceType === 'custom_event' &&
@@ -1827,6 +1828,15 @@ export class ResourceSubscriptionRepository {
         .run(eventCutoff);
     });
   }
+}
+
+/** A chat is never told about issue changes, issues or comments it made itself. */
+function isOwnIssueChange(row: SubscriptionRow, event: ResourceEvent): boolean {
+  return (
+    (event.resourceType === 'issue' || event.resourceType === 'issues') &&
+    typeof event.providerContent.actorChatId === 'string' &&
+    event.providerContent.actorChatId === row.subscriber_chat_id
+  );
 }
 
 /** A chat is never told about comments it wrote or edited itself. */

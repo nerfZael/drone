@@ -28,6 +28,15 @@ export function issueScopeKey(scope: IssueScope): string {
   return scope.kind === 'profile' ? 'profile' : scope.kind === 'repo' ? `repo:${scope.repoRoot}` : `topic:${scope.topicId}`;
 }
 
+/** A scope from its key (profile, repo:<root>, topic:<id>). */
+export function issueScopeFromKey(key: string): IssueScope | null {
+  const value = String(key ?? '').trim();
+  if (value === 'profile') return { kind: 'profile' };
+  if (value.startsWith('repo:') && value.length > 5) return { kind: 'repo', repoRoot: value.slice(5) };
+  if (value.startsWith('topic:') && value.length > 6) return { kind: 'topic', topicId: value.slice(6) };
+  return null;
+}
+
 export function parseIssueScope(value: unknown): IssueScope | null {
   if (!value || typeof value !== 'object') return null;
   const raw = value as Record<string, unknown>;

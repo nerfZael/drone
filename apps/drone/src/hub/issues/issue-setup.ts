@@ -9,7 +9,7 @@ import type { AgentChatWorkspaces } from '../assistant/chat-agent-workspaces';
 import { DiscussionStore } from '../discussions/discussion-store';
 import { issueHomes } from './issue-homes';
 import { IssueRepository } from './issue-repository';
-import { IssueService, type IssueChat } from './issue-service';
+import { IssueService, type IssueChat, type IssueServiceDependencies } from './issue-service';
 import { registerIssueRoutes } from './issue-routes';
 
 /** Issues on this Hub: the store, the service, and its API. Null without the Hub database. */
@@ -20,6 +20,8 @@ export function setUpIssues(input: {
   workspaces: Pick<AgentChatWorkspaces, 'reconcileAccess'>;
   /** The repository (main checkout) of the drone a chat is in, if any. */
   repoOf: (chat: IssueChat) => string | null;
+  /** Event subscriptions hear about issue changes through this. */
+  publish?: IssueServiceDependencies['publish'];
   log?: (level: 'info' | 'warn', message: string, details?: Record<string, unknown>) => void;
 }): IssueService | null {
   if (!input.database) return null;
@@ -47,6 +49,7 @@ export function setUpIssues(input: {
     discussions: new DiscussionStore(input.database),
     homes,
     resolveChat: input.resolveChat,
+    publish: input.publish,
     access: {
       grantWrite: async (chat, targetId) => {
         await input.workspaces.reconcileAccess(chat, targetId, (current) => ({ read: true, write: true, execute: current?.execute ?? false }));

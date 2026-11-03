@@ -44,9 +44,23 @@ export type IssueServiceDependencies = {
   scopeLabel?: (scope: IssueScope) => string;
   /** Scopes whose issues are hidden for now: Topics in trash. */
   hiddenScopes?: () => string[];
+  /** Tells subscriptions what happened (issue and issues resources). Never wakes anyone itself; failures are logged. */
+  publish?: (event: IssueDomainEvent) => Promise<void> | void;
   now?: () => string;
   log?: (level: 'info' | 'warn', message: string, details?: Record<string, unknown>) => void;
 };
+
+/** What happened to an issue, for event subscriptions. */
+export type IssueDomainEvent =
+  | { kind: 'created'; issue: IssueRecord; actor: IssueActor; at: string }
+  | { kind: 'updated'; issue: IssueRecord; actor: IssueActor; at: string; changed: string[]; previousStatus: IssueStatus }
+  | {
+      kind: 'comment';
+      issue: IssueRecord;
+      actor: IssueActor;
+      at: string;
+      comment: { commentId: string; threadId: string; body: string; replyTo: string | null };
+    };
 
 const MAX_TITLE = 300;
 const MAX_DESCRIPTION = 50_000;
@@ -111,7 +125,7 @@ export class IssueService {
     return this.deps.resolveChat(actor.id)?.chatName ?? actor.label ?? 'a deleted chat';
   };
 
-  private scopeLabel = (scope: IssueScope): string => {
+  readonly scopeLabel = (scope: IssueScope): string => {
     if (this.deps.scopeLabel) return this.deps.scopeLabel(scope);
     return scope.kind === 'profile' ? 'Profile' : scope.kind === 'repo' ? scope.repoRoot : `Topic ${scope.topicId}`;
   };
@@ -135,6 +149,7 @@ export class IssueService {
     await this.grantHome(issue.number, [issue.createdBy, issue.assignee]);
     await this.recordMentions(`${title}\n${description}`, { sourceKind: 'issue', sourceId: String(issue.number), sourceLabel: issueReference(issue.number), source: { number: issue.number } }, issue.number);
     this.changed();
+    await this.publish({ kind: 'created', issue, actor, at: issue.createdAt });
     return issue;
   }
 
@@ -149,12 +164,19 @@ export class IssueService {
       const { issues } = this.deps.repository.list({ scopes: [fromKey], limit: 200 });
       if (issues.length === 0) break;
       for (const issue of issues) {
-        await this.deps.repository.update(issue.number, { scope: to }, USER_ACTOR, this.now(), { scope: this.scopeLabel, actor: this.actorLabel });
+        const at = this.now();
+        const { issue: after, changed } = await this.deps.repository.update(issue.number, { scope: to }, USER_ACTOR, at, { scope: this.scopeLabel, actor: this.actorLabel });
+        if (changed.length) await this.publish({ kind: 'updated', issue: after, actor: USER_ACTOR, at, changed, previousStatus: issue.status });
         moved += 1;
       }
     }
     if (moved) this.changed();
     return moved;
+  }
+
+  /** An issue while it exists (not deleted), or null. */
+  find(number: number): IssueRecord | null {
+    return this.deps.repository.get(number);
   }
 
   require(number: number): IssueRecord {
@@ -220,7 +242,8 @@ export class IssueService {
       next.scope = scope;
     }
     if (patch.assignee !== undefined) next.assignee = this.assigneeFrom(patch.assignee, actor);
-    const { issue, changed } = await this.deps.repository.update(number, next, actor, this.now(), { scope: this.scopeLabel, actor: this.actorLabel });
+    const at = this.now();
+    const { issue, changed } = await this.deps.repository.update(number, next, actor, at, { scope: this.scopeLabel, actor: this.actorLabel });
     if (changed.includes('assignee')) {
       await this.grantHome(number, [issue.assignee]);
       // The one it was assigned to keeps writing only if it created the issue.
@@ -231,6 +254,7 @@ export class IssueService {
     if (changed.includes('description') || changed.includes('title')) {
       await this.recordMentions(`${issue.title}\n${issue.description}`, { sourceKind: 'issue', sourceId: String(number), sourceLabel: issueReference(number), source: { number } }, number);
     }
+    if (changed.length) await this.publish({ kind: 'updated', issue, actor, at, changed, previousStatus: before.status });
     return issue;
   }
 
@@ -266,6 +290,14 @@ export class IssueService {
       source: { number, commentId: result.commentId },
     }, number);
     this.changed();
+    const replyTo = input.replyTo ? String(input.replyTo) : null;
+    await this.publish({
+      kind: 'comment',
+      issue: this.require(number),
+      actor,
+      at: this.now(),
+      comment: { commentId: result.commentId, threadId: result.threadId, body: String(input.body ?? '').trim(), replyTo },
+    });
     return result;
   }
 
@@ -324,6 +356,15 @@ export class IssueService {
   // ------------------------------------------------------------------------------------------------ homes
 
   /** The issue's creator and assignee write to its home (agents get it through their Workspaces selection). */
+  private async publish(event: IssueDomainEvent): Promise<void> {
+    if (!this.deps.publish) return;
+    try {
+      await this.deps.publish(event);
+    } catch (error: any) {
+      this.deps.log?.('warn', 'an issue event could not be published', { number: event.issue.number, kind: event.kind, error: String(error?.message ?? error) });
+    }
+  }
+
   private async grantHome(number: number, actors: IssueActor[]): Promise<void> {
     const chats = actors.flatMap((actor) => (actor.kind === 'chat' ? [actor.id] : []));
     if (chats.length === 0 || !this.deps.access) return;

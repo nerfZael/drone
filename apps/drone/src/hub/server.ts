@@ -10,7 +10,7 @@ import { getArchiveStore } from './archive/archive-store';
 import { captureLegacyTerminalSnapshot } from './terminal-legacy-snapshot';
 import { readChatIdleStatus } from './chat-idle-status';
 import { getChatQuestionRequestService } from './chat-question-requests';
-import { ExpiringMap } from '@drone/hub-model';
+import { ExpiringMap, issueScopeFromKey } from '@drone/hub-model';
 import { getCodexOpenRouterCatalog } from './codex-openrouter-catalog';
 import { registerUsageRoutes } from './routes/usage-routes';
 import { registerChatStepsRoutes } from './routes/chat-steps-routes';
@@ -357,6 +357,7 @@ import { canvasTopics } from './canvas-topics';
 import { userWorkspaces } from './user-workspaces';
 import { setUpTopics } from './topics/topic-setup';
 import { setUpIssues } from './issues/issue-setup';
+import type { IssueService } from './issues/issue-service';
 import { appendBranchHistory, chatBranches } from './topics/topic-branches';
 import { chatHomes } from './chat-homes';
 import { registerFolderWorkspace, resolveFolderWorkspace } from './folder-workspaces';
@@ -5808,6 +5809,8 @@ async function startDroneHubApiServerWithLifecycle(
     if (!option.path) throw new Error(`Workspace ${target.name} has no folder to watch.`);
     return { id: target.id, name: option.name, runtime: 'host', root: option.path };
   };
+  // Set once issues are up (further down); subscriptions read issue titles and scope names through it.
+  let issueServiceForSubscriptions: IssueService | null = null;
   const resourceSubscriptionService = resourceSubscriptionRepository
     ? new ResourceSubscriptionService({
         repository: resourceSubscriptionRepository,
@@ -5823,6 +5826,14 @@ async function startDroneHubApiServerWithLifecycle(
         readCustomEventHistorySourceIds:
           createCustomEventHistorySourceReader(loadCanonicalActiveModel),
         resolveChannelName: (channelId) => channelRepository?.getChannel(channelId)?.name ?? null,
+        resolveIssue: (issueNumber) => {
+          const issue = issueServiceForSubscriptions?.find(issueNumber);
+          return issue ? { number: issue.number, title: issue.title } : null;
+        },
+        issueScopeLabel: (scopeKey) => {
+          const scope = issueScopeFromKey(scopeKey);
+          return scope && issueServiceForSubscriptions ? issueServiceForSubscriptions.scopeLabel(scope) : null;
+        },
         authorizeDelivery: createResourceSubscriptionDeliveryAuthorizer({
           resolveChatResource: (resourceId) =>
             resourceSubscriptionRepository.resolveChatResource(resourceId),
@@ -6399,9 +6410,10 @@ async function startDroneHubApiServerWithLifecycle(
       const drone = model?.drones?.[chat.droneId];
       return String(drone?.repoPath ?? '').trim() || null;
     },
+    publish: (event) => resourceSubscriptionService?.publishIssue(event),
     log: hubLog,
   });
-  void issueService;
+  issueServiceForSubscriptions = issueService;
   setUpTopics({
     router: apiRouter,
     channels: channelService,
