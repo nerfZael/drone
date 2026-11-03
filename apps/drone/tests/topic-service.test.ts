@@ -47,6 +47,7 @@ function fixture(settings: Partial<TopicSettings> = {}) {
   const trashedChats = new Set<string>();
   const trashedWorkspaces = new Set<string>();
   let trashRecords: Record<string, any> = {};
+  let pendingChats: any[] = [];
   const archived: any[] = [];
   const workspaces = new Map<string, { id: string; name: string; root: string; missing: boolean }>();
   let nextWorkspace = 1;
@@ -73,6 +74,8 @@ function fixture(settings: Partial<TopicSettings> = {}) {
       restore: async (chat) => { for (const [id, location] of chats) if (location.droneId === chat.droneId && location.chatName === chat.chatName) trashedChats.delete(id); },
     },
     trash: { read: async () => structuredClone(trashRecords), write: async (value) => { trashRecords = structuredClone(value); } },
+    pending: { read: async () => structuredClone(pendingChats), write: async (value) => { pendingChats = structuredClone(value); } },
+    chatIdOf: (droneId, chatName) => [...chats.values()].find((chat) => chat.droneId === droneId && chat.chatName === chatName)?.chatId ?? null,
     archive: async (input) => { archived.push(input); },
     access: {
       reconcile: async (chat, workspaceId, decide) => {
@@ -394,5 +397,19 @@ describe('Topics', () => {
     hub.channels.set(loose.id, { name: loose.name, members: loose.members });
     const fromChannel = await hub.service.createTopic({ name: 'Loose', full: true, fromChannelId: 'chX' });
     expect(topicMemberChatIds(fromChannel)).toEqual(['a']);
+  });
+
+  test('a container chat started from a topic joins it, owned, once its drone has made it', async () => {
+    const hub = fixture();
+    const topic = await hub.service.createTopic({ name: 'T', full: true });
+    await hub.service.addPendingChat(topic.id, { droneId: 'd2', chatName: 'default' });
+    expect(topicMemberChatIds(hub.state().topics[0]!)).toEqual([]);
+    hub.chats.set('n', { chatId: 'n', droneId: 'd2', chatName: 'default', droneName: 'New' });
+    await hub.service.chatWritten('d2', 'other', 'x');
+    await hub.service.chatWritten('d2', 'default', 'n');
+    await hub.service.settled();
+    expect(hub.state().owners.chats).toEqual({ n: topic.id });
+    expect(hub.accessOf('n', 'w1')).toEqual(RW);
+    expect(await hub.service.hasPendingChats()).toBe(false);
   });
 });

@@ -38,17 +38,18 @@ Built, steps 1–8, in seven commits after the plan commit. Everything is behind
 - **Every Topic change goes through the canvas topics store.** After each change the Hub compares members before and
   after and applies joins and leaves from the difference, so the canvas, sidebar, MCP and Topic page all follow the
   same rules.
-- **New agent** is a dialog (message, Host/Container, optional name) on the Topic page and the sidebar's Topic menu,
-  not the shared composer with a context chip. It uses the default agent and model. A container agent joins the
-  Topic when its drone has made its chat, which this window watches for. There is no New agent entry on a Topic
-  channel or a member chat yet.
+- **New agent** is a dialog with the composers' own agent, model and access picker, Host/Container and an optional
+  name. It starts from the Topic page, the sidebar's Topic menu, a Topic channel's header (it joins that channel too),
+  and a member chat (sidebar chat menu, or the chat's row under its Topic: it is made by that chat). A container agent
+  joins the Topic when its drone first writes the chat; the Hub keeps that wait (`topics.pending-chats`, one day).
 - **The chat header chip** sits in the chat's metadata line (beside Host), with **Related** as a popover next to it.
   Related covers chats only, not change requests, channels or workspaces.
 - **Status document** is picked from the markdown files at the top of a Topic workspace (Files tab → Status
   document…), not from the explorer's context menu.
-- **Add to topic…** exists on sidebar chats, channels, drones and change requests. Files, worktrees and workspaces are
-  added from the canvas (as before), and workspaces from the Files tab. Dragging onto a Topic in the sidebar is not
-  built.
+- **Add to topic…** is on sidebar chats, channels, drones, change requests, Explorer files and folders (context
+  menu), worktrees (right-click in the Changes worktree picker) and workspaces (right-click in the Explorer's
+  workspace switcher). **Dropping on a Topic in the sidebar** takes sidebar chats, drones and folders, and files,
+  workspaces and worktrees dragged from the explorers, as the canvas does.
 - **Deleting a plain Topic** deletes it at once, as canvas topics always did; only full Topics go to trash.
 - **Archived Topics** are listed in Settings → Topics; agents have no tool to read them yet.
 

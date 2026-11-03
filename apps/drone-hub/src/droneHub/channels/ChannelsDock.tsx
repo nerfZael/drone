@@ -35,6 +35,7 @@ import { chatDisplayName, isChatWorking, sharedDroneName } from './channel-prese
 import { subscribeCanvasTopics, useCanvasTopicsStore } from '../canvas/canvas-topics-store';
 import { topicsApi, useTopicsEnabled } from '../topics/topics-api';
 import { chooseTopicFor } from '../topics/TopicChooser';
+import { TopicChannelNewAgent } from '../topics/TopicChannelNewAgent';
 import { openTopicPage } from '../topics/topic-page-store';
 
 type Props = {
@@ -737,12 +738,14 @@ function ChannelHeader({
           ) : null}
         </div>
       ) : null}
+      <span className="min-w-0 flex-1" aria-hidden="true" />
+      <TopicChannelNewAgent channelId={channel.id} channelName={channel.name} />
       <button
         type="button"
         onClick={onToggleMembers}
         aria-pressed={membersOpen}
         title={membersOpen ? 'Hide members' : 'Show members'}
-        className={`ml-auto inline-flex h-8 shrink-0 items-center gap-2 rounded-full pl-1 pr-2.5 text-12 tabular-nums ${
+        className={`inline-flex h-8 shrink-0 items-center gap-2 rounded-full pl-1 pr-2.5 text-12 tabular-nums ${
           membersOpen ? 'bg-[var(--selected)] text-[var(--fg)]' : 'text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg-secondary)]'
         }`}
       >

@@ -21,6 +21,7 @@ import { openTopicPage, useTopicPageStore } from './topic-page-store';
 import { findChatById, useTopicsContext } from './TopicsContext';
 import { renameTopic, deleteTopic } from './topic-actions';
 import { startAgentInTopic } from './TopicNewAgent';
+import { TopicDropTarget } from './TopicDropTarget';
 
 const FOLDED_KEY = 'drone-hub:topics:folded';
 
@@ -75,6 +76,7 @@ export function TopicsSidebarSection() {
   const confirm = useAppConfirmDialog();
   const [folded, setFolded] = React.useState<Record<string, boolean>>(() => (typeof window === 'undefined' ? {} : readFolded()));
   const [menu, setMenu] = React.useState<{ x: number; y: number; topic: CanvasTopic } | null>(null);
+  const [chatMenu, setChatMenu] = React.useState<{ x: number; y: number; topic: CanvasTopic; chatId: string; droneId: string; chatName: string; owned: boolean } | null>(null);
   const [renaming, setRenaming] = React.useState<string | null>(null);
   const [creating, setCreating] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -149,7 +151,8 @@ export function TopicsSidebarSection() {
           .filter((member) => member.found)
           .sort((a, b) => Number(b.owned) - Number(a.owned));
         return (
-          <div key={topic.id} className="flex flex-col gap-0" onContextMenu={(event) => {
+          <TopicDropTarget key={topic.id} topic={topic} onError={setError}>
+          <div className="flex flex-col gap-0" onContextMenu={(event) => {
             event.preventDefault();
             setMenu({ x: event.clientX, y: event.clientY, topic });
           }}>
@@ -218,6 +221,11 @@ export function TopicsSidebarSection() {
                       key={chatId}
                       type="button"
                       onClick={() => openChat(drone.id, chatName)}
+                      onContextMenu={(event) => {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        setChatMenu({ x: event.clientX, y: event.clientY, topic, chatId, droneId: drone.id, chatName, owned });
+                      }}
                       className={`relative flex items-center gap-1 rounded border text-left transition-colors ${density.chatRow} ${sidebarChatRowTone({ selected: !openTopicId && selectedChat?.droneId === drone.id && selectedChat.chatName === chatName })} ${owned ? '' : 'opacity-70'}`}
                       title={`${chatName} · ${drone.name}${owned ? '' : ' · linked'}`}
                       aria-label={`${topic.name} / ${chatName}`}
@@ -233,10 +241,36 @@ export function TopicsSidebarSection() {
               </div>
             ) : null}
           </div>
+          </TopicDropTarget>
         );
       })}
       {menu ? (
         <SidebarContextMenu x={menu.x} y={menu.y} label={`Topic ${menu.topic.name}`} items={menuItems(menu.topic)} onClose={() => setMenu(null)} />
+      ) : null}
+      {chatMenu ? (
+        <SidebarContextMenu
+          x={chatMenu.x}
+          y={chatMenu.y}
+          label={chatMenu.chatName}
+          onClose={() => setChatMenu(null)}
+          items={[
+            { id: 'open', label: 'Open chat', onSelect: () => openChat(chatMenu.droneId, chatMenu.chatName) },
+            {
+              id: 'new-agent',
+              label: 'New agent from this chat…',
+              onSelect: () => startAgentInTopic({ topic: chatMenu.topic, creator: { chatId: chatMenu.chatId, droneId: chatMenu.droneId, chatName: chatMenu.chatName } }),
+            },
+            ...(chatMenu.owned
+              ? []
+              : [{
+                id: 'remove',
+                label: `Remove from ${chatMenu.topic.name}`,
+                tone: 'danger' as const,
+                separatorBefore: true,
+                onSelect: () => void topicsApi.removeMember(chatMenu.topic.id, chatMenu.chatId).catch((cause) => setError(String(cause?.message ?? cause))),
+              }]),
+          ]}
+        />
       ) : null}
     </section>
   );

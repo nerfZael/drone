@@ -1,5 +1,6 @@
 import React from 'react';
 import { useTopicsEnabled } from '../topics/topics-api';
+import { chooseTopicFor } from '../topics/TopicChooser';
 import { subscribeCanvasTopics, useCanvasTopicsStore } from '../canvas/canvas-topics-store';
 import { Popover } from 'radix-ui';
 import type { ChatWorkspaceCatalog } from '@drone/assistant-chat';
@@ -205,6 +206,12 @@ export function ExplorerWorkspaceSwitcher({
         role="option"
         aria-selected={selected}
         onClick={() => choose(workspace)}
+        onContextMenu={topicsEnabled && workspace ? (event) => {
+          event.preventDefault();
+          setOpen(false);
+          chooseTopicFor({ kind: 'items', items: [{ kind: 'workspace', browseId: workspace.browseId, name: workspace.name }], label: workspace.name });
+        } : undefined}
+        title={topicsEnabled && workspace ? 'Right-click to add it to a topic' : undefined}
         className={`flex w-full min-w-0 items-center gap-2 rounded-[var(--radius-medium)] px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--hover)] ${
           selected ? 'bg-[var(--accent-subtle)] text-[var(--fg)]' : 'text-[var(--fg-secondary)]'
         }`}

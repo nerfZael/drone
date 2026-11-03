@@ -6533,7 +6533,11 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     busyChatNodeIds: busyChatNodeIdSet,
     unreadByChatNodeId: unreadAgentMessageByChatNodeId,
     selectedChat: selectedDrone ? { droneId: String(selectedDrone), chatName: String(selectedChat ?? '').trim() || 'default' } : null,
-  }), [busyChatNodeIdSet, drones, requestRightPanelTab, selectDroneChat, selectedChat, selectedDrone, unreadAgentMessageByChatNodeId]);
+    agentEntries: spawnAgentMenuEntries,
+    resolveAgentKey: resolveAgentKeyToConfig,
+    spawnAgentKey: String(spawnAgentKey ?? '').trim() || 'builtin:cursor',
+    spawnModel: String(spawnModel ?? '').trim(),
+  }), [busyChatNodeIdSet, drones, requestRightPanelTab, resolveAgentKeyToConfig, selectDroneChat, selectedChat, selectedDrone, spawnAgentKey, spawnAgentMenuEntries, spawnModel, unreadAgentMessageByChatNodeId]);
 
   const sidebarProps: DroneSidebarProps = useDroneHubSidebarProps({
     dronesError,

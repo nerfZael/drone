@@ -6394,6 +6394,11 @@ async function startDroneHubApiServerWithLifecycle(
     workspaces: agentChatWorkspaces,
     resolveChats: (chatIds) => resourceSubscriptionRepository?.resolveChatResources(chatIds) ?? new Map(),
     changeRequests: () => changeRequestService?.listRecords() ?? [],
+    chatIdOf: (droneId, chatName) => {
+      const model: any = readCanonicalChatActivityModel(droneId, chatName);
+      const id = model?.drones?.[droneId]?.chats?.[chatName]?.id;
+      return typeof id === 'string' && id.trim() ? id.trim() : null;
+    },
     memberBranches: async (chatIds) => {
       const locations = resourceSubscriptionRepository?.resolveChatResources(chatIds) ?? new Map();
       const out: Array<{ repoRoot: string; branch: string; path: string; chatId: string; droneId: string; current: boolean }> = [];

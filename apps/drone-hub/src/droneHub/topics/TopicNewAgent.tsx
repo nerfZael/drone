@@ -4,24 +4,37 @@ import type { CanvasTopic } from '@drone/hub-model';
 import { UiButton, UiDialog } from '../../ui';
 import { requestJson } from '../http';
 import { sendDroneChatPrompt } from '../app/chat-api';
+import { chatPathRef } from '../app/chat-identity';
+import { rememberAgentModelPick, rememberedAgentModelPick } from '../app/agent-model-picks';
+import { agentAccessChoiceGroups, agentAccessSupport } from '../app/agent-access-choice-groups';
+import { newChatConfigurationForAgent } from '../app/new-chat-creation';
+import { useDroneHubUiStore } from '../app/use-drone-hub-ui-store';
+import { ChatComposerRuntimePicker } from '../chat/ChatComposerRuntimePicker';
+import { useCanvasModelPicker } from '../canvas/CanvasDraftControls';
+import { canvasSettingsForAgent, normalizeCanvasNewCardSettings, type CanvasNewCardSettings } from '../canvas/canvas-new-card-settings';
 import { setTopicChatDrone, setTopicRepoPath } from '../canvas/topic-items';
 import { addChannelMembers } from '../channels/channels-api';
-import { announceTopicChanged, topicsApi } from './topics-api';
+import { announceTopicChanged } from './topics-api';
 import { useTopicsContext } from './TopicsContext';
 import { RuntimeIcon } from './TopicsSidebarSection';
 
-/** Where a new agent starts from: a Topic, optionally one of its channels it also joins. */
-export type TopicNewAgentRequest = { topic: CanvasTopic; channelId?: string; channelName?: string };
+/**
+ * Where a new agent starts from: a Topic, optionally one of its channels (it joins that too), or a member chat (it is
+ * made by that chat, as when an agent creates one).
+ */
+export type TopicNewAgentRequest = {
+  topic: CanvasTopic;
+  channelId?: string;
+  channelName?: string;
+  creator?: { chatId: string; droneId: string; chatName: string };
+};
 
 export const useTopicNewAgentStore = create<{
   request: TopicNewAgentRequest | null;
-  /** Container chats made from a Topic, joined once their drone gives them an id. */
-  pending: Array<{ droneId: string; chatName: string; topicId: string; channelId?: string }>;
   open: (request: TopicNewAgentRequest) => void;
   close: () => void;
 }>()((set) => ({
   request: null,
-  pending: [],
   open: (request) => set({ request }),
   close: () => set({ request: null }),
 }));
@@ -30,32 +43,33 @@ export function startAgentInTopic(request: TopicNewAgentRequest): void {
   useTopicNewAgentStore.getState().open(request);
 }
 
-/** Joins container chats to their Topic as soon as their drone has made them. */
-function usePendingJoins() {
-  const { droneById } = useTopicsContext();
-  const pending = useTopicNewAgentStore((state) => state.pending);
-  React.useEffect(() => {
-    for (const entry of pending) {
-      const chatId = droneById[entry.droneId]?.chatIds?.[entry.chatName];
-      if (!chatId) continue;
-      useTopicNewAgentStore.setState((state) => ({ pending: state.pending.filter((item) => item !== entry) }));
-      void topicsApi.addMembers(entry.topicId, [chatId], true)
-        .then(() => (entry.channelId ? addChannelMembers(entry.channelId, [{ chatId }]) : undefined))
-        .catch(() => announceTopicChanged());
-    }
-  }, [droneById, pending]);
+const SETTINGS_KEY = 'drone-hub:topics:new-agent-settings';
+
+function rememberedSettings(): CanvasNewCardSettings | null {
+  try {
+    return normalizeCanvasNewCardSettings(JSON.parse(window.localStorage.getItem(SETTINGS_KEY) ?? 'null'));
+  } catch {
+    return null;
+  }
+}
+
+function rememberSettings(settings: CanvasNewCardSettings): void {
+  try {
+    window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // Remembered only where storage works.
+  }
 }
 
 /**
- * New agent, started from a Topic: one message, and where it runs. On this computer it is a new chat in the Topic's
- * host drone (asked once, then remembered on the Topic); in a container it is a new drone in the Topic's repository.
- * Either way the chat belongs to the Topic.
+ * New agent, started from a Topic: the first message, the agent with its model and access (the composers' own
+ * picker), and where it runs. On this computer it is a new chat in the Topic's host drone (kept on the Topic for next
+ * time); in a container it is a new drone in the Topic's repository. Either way the chat belongs to the Topic.
  */
 export function TopicNewAgentDialog() {
-  usePendingJoins();
   const request = useTopicNewAgentStore((state) => state.request);
   const close = useTopicNewAgentStore((state) => state.close);
-  const { drones, droneById, openChat } = useTopicsContext();
+  const { drones, droneById, openChat, agentEntries, resolveAgentKey, spawnAgentKey, spawnModel } = useTopicsContext();
   const [where, setWhere] = React.useState<'host' | 'container'>('host');
   const [droneId, setDroneId] = React.useState('');
   const [repoPath, setRepoPath] = React.useState('');
@@ -63,25 +77,66 @@ export function TopicNewAgentDialog() {
   const [message, setMessage] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [settings, setSettings] = React.useState<CanvasNewCardSettings>(() => defaultSettings());
   const hostDrones = React.useMemo(() => drones.filter((drone) => drone.runtime === 'host'), [drones]);
   const repos = React.useMemo(() => [...new Set(drones.map((drone) => drone.repoPath).filter(Boolean))].sort(), [drones]);
+
+  function defaultSettings(): CanvasNewCardSettings {
+    const ui = useDroneHubUiStore.getState();
+    return rememberedSettings() ?? {
+      agentKey: spawnAgentKey,
+      model: spawnModel,
+      reasoning: String(ui.spawnReasoning ?? '').trim(),
+      permissionMode: ui.spawnAgentPermissionMode,
+      approvalPolicy: ui.spawnApprovalPolicy,
+    };
+  }
 
   React.useEffect(() => {
     if (!request) return;
     const topic = request.topic;
-    const chosen = topic.chatDroneId && droneById[topic.chatDroneId]?.runtime === 'host' ? topic.chatDroneId : '';
+    const creatorDrone = request.creator ? droneById[request.creator.droneId] : undefined;
+    // A chat started from a member chat goes beside it when that is on this computer.
+    const chosen = creatorDrone?.runtime === 'host'
+      ? creatorDrone.id
+      : topic.chatDroneId && droneById[topic.chatDroneId]?.runtime === 'host' ? topic.chatDroneId : '';
     setDroneId(chosen || hostDrones[0]?.id || '');
-    setRepoPath(topic.repoPath || repos[0] || '');
-    setWhere(chosen || !topic.repoPath ? 'host' : 'container');
+    setRepoPath(topic.repoPath || creatorDrone?.repoPath || repos[0] || '');
+    setWhere(chosen || !(topic.repoPath || creatorDrone?.repoPath) ? 'host' : 'container');
     setName('');
     setMessage('');
     setError(null);
     setBusy(false);
+    setSettings(defaultSettings());
     // A fresh form for each request; the drone list only seeds it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request]);
+
+  const agent = React.useMemo(() => resolveAgentKey(settings.agentKey), [resolveAgentKey, settings.agentKey]);
+  const changeSettings = (next: CanvasNewCardSettings) => {
+    setSettings(next);
+    rememberSettings(next);
+  };
+  const modelPicker = useCanvasModelPicker({
+    agent,
+    agentKey: settings.agentKey,
+    model: settings.model,
+    reasoning: settings.reasoning,
+    onChange: (patch) => {
+      const next = { ...settings, ...patch };
+      rememberAgentModelPick(next.agentKey, { model: next.model, reasoning: next.reasoning });
+      changeSettings(next);
+    },
+    disabled: busy,
+  });
   if (!request) return null;
   const { topic } = request;
+  const agentLabel = (() => {
+    for (const entry of agentEntries) {
+      if (entry.kind !== 'separator' && entry.value === settings.agentKey && typeof entry.label === 'string') return entry.label;
+    }
+    return agent.kind === 'custom' ? agent.label || agent.id : settings.agentKey;
+  })();
 
   const submit = async () => {
     const prompt = message.trim();
@@ -91,6 +146,7 @@ export function TopicNewAgentDialog() {
     }
     setBusy(true);
     setError(null);
+    const configuration = newChatConfigurationForAgent(agent, settings);
     try {
       if (where === 'host') {
         const drone = droneById[droneId];
@@ -100,7 +156,22 @@ export function TopicNewAgentDialog() {
         const created = await requestJson<{ chatId: string | null }>(`/api/drones/${encodeURIComponent(drone.id)}/chats`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ name: chatName, topicId: topic.id }),
+          body: JSON.stringify({
+            name: chatName,
+            topicId: topic.id,
+            ...(request.creator ? { createdBy: { kind: 'chat', ...request.creator } } : {}),
+          }),
+        });
+        await requestJson(`/api/drones/${encodeURIComponent(drone.id)}/chats/${chatPathRef(drone.id, chatName)}/config`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            agent: configuration.agent,
+            model: configuration.model ?? null,
+            reasoning: configuration.reasoning ?? null,
+            agentPermissionMode: configuration.agentPermissionMode,
+            ...(configuration.approvalPolicy ? { approvalPolicy: configuration.approvalPolicy } : {}),
+          }),
         });
         if (request.channelId && created.chatId) await addChannelMembers(request.channelId, [{ chatId: created.chatId }]);
         await sendDroneChatPrompt(requestJson, { droneId: drone.id, chatName, prompt });
@@ -117,13 +188,21 @@ export function TopicNewAgentDialog() {
             repoPath,
             ...(name.trim() ? { name: name.trim() } : {}),
             seedChat: 'default',
+            seedAgent: configuration.agent,
+            ...(configuration.model ? { seedModel: configuration.model } : {}),
+            ...(configuration.reasoning ? { seedReasoning: configuration.reasoning } : {}),
+            ...(configuration.agentPermissionMode !== 'execute' ? { seedAgentPermissionMode: configuration.agentPermissionMode } : {}),
+            ...(configuration.approvalPolicy && configuration.approvalPolicy !== 'ask' ? { seedApprovalPolicy: configuration.approvalPolicy } : {}),
             seedPrompt: prompt,
             seedSubmittedAt: new Date().toISOString(),
           }),
         });
-        useTopicNewAgentStore.setState((state) => ({
-          pending: [...state.pending, { droneId: data.id, chatName: 'default', topicId: topic.id, ...(request.channelId ? { channelId: request.channelId } : {}) }],
-        }));
+        // The drone makes its chat once it has started; the Hub joins it to the topic then.
+        await requestJson(`/api/topics/${encodeURIComponent(topic.id)}/pending-chats`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ droneId: data.id, chatName: 'default', ...(request.channelId ? { channelId: request.channelId } : {}) }),
+        });
         close();
       }
     } catch (cause: any) {
@@ -137,12 +216,17 @@ export function TopicNewAgentDialog() {
       on ? 'border-[var(--accent-border)] bg-[var(--accent-subtle)] text-[var(--fg-strong)]' : 'border-[var(--border-subtle)] text-[var(--muted)] hover:text-[var(--fg-secondary)]'
     }`;
   const fieldClass = 'h-8 min-w-0 rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--panel)] px-2 text-13 text-[var(--fg)] outline-none focus:border-[var(--accent-border)]';
+  const description = request.creator
+    ? `Made by ${request.creator.chatName}; it belongs to the topic.`
+    : request.channelName
+      ? `It belongs to the topic and joins #${request.channelName}.`
+      : 'It belongs to the topic: its channel, its workspaces, and the topic as its home.';
   return (
     <UiDialog
       open
       onClose={close}
       title={`New agent in ${topic.name}`}
-      description={request.channelName ? `It joins the topic and #${request.channelName}.` : 'It belongs to the topic: its channel, its workspaces, and the topic as its home.'}
+      description={description}
       size="medium"
       footer={
         <div className="flex w-full items-center gap-2">
@@ -165,6 +249,26 @@ export function TopicNewAgentDialog() {
           rows={5}
           className="min-h-24 rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--panel)] p-2.5 text-13 text-[var(--fg)] outline-none focus:border-[var(--accent-border)]"
         />
+        <div className="flex flex-wrap items-center gap-2" data-topic-new-agent-picker="">
+          <ChatComposerRuntimePicker inDialog config={{
+            agent: {
+              value: settings.agentKey,
+              label: agentLabel,
+              entries: agentEntries,
+              onChange: (key) => changeSettings(canvasSettingsForAgent(settings, key, resolveAgentKey(key), rememberedAgentModelPick(key))),
+              disabled: busy,
+            },
+            model: modelPicker,
+            choiceGroups: agentAccessChoiceGroups({
+              permissionMode: settings.permissionMode,
+              onPermissionModeChange: (permissionMode) => changeSettings({ ...settings, permissionMode }),
+              approvalPolicy: settings.approvalPolicy,
+              onApprovalPolicyChange: (approvalPolicy) => changeSettings({ ...settings, approvalPolicy }),
+              ...agentAccessSupport(agent),
+              disabled: busy,
+            }),
+          }} />
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className={choiceClass(where === 'host')} onClick={() => setWhere('host')} aria-pressed={where === 'host'}>
             <RuntimeIcon runtime="host" /> Host

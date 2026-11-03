@@ -1,5 +1,7 @@
 import React from 'react';
 import type { DroneSummary } from '../types';
+import type { ChatAgentConfig } from '../../domain';
+import type { UiMenuSelectEntry } from '../../ui/components/MenuSelect';
 
 /**
  * What Topic views need from the app around them: the drones, and the app's own ways to open a chat and to start one.
@@ -18,6 +20,12 @@ export type TopicsContextValue = {
   unreadByChatNodeId: Readonly<Record<string, boolean>>;
   /** The chat open in the main area, if any. */
   selectedChat?: { droneId: string; chatName: string } | null;
+  /** The agents a new chat can use, as the composers' agent menus list them. */
+  agentEntries: UiMenuSelectEntry[];
+  resolveAgentKey: (key: string) => ChatAgentConfig;
+  /** The agent and model new chats start with (the app's spawn choice). */
+  spawnAgentKey: string;
+  spawnModel: string;
 };
 
 const EMPTY: TopicsContextValue = {
@@ -27,6 +35,10 @@ const EMPTY: TopicsContextValue = {
   openCanvas: () => {},
   busyChatNodeIds: new Set(),
   unreadByChatNodeId: {},
+  agentEntries: [],
+  resolveAgentKey: () => ({ kind: 'builtin', id: 'cursor' }) as ChatAgentConfig,
+  spawnAgentKey: 'builtin:cursor',
+  spawnModel: '',
 };
 
 export const TopicsContext = React.createContext<TopicsContextValue>(EMPTY);

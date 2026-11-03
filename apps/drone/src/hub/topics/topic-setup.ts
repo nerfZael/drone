@@ -8,6 +8,7 @@ import { TopicGrants } from './topic-grants';
 import { droneRootPath } from '../../host/paths';
 import { isFullTopic } from '@drone/hub-model';
 import { archiveTopic } from './topic-archive';
+import { hubChangeEvents } from '../hub-change-events';
 import { chatRelated, readCreationLinks } from './topic-related';
 import {
   TopicService,
@@ -106,6 +107,8 @@ export function setUpTopics(input: {
   changeRequests?: () => TopicChangeRequestRecord[];
   chats?: TopicChatPort;
   memberBranches?: (chatIds: string[]) => Promise<TopicMemberBranch[]>;
+  /** A chat's id by its drone and name, or null while it has none. */
+  chatIdOf?: (droneId: string, chatName: string) => string | null;
   log?: (level: 'info' | 'warn', message: string, details?: Record<string, unknown>) => void;
 }): TopicService {
   const channels = input.channels ? channelPort(input.channels) : null;
@@ -118,6 +121,7 @@ export function setUpTopics(input: {
     access,
     resolveChats: input.resolveChats,
     chats: input.chats,
+    chatIdOf: input.chatIdOf,
     archive: async ({ topic, record, channelIds, workspaceFolders }) => {
       const channelService = input.channels;
       await archiveTopic({
@@ -142,6 +146,20 @@ export function setUpTopics(input: {
     channelDeleted: (channelId) => service.channelDeleted(channelId),
   });
   setTopicChatCreatedHook((created) => service.chatCreated(created));
+  // Container chats started from a Topic join it once their drone has made them.
+  let pendingChats = true;
+  hubChangeEvents.onChatWrite(({ droneId, chatName }) => {
+    if (!pendingChats || !input.chatIdOf) return;
+    void service.hasPendingChats()
+      .then(async (any) => {
+        pendingChats = any;
+        if (any) await service.chatWritten(droneId, chatName, input.chatIdOf!(droneId, chatName));
+      })
+      .catch(() => undefined);
+  });
+  service.onPendingChat(() => {
+    pendingChats = true;
+  });
   setTopicDeleteHook(async (topicId) => {
     const topic = (await service.state()).topics.find((item) => item.id === topicId);
     if (!topic || !isFullTopic(topic) || topic.trashedAt) return false;

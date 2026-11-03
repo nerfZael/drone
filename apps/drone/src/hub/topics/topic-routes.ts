@@ -121,6 +121,14 @@ export function registerTopicRoutes(
     await service.removeMember(params.id!, params.chatId!, actor);
   }));
 
+  router.post('/api/topics/:id/pending-chats', handle(async ({ actor, params, body }) => {
+    userOnly(actor, 'start agents in topics');
+    const droneId = String(body?.droneId ?? '').trim();
+    const chatName = String(body?.chatName ?? '').trim() || 'default';
+    if (!droneId) throw new TopicError(400, 'Say which drone will make the chat.');
+    await service.addPendingChat(params.id!, { droneId, chatName, channelId: typeof body?.channelId === 'string' ? body.channelId : undefined });
+  }));
+
   router.post('/api/topics/:id/channels', handle(async ({ actor, params, body }) => {
     userOnly(actor, 'create channels');
     return { channel: await service.createChannel(params.id!, body?.name, strings(body?.chatIds)) };

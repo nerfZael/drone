@@ -1,6 +1,7 @@
 import React from 'react';
 import { useTopicsContext } from '../topics/TopicsContext';
 import { useTopicsEnabled } from '../topics/topics-api';
+import { chooseTopicFor } from '../topics/TopicChooser';
 import { subscribeCanvasTopics, useCanvasTopicsStore } from '../canvas/canvas-topics-store';
 import { Popover } from 'radix-ui';
 import {
@@ -185,6 +186,16 @@ export function ChangesWorktreeSwitcher({
                       setWorktreeDragData(event.dataTransfer, droneId, worktree.path, worktree.branch);
                     }}
                     onClick={() => choose(worktree)}
+                    onContextMenu={topicsEnabled && !worktree.main ? (event) => {
+                      event.preventDefault();
+                      setOpen(false);
+                      chooseTopicFor({
+                        kind: 'items',
+                        items: [{ kind: 'worktree', droneId, path: worktree.path, branch: worktree.branch }],
+                        label: worktreeLabel(worktree),
+                      });
+                    } : undefined}
+                    title={topicsEnabled && !worktree.main ? 'Right-click to add it to a topic' : undefined}
                     className={`flex w-full min-w-0 items-center gap-2 rounded-[var(--radius-medium)] px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--hover)] ${
                       selected ? 'bg-[var(--accent-subtle)] text-[var(--fg)]' : 'text-[var(--fg-secondary)]'
                     }`}

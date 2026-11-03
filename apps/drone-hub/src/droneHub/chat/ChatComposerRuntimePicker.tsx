@@ -198,7 +198,8 @@ export function ChatComposerRuntimePanel({
   );
 }
 
-export function ChatComposerRuntimePicker({ config }: { config: ChatComposerRuntimePickerConfig }) {
+/** `inDialog`: the picker sits in a dialog, so its menu opens downward and above the dialog. */
+export function ChatComposerRuntimePicker({ config, inDialog = false }: { config: ChatComposerRuntimePickerConfig; inDialog?: boolean }) {
   const { agent, model, choiceGroups = [] } = config;
   const rootRef = React.useRef<HTMLDivElement | null>(null);
   const [open, setOpen] = React.useState(false);
@@ -261,11 +262,11 @@ export function ChatComposerRuntimePicker({ config }: { config: ChatComposerRunt
         <Popover.Portal container={rootRef.current?.ownerDocument.body}>
           <Popover.Content
             aria-label="Agent, model, and access"
-            side="top"
+            side={inDialog ? 'bottom' : 'top'}
             align="start"
             sideOffset={6}
             collisionPadding={10}
-            className="z-50 flex max-h-[min(72vh,var(--radix-popover-content-available-height))] w-[min(22rem,calc(100vw-1.25rem))] flex-col overflow-y-auto rounded-[.75rem] border border-[var(--border)] bg-[var(--panel)] pt-0.5 shadow-[var(--chat-composer-shadow)]"
+            className={`${inDialog ? 'z-[130]' : 'z-50'} flex max-h-[min(72vh,var(--radix-popover-content-available-height))] w-[min(22rem,calc(100vw-1.25rem))] flex-col overflow-y-auto rounded-[.75rem] border border-[var(--border)] bg-[var(--panel)] pt-0.5 shadow-[var(--chat-composer-shadow)]`}
           >
             <ChatComposerRuntimePanel config={config} onDone={() => setOpen(false)} />
           </Popover.Content>

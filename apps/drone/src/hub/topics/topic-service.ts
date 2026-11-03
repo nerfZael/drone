@@ -118,6 +118,28 @@ export type TopicTrashRecord = {
   trashedWorkspaces: string[];
 };
 
+/** A chat a container drone will make once it starts, to join a Topic then (New agent in a container). */
+export type TopicPendingChat = { topicId: string; droneId: string; chatName: string; channelId?: string; at: string };
+
+export type TopicPendingStore = {
+  read(): Promise<TopicPendingChat[]>;
+  write(value: TopicPendingChat[]): Promise<void>;
+};
+
+const PENDING_KEY = 'topics.pending-chats';
+/** A drone that never makes its chat within a day is not waited for any more. */
+const PENDING_TTL_MS = 24 * 60 * 60 * 1000;
+
+export const topicPendingStore: TopicPendingStore = {
+  async read() {
+    const value = (await getHubSettingsRepository()).get<unknown>(PENDING_KEY)?.value;
+    return Array.isArray(value) ? (value as TopicPendingChat[]).filter((entry) => entry && typeof entry.droneId === 'string') : [];
+  },
+  async write(value) {
+    await (await getHubSettingsRepository()).put(PENDING_KEY, value);
+  },
+};
+
 export type TopicTrashStore = {
   read(): Promise<Record<string, TopicTrashRecord>>;
   write(value: Record<string, TopicTrashRecord>): Promise<void>;
@@ -155,6 +177,9 @@ export type TopicServiceDependencies = {
   settings?: TopicSettingsStore;
   chats?: TopicChatPort;
   trash?: TopicTrashStore;
+  pending?: TopicPendingStore;
+  /** A chat's id by its drone and name, or null while it has none. */
+  chatIdOf?: (droneId: string, chatName: string) => string | null;
   /** Keeps a Topic deleted from trash in the archive: its record, channel messages and workspace files. */
   archive?: (input: { topic: CanvasTopic; record: TopicTrashRecord | null; channelIds: string[]; workspaceFolders: Array<{ id: string; name: string; path: string }> }) => Promise<void>;
   log?: (level: 'info' | 'warn', message: string, details?: Record<string, unknown>) => void;
@@ -197,10 +222,12 @@ export class TopicService {
   private effects: Promise<unknown> = Promise.resolve();
   private readonly settingsStore: TopicSettingsStore;
   private readonly trashStore: TopicTrashStore;
+  private readonly pendingStore: TopicPendingStore;
 
   constructor(private readonly deps: TopicServiceDependencies) {
     this.settingsStore = deps.settings ?? topicSettingsStore;
     this.trashStore = deps.trash ?? topicTrashStore;
+    this.pendingStore = deps.pending ?? topicPendingStore;
     deps.topics.setHooks({
       validate: (input) => this.validate(input),
       afterCommit: (input) => {
@@ -383,6 +410,50 @@ export class TopicService {
       { type: 'set-owner', kind: 'chats', id: input.chatId, topicId: topic.id },
     ]);
     return topic.id;
+  }
+
+  /** A container drone will make this chat once it starts: it joins the Topic, owned, when it does. */
+  async addPendingChat(topicId: string, input: { droneId: string; chatName: string; channelId?: string }): Promise<void> {
+    await this.requireTopic(topicId);
+    const now = Date.now();
+    const pending = (await this.pendingStore.read()).filter((entry) => now - Date.parse(entry.at) < PENDING_TTL_MS);
+    pending.push({ topicId, droneId: input.droneId, chatName: input.chatName, ...(input.channelId ? { channelId: input.channelId } : {}), at: new Date(now).toISOString() });
+    await this.pendingStore.write(pending);
+    this.pendingListener?.();
+    // The drone may have made it already.
+    await this.chatWritten(input.droneId, input.chatName, this.deps.chatIdOf?.(input.droneId, input.chatName) ?? null);
+  }
+
+  private pendingListener: (() => void) | null = null;
+
+  /** Told when a chat starts being waited for. */
+  onPendingChat(listener: () => void): void {
+    this.pendingListener = listener;
+  }
+
+  /** A chat was written: if a Topic waits for it, it joins now. `chatId` is its id, or null while it has none. */
+  async chatWritten(droneId: string, chatName: string, chatId: string | null): Promise<void> {
+    if (!chatId) return;
+    const pending = await this.pendingStore.read();
+    const matching = pending.filter((entry) => entry.droneId === droneId && entry.chatName === chatName);
+    if (matching.length === 0) return;
+    await this.pendingStore.write(pending.filter((entry) => !matching.includes(entry)));
+    for (const entry of matching) {
+      try {
+        await this.addMembers(entry.topicId, [chatId], { owned: true });
+        if (entry.channelId) {
+          await this.settled();
+          await this.deps.channels()?.addMembers(entry.channelId, [chatId]);
+        }
+      } catch (error: any) {
+        this.deps.log?.('warn', 'a new container chat could not join its Topic', { topicId: entry.topicId, droneId, error: String(error?.message ?? error) });
+      }
+    }
+  }
+
+  /** Whether any chat is waited for, so chat writes are cheap to ignore. */
+  async hasPendingChats(): Promise<boolean> {
+    return (await this.pendingStore.read()).length > 0;
   }
 
   // ---------------------------------------------------------------------------------------------------- channels
