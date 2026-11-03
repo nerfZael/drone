@@ -13,6 +13,45 @@ removed, ✏️ marks added text. New open questions are Q19–Q24 at the bottom
 of v2: Q19–Q24 answered and applied (joining grants every owned workspace; owned
 members default to Read & write). **All questions are answered.**
 
+## ✏️ Build status (2026-11-03, branch feat/topics in ../drone-topics)
+
+Built, steps 1–8, in seven commits after the plan commit. Everything is behind Settings → Topics → Show topics.
+
+| Step | State | Notes |
+|---|---|---|
+| 1 Sidebar + Topic page | ✅ | Topics section above the drones; Topic page with Overview, Members, Channels, Files, Branches, Change requests, Canvas |
+| 2 Full Topics, first half | ✅ | Default channel + workspace, owned/linked members, join/leave effects, grants ledger, channel rule, creator and clone rules, `list_my_topics` / `get_topic`, members-only `add_to_canvas_topic` |
+| 3 Full Topics, second half | ✅ | More channels and workspaces, linked workspaces, Move to topic…, Make topic from channel, grouped Channels window, editable Members table, status document |
+| 4 New agent + chat chip | ✅ | See deviations |
+| 5 Trash and restore | ✅ | Saved channel members, subscriptions and grants come back on restore |
+| 6 Branches + change requests | ✅ | Per-chat branch history; branches by repository and name |
+| 7 Filters + Related | ✅ | Change requests, Explorer and Changes windows; Related on the chat |
+| 8 Archive | ✅ | `archive/topics/<id>`: topic.json, channel messages, workspace files |
+
+**Deviations from this plan:**
+- **Ownership is stored in the Topic record** (`owners.chats/channels/workspaces` maps in the canvas topics state), not on
+  each channel, workspace and chat. It is one record, changed atomically, with no database migrations. Each thing still
+  has at most one owner.
+- **Grants**: a ledger (`topics.grants`) keeps, per chat and workspace, what each Topic grants, the chat's own access,
+  and what was last applied. A difference from what was applied is taken as a change by hand and becomes the chat's
+  own access, so leaving never removes it.
+- **Every Topic change goes through the canvas topics store.** After each change the Hub compares members before and
+  after and applies joins and leaves from the difference, so the canvas, sidebar, MCP and Topic page all follow the
+  same rules.
+- **New agent** is a dialog (message, Host/Container, optional name) on the Topic page and the sidebar's Topic menu,
+  not the shared composer with a context chip. It uses the default agent and model. A container agent joins the
+  Topic when its drone has made its chat, which this window watches for. There is no New agent entry on a Topic
+  channel or a member chat yet.
+- **The chat header chip** sits in the chat's metadata line (beside Host), with **Related** as a popover next to it.
+  Related covers chats only, not change requests, channels or workspaces.
+- **Status document** is picked from the markdown files at the top of a Topic workspace (Files tab → Status
+  document…), not from the explorer's context menu.
+- **Add to topic…** exists on sidebar chats, channels, drones and change requests. Files, worktrees and workspaces are
+  added from the canvas (as before), and workspaces from the Files tab. Dragging onto a Topic in the sidebar is not
+  built.
+- **Deleting a plain Topic** deletes it at once, as canvas topics always did; only full Topics go to trash.
+- **Archived Topics** are listed in Settings → Topics; agents have no tool to read them yet.
+
 ## What changed from v1
 
 - **Owned and linked, for all three.** A Topic can own several members, channels and

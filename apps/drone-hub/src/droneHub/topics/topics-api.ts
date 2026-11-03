@@ -73,11 +73,12 @@ export const topicsApi = {
     afterChange(post('/api/topics/move', { kind, id, topicId })),
   setStatusDocument: (topicId: string, link: string) =>
     afterChange(post(`/api/topics/${enc(topicId)}/status-document`, { link })),
-  settings: () => requestJson<{ settings: TopicSettings }>('/api/topics/settings').then((result) => result.settings),
+  settings: () => requestJson<{ settings?: Partial<TopicSettings> }>('/api/topics/settings').then((result) => parseTopicSettings(result?.settings)),
   updateSettings: (patch: Partial<TopicSettings>) =>
-    post<{ settings: TopicSettings }>('/api/topics/settings', patch).then((result) => {
-      useTopicSettingsStore.setState({ settings: result.settings, loaded: true });
-      return result.settings;
+    post<{ settings?: Partial<TopicSettings> }>('/api/topics/settings', patch).then((result) => {
+      const settings = parseTopicSettings(result?.settings);
+      useTopicSettingsStore.setState({ settings, loaded: true });
+      return settings;
     }),
 };
 
@@ -93,6 +94,17 @@ export function announceTopicChanged(): void {
 // ------------------------------------------------------------------------------------------------ settings
 
 export const DEFAULT_TOPIC_SETTINGS: TopicSettings = { enabled: false, ownedAccess: 'write', linkedAccess: 'read' };
+
+/** Settings as the Hub sent them, with the defaults for anything missing (an older Hub sends none). */
+export function parseTopicSettings(value: unknown): TopicSettings {
+  const raw = value && typeof value === 'object' ? (value as Partial<TopicSettings>) : {};
+  const level = (field: unknown, fallback: TopicAccessLevel): TopicAccessLevel => (field === 'read' || field === 'write' ? field : fallback);
+  return {
+    enabled: raw.enabled === true,
+    ownedAccess: level(raw.ownedAccess, DEFAULT_TOPIC_SETTINGS.ownedAccess),
+    linkedAccess: level(raw.linkedAccess, DEFAULT_TOPIC_SETTINGS.linkedAccess),
+  };
+}
 
 export const useTopicSettingsStore = create<{ settings: TopicSettings; loaded: boolean }>()(() => ({
   settings: DEFAULT_TOPIC_SETTINGS,
