@@ -537,8 +537,8 @@ list_repository_checkouts({ repository?: string })
 create_change_request({
   title, description?,
   source?: string,                   // checkout ID; default = this chat's current worktree
-  destinationBranch?: string,
-  destinationLocation?: 'origin' | string, // checkout ID
+  destinationBranch: string,                // ✏️ required: agents name where it lands
+  destinationLocation: 'origin' | string,   // ✏️ required; checkout ID. Ask the user when unsure.
   createFrom?: string,
 })
 update_change_request({ number, title?, description?, refresh?, destinationBranch?, destinationLocation?, createFrom? })

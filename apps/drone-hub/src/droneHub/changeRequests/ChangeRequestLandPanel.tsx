@@ -9,11 +9,12 @@ import { UiPanelStatusStrip, UiToolbarButton } from '../../ui/components';
 import {
   landChangeRequest,
   markChangeRequestMerged,
+  updateChangeRequest,
   publishChangeRequestMirror,
   syncChangeRequestMirror,
   type ChangeRequestLandResult,
 } from './change-request-api';
-import { checkoutRefId } from './change-request-presentation';
+import { checkoutPlainLabel, checkoutRefId, requestDroneNames } from './change-request-presentation';
 import { ChangeRequestCheckoutPicker } from './ChangeRequestCheckoutPicker';
 import { useRepositoryCheckouts } from './use-repository-checkouts';
 
@@ -67,10 +68,43 @@ export function ChangeRequestLandPanel({
   }, [checkouts]);
 
   const option = options.find((candidate) => candidate.method === method);
+  const droneNames = requestDroneNames(request);
   const destinationLabel =
     request.destination.location.kind === 'origin'
       ? `${request.destination.branch} on origin`
-      : request.destination.branch;
+      : `${request.destination.branch} in ${checkoutPlainLabel(request.destination.location.checkout, request.repoRoot, droneNames)}`;
+  // A commit completes the request only in its own destination; anywhere else it is a delivery and
+  // the request stays open. Say so before committing, with a way to make the chosen place the destination.
+  const commitTarget = commitCheckout || destinationCheckout;
+  const commitBranch = branch.trim();
+  const commitTargetView = checkouts.find((checkout) => checkout.id === commitTarget);
+  const commitTargetLabel = commitTargetView
+    ? `${commitBranch} in ${checkoutPlainLabel(commitTargetView.checkout, request.repoRoot, droneNames)}`
+    : commitBranch;
+  const commitLeavesOpen =
+    method === 'commit' &&
+    Boolean(commitTarget) &&
+    Boolean(commitBranch) &&
+    !(commitTarget === destinationCheckout && commitBranch === request.destination.branch);
+
+  const retargetToCommit = async () => {
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      onChange(
+        await updateChangeRequest(request.number, {
+          destinationBranch: commitBranch,
+          destinationLocation: commitTarget,
+          refreshSnapshot: false,
+        }),
+      );
+    } catch (cause: unknown) {
+      setError(errorMessage(cause));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const markMerged = async () => {
     if (
@@ -244,6 +278,23 @@ export function ChangeRequestLandPanel({
               <input value={branch} onChange={(event) => setBranch(event.target.value)} className={`${field} font-mono`} />
             </label>
           </>
+        ) : null}
+        {commitLeavesOpen ? (
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 rounded-[var(--radius-medium)] border border-[var(--yellow-border)] bg-[var(--yellow-subtle)] px-2 py-1.5 text-[var(--yellow)] md:col-span-2">
+            <span className="min-w-0 flex-1">
+              This won't complete CR #{request.number}: its destination is{' '}
+              <span className="font-mono">{destinationLabel}</span>, not{' '}
+              <span className="font-mono">{commitTargetLabel}</span>. It stays open until its destination has the change.
+            </span>
+            <UiToolbarButton
+              size="xsmall"
+              disabled={busy || disabled}
+              title={`Retarget CR #${request.number} to ${commitTargetLabel}, so committing there completes it`}
+              onClick={() => void retargetToCommit()}
+            >
+              Make this the destination
+            </UiToolbarButton>
+          </div>
         ) : null}
         {method === 'commit' || method === 'merge' ? (
           <label className="min-w-0 text-9 text-[var(--muted-dim)] md:col-span-2">
