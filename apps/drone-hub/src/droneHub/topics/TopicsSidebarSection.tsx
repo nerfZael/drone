@@ -21,6 +21,7 @@ import { openTopicPage, useTopicPageStore } from './topic-page-store';
 import { findChatById, useTopicsContext } from './TopicsContext';
 import { renameTopic, deleteTopic } from './topic-actions';
 import { TopicChooser } from './TopicChooser';
+import { TopicNewAgentDialog, startAgentInTopic } from './TopicNewAgent';
 
 const FOLDED_KEY = 'drone-hub:topics:folded';
 
@@ -67,7 +68,7 @@ export function TopicsSidebarSection() {
   React.useEffect(() => (enabled ? subscribeCanvasTopics() : undefined), [enabled]);
   const topics = useCanvasTopicsStore((state) => state.topics);
   const owners = useCanvasTopicsStore((state) => state.owners);
-  const { drones, openChat, busyChatNodeIds, unreadByChatNodeId } = useTopicsContext();
+  const { drones, openChat, busyChatNodeIds, unreadByChatNodeId, selectedChat } = useTopicsContext();
   const openTopicId = useTopicPageStore((state) => state.topicId);
   const sidebarDensityMode = useDroneHubUiStore((state) => state.sidebarDensityMode);
   const density = sidebarDensityClasses(sidebarDensityMode);
@@ -100,6 +101,7 @@ export function TopicsSidebarSection() {
   const menuItems = (topic: CanvasTopic): SidebarContextMenuItem[] => [
     { id: 'open', label: 'Open topic', onSelect: () => openTopicPage(topic.id) },
     { id: 'members', label: 'Members', onSelect: () => openTopicPage(topic.id, 'members') },
+    { id: 'new-agent', label: 'New agent…', separatorBefore: true, onSelect: () => startAgentInTopic({ topic }) },
     { id: 'rename', label: 'Rename', separatorBefore: true, onSelect: () => setRenaming(topic.id) },
     {
       id: 'delete',
@@ -217,7 +219,7 @@ export function TopicsSidebarSection() {
                       key={chatId}
                       type="button"
                       onClick={() => openChat(drone.id, chatName)}
-                      className={`relative flex items-center gap-1 rounded border text-left transition-colors ${density.chatRow} ${sidebarChatRowTone({})} ${owned ? '' : 'opacity-70'}`}
+                      className={`relative flex items-center gap-1 rounded border text-left transition-colors ${density.chatRow} ${sidebarChatRowTone({ selected: !openTopicId && selectedChat?.droneId === drone.id && selectedChat.chatName === chatName })} ${owned ? '' : 'opacity-70'}`}
                       title={`${chatName} · ${drone.name}${owned ? '' : ' · linked'}`}
                       aria-label={`${topic.name} / ${chatName}`}
                     >
@@ -238,6 +240,7 @@ export function TopicsSidebarSection() {
         <SidebarContextMenu x={menu.x} y={menu.y} label={`Topic ${menu.topic.name}`} items={menuItems(menu.topic)} onClose={() => setMenu(null)} />
       ) : null}
       <TopicChooser />
+      <TopicNewAgentDialog />
     </section>
   );
 }

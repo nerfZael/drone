@@ -16,6 +16,8 @@ export type TopicsContextValue = {
   busyChatNodeIds: ReadonlySet<string>;
   /** Chats with an answer not seen yet, by chat node id. */
   unreadByChatNodeId: Readonly<Record<string, boolean>>;
+  /** The chat open in the main area, if any. */
+  selectedChat?: { droneId: string; chatName: string } | null;
 };
 
 const EMPTY: TopicsContextValue = {

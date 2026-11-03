@@ -6532,7 +6532,8 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     },
     busyChatNodeIds: busyChatNodeIdSet,
     unreadByChatNodeId: unreadAgentMessageByChatNodeId,
-  }), [busyChatNodeIdSet, drones, requestRightPanelTab, selectDroneChat, unreadAgentMessageByChatNodeId]);
+    selectedChat: selectedDrone ? { droneId: String(selectedDrone), chatName: String(selectedChat ?? '').trim() || 'default' } : null,
+  }), [busyChatNodeIdSet, drones, requestRightPanelTab, selectDroneChat, selectedChat, selectedDrone, unreadAgentMessageByChatNodeId]);
 
   const sidebarProps: DroneSidebarProps = useDroneHubSidebarProps({
     dronesError,

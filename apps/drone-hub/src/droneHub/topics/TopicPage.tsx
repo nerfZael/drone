@@ -14,6 +14,7 @@ import { TopicChannelsTab } from './TopicChannelsTab';
 import { TopicCanvasTab } from './TopicCanvasTab';
 import { TopicNameInput } from './TopicsSidebarSection';
 import { deleteTopic, renameTopic } from './topic-actions';
+import { startAgentInTopic } from './TopicNewAgent';
 
 const TABS: Array<{ id: TopicPageTab; label: string }> = [
   { id: 'overview', label: 'Overview' },
@@ -129,6 +130,7 @@ export function TopicPage({ topicId }: { topicId: string }) {
                   Set up channel and workspace
                 </UiButton>
               ) : null}
+              <UiButton size="small" variant={full ? 'primary' : 'secondary'} onClick={() => startAgentInTopic({ topic })}>New agent</UiButton>
               <UiButton size="small" variant="ghost" onClick={() => setRenaming(true)}>Rename</UiButton>
               <UiButton size="small" variant="ghost" onClick={() => void deleteTopic(topic, confirm).catch((cause) => setError(String(cause?.message ?? cause)))}>
                 Delete

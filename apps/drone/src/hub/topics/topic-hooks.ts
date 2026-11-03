@@ -7,3 +7,10 @@ export let topicChatCreatedHook: ((input: { fromChatId: string; chatId: string; 
 export function setTopicChatCreatedHook(hook: typeof topicChatCreatedHook): void {
   topicChatCreatedHook = hook;
 }
+
+/** A chat started from a Topic (its page, or the sidebar): it belongs to that Topic. */
+export let topicChatStartedHook: ((input: { topicId: string; chatId: string }) => Promise<unknown>) | null = null;
+
+export function setTopicChatStartedHook(hook: typeof topicChatStartedHook): void {
+  topicChatStartedHook = hook;
+}

@@ -16,7 +16,7 @@ import { parseRequestSchema } from '../request-schema';
 import { isWorkflowChatEntry } from '../workflows/workflow-chat-metadata';
 import { isSideChatEntry, sideChatDescendantNames } from '../side-chat-checkpoint';
 import type { LegacyRouteDependencyContract, LegacyRouteHandler } from './legacy-route';
-import { topicChatCreatedHook } from '../topics/topic-hooks';
+import { topicChatCreatedHook, topicChatStartedHook } from '../topics/topic-hooks';
 
 type ChatManagementRouteDependencyName =
   | 'trashChatById'
@@ -431,7 +431,11 @@ export function createChatManagementRouteHandler(
               ? String(readChatMetadataFromStore({ droneId, chatName: copyFrom }).chat?.id ?? '').trim()
               : '';
             const fromChatId = creatorChatId || sourceChatId;
-            if (fromChatId) {
+            const topicId = typeof body?.topicId === 'string' ? body.topicId.trim() : '';
+            if (topicId) {
+              // Started from a Topic: the chat belongs to it.
+              await topicChatStartedHook?.({ topicId, chatId: newChatId }).catch(() => undefined);
+            } else if (fromChatId) {
               await topicChatCreatedHook?.({ fromChatId, chatId: newChatId, via: creatorChatId ? 'created' : 'cloned' })
                 .catch(() => undefined);
             }

@@ -14,7 +14,7 @@ import {
 } from './topic-service';
 import { TopicViews, type TopicChangeRequestRecord } from './topic-views';
 import { registerTopicRoutes } from './topic-routes';
-import { setTopicChatCreatedHook } from './topic-hooks';
+import { setTopicChatCreatedHook, setTopicChatStartedHook } from './topic-hooks';
 
 const USER = { kind: 'user' } as const;
 
@@ -102,6 +102,7 @@ export function setUpTopics(input: {
     channelDeleted: (channelId) => service.channelDeleted(channelId),
   });
   setTopicChatCreatedHook((created) => service.chatCreated(created));
+  setTopicChatStartedHook(({ topicId, chatId }) => service.addMembers(topicId, [chatId], { owned: true }));
   const views = new TopicViews({
     service,
     channels: () => channels,
