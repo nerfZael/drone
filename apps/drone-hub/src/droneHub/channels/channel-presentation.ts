@@ -1,3 +1,4 @@
+import type { DroneSummary } from '../types';
 import type { ChannelAuthor, ChannelMember, ChannelMessage } from './channels-api';
 
 /** A chat by its name, or by its drone's name when it is the drone's default chat. */
@@ -13,7 +14,8 @@ export function authorKey(author: ChannelAuthor): string {
   return author.kind === 'user' ? 'user' : `chat:${author.chatId}`;
 }
 
-const AVATAR_TONES = ['accent', 'green', 'info', 'yellow', 'red', 'user'] as const;
+// No red: a red name reads as an error. You keep `user`, so agents never share your color.
+const AVATAR_TONES = ['accent', 'green', 'info', 'yellow', 'teal', 'pink'] as const;
 export type AvatarTone = (typeof AVATAR_TONES)[number];
 
 /** A stable color per chat, so the same agent looks the same in every channel. */
@@ -26,6 +28,17 @@ export function avatarTone(key: string): AvatarTone {
 export function avatarInitial(name: string): string {
   const letter = name.replace(/[^\p{L}\p{N}]/gu, '').charAt(0);
   return (letter || '#').toUpperCase();
+}
+
+/**
+ * The one drone every chat in the channel comes from, or null when they come from several.
+ * Messages then leave the drone off each author, and the header names it once.
+ */
+export function sharedDroneName(members: readonly ChannelMember[], messages: readonly ChannelMessage[]): string | null {
+  const names = new Set<string>();
+  for (const member of members) names.add(member.droneName);
+  for (const message of messages) if (message.author.kind === 'chat') names.add(message.author.droneName);
+  return names.size === 1 ? [...names][0]! : null;
 }
 
 const GROUP_WINDOW_MS = 5 * 60_000;
@@ -102,4 +115,11 @@ export function plainPreview(text: string): string {
 export function subscriptionLabel(mode: ChannelMember['subscription'], paused = false): string {
   const label = mode === 'all' ? 'Every message' : mode === 'mentions' ? 'Mentions and replies' : 'Not subscribed';
   return paused ? `${label} (paused while the chat is in the trash)` : label;
+}
+
+/** Whether a member chat's agent is answering a prompt right now. */
+export function isChatWorking(drone: DroneSummary | undefined, chatName: string): boolean {
+  if (!drone) return false;
+  if (drone.busyChats?.includes(chatName)) return true;
+  return Boolean(drone.sideChats?.some((chat) => chat.name === chatName && chat.busy));
 }

@@ -18,6 +18,8 @@ type Props = {
   onUpdate: (member: ChannelMember, input: { canRead?: boolean; canSend?: boolean; subscription?: ChannelSubscriptionMode }) => void;
   onOpenChat: (droneId: string, chatName: string) => void;
   busyChatIds: ReadonlySet<string>;
+  /** Member chats whose agent is answering a prompt right now. */
+  workingChatIds: ReadonlySet<string>;
 };
 
 function SubscriptionIcon({ mode, className }: { mode: ChannelSubscriptionMode; className?: string }) {
@@ -58,7 +60,7 @@ function AddChatsPicker({
         <button
           ref={triggerRef}
           type="button"
-          className="inline-flex h-6 items-center gap-1 rounded-[var(--radius-medium)] px-1.5 text-11 text-[var(--accent)] hover:bg-[var(--hover)]"
+          className="inline-flex h-7 items-center gap-1 rounded-[var(--radius-medium)] px-2 text-12 text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg)]"
           title="Add chats to this channel"
         >
           <IconPlusSmall className="h-3.5 w-3.5" />
@@ -131,12 +133,14 @@ function AddChatsPicker({
 function MemberRow({
   member,
   busy,
+  working,
   onRemove,
   onUpdate,
   onOpenChat,
 }: {
   member: ChannelMember;
   busy: boolean;
+  working: boolean;
   onRemove: () => void;
   onUpdate: Props['onUpdate'];
   onOpenChat: Props['onOpenChat'];
@@ -167,21 +171,31 @@ function MemberRow({
   const addedBy = member.addedBy.kind === 'chat' ? `Added by ${member.addedBy.label}` : 'Added by you';
   return (
     <div
-      className={`group flex min-w-0 items-center gap-2 rounded-[var(--radius-medium)] px-2 py-1.5 hover:bg-[var(--hover)] ${member.available ? '' : 'opacity-55'}`}
+      className={`group flex min-w-0 items-center gap-2.5 rounded-[var(--radius-medium)] px-2 py-1 hover:bg-[var(--hover)] ${member.available ? '' : 'opacity-55'}`}
       title={`${member.droneName} / ${member.chatName} · @${member.handle}\n${addedBy}${member.available ? '' : '\nTrashed or deleted'}`}
       data-channel-member={member.chatId}
     >
-      <ChannelAvatar author={{ kind: 'chat', chatId: member.chatId, droneName: member.droneName, chatName: member.chatName }} size="small" />
+      <ChannelAvatar
+        author={{ kind: 'chat', chatId: member.chatId, droneName: member.droneName, chatName: member.chatName }}
+        size="medium"
+        working={working}
+        ring="var(--panel-alt)"
+      />
       <button
         type="button"
         className="min-w-0 flex-1 text-left"
         onClick={() => member.available && onOpenChat(member.droneId, member.chatName)}
         disabled={!member.available}
       >
-        <span className="block truncate text-12 font-[var(--weight-medium)] text-[var(--fg)]">{display.name}</span>
-        <span className="block truncate text-10 text-[var(--muted)]">
-          {display.drone ? `${display.drone} · ` : ''}@{member.handle}
-          {member.available ? '' : ' · unavailable'}
+        <span className="block truncate text-13 font-[var(--weight-medium)] leading-5 text-[var(--fg)]">{display.name}</span>
+        <span className="block truncate text-11 leading-4 text-[var(--muted)]">
+          {!member.available ? (
+            'Unavailable'
+          ) : working ? (
+            <span className="text-[var(--green)]">Working</span>
+          ) : (
+            `@${member.handle}`
+          )}
         </span>
       </button>
       {!member.canRead ? (
@@ -225,9 +239,19 @@ function MemberRow({
  * Who is in the channel and what wakes them. Chats join by search, by dragging them in from
  * the sidebar, the Chats window or a canvas, or by pasting chats copied there.
  */
-export function ChannelMembersPanel({ members, droneById, onAdd, onRemove, onUpdate, onOpenChat, busyChatIds }: Props) {
+export function ChannelMembersPanel({ members, droneById, onAdd, onRemove, onUpdate, onOpenChat, busyChatIds, workingChatIds }: Props) {
   const rootRef = React.useRef<HTMLDivElement>(null);
   const drop = useChatDropTarget(rootRef, droneById, onAdd);
+  // Agents grouped under their drone, in the order they joined; the drone name is said once.
+  const groups = React.useMemo(() => {
+    const byDrone = new Map<string, { droneName: string; members: ChannelMember[] }>();
+    for (const member of members) {
+      const group = byDrone.get(member.droneId) ?? { droneName: member.droneName, members: [] };
+      group.members.push(member);
+      byDrone.set(member.droneId, group);
+    }
+    return [...byDrone.entries()].map(([droneId, group]) => ({ droneId, ...group }));
+  }, [members]);
   return (
     <aside
       ref={rootRef}
@@ -236,38 +260,56 @@ export function ChannelMembersPanel({ members, droneById, onAdd, onRemove, onUpd
       className={`flex min-h-0 w-full flex-col outline-none transition-shadow ${drop.over ? 'shadow-[inset_0_0_0_2px_var(--accent)]' : ''}`}
       {...drop.props}
     >
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-3">
-        <span className="dh-type-eyebrow">Members</span>
-        <span className="text-10 tabular-nums text-[var(--muted)]">{members.length + 1}</span>
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] pl-3.5 pr-2">
+        <span className="text-13 font-[var(--weight-semibold)] text-[var(--fg-strong)]">Members</span>
+        <span className="text-12 tabular-nums text-[var(--muted)]">{members.length + 1}</span>
         <div className="ml-auto">
           <AddChatsPicker members={members} droneById={droneById} onAdd={onAdd} />
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
-        <div className="flex items-center gap-2 rounded-[var(--radius-medium)] px-2 py-1.5" title="You are in every channel. Agents mention you as @user.">
-          <ChannelAvatar author={{ kind: 'user', handle: 'user' }} size="small" />
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+        <MemberSectionHeading>You</MemberSectionHeading>
+        <div className="flex items-center gap-2.5 rounded-[var(--radius-medium)] px-2 py-1" title="You are in every channel. Agents mention you as @user.">
+          <ChannelAvatar author={{ kind: 'user', handle: 'user' }} size="medium" />
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-12 font-[var(--weight-medium)] text-[var(--user)]">You</span>
-            <span className="block truncate text-10 text-[var(--muted)]">@user</span>
+            <span className="block truncate text-13 font-[var(--weight-medium)] leading-5 text-[var(--fg)]">You</span>
+            <span className="block truncate text-11 leading-4 text-[var(--muted)]">@user</span>
           </span>
         </div>
-        {members.map((member) => (
-          <MemberRow
-            key={member.chatId}
-            member={member}
-            busy={busyChatIds.has(member.chatId)}
-            onRemove={() => onRemove(member)}
-            onUpdate={onUpdate}
-            onOpenChat={onOpenChat}
-          />
+        {groups.map((group) => (
+          <div key={group.droneId}>
+            <MemberSectionHeading title={group.droneName}>
+              {group.droneName}
+              <span className="ml-1.5 tabular-nums text-[var(--muted-dim)]">{group.members.length}</span>
+            </MemberSectionHeading>
+            {group.members.map((member) => (
+              <MemberRow
+                key={member.chatId}
+                member={member}
+                busy={busyChatIds.has(member.chatId)}
+                working={workingChatIds.has(member.chatId)}
+                onRemove={() => onRemove(member)}
+                onUpdate={onUpdate}
+                onOpenChat={onOpenChat}
+              />
+            ))}
+          </div>
         ))}
         {members.length === 0 ? (
-          <p className="px-2 py-3 text-11 leading-relaxed text-[var(--muted)]">
+          <p className="px-2 py-3 text-12 leading-relaxed text-[var(--muted)]">
             Only you so far. Add agent chats with Add, by dragging them here from the sidebar, the Chats window or a
             canvas, or by pasting chats you copied there.
           </p>
         ) : null}
       </div>
     </aside>
+  );
+}
+
+function MemberSectionHeading({ children, title }: { children: React.ReactNode; title?: string }) {
+  return (
+    <div className="truncate px-2 pb-1 pt-4 text-11 font-[var(--weight-semibold)] text-[var(--muted)]" title={title}>
+      {children}
+    </div>
   );
 }

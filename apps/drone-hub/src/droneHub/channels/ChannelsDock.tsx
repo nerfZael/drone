@@ -23,11 +23,12 @@ import {
 } from './channels-api';
 import { markChannelBeingRead, useChannelsUiStore } from './channels-ui-store';
 import { useDroneHubUiStore } from '../app/use-drone-hub-ui-store';
-import { ChannelMessageList } from './ChannelMessageList';
+import { ChannelAvatar, ChannelMessageList } from './ChannelMessageList';
 import { ChannelComposer, channelDraftKey } from './ChannelComposer';
 import { ChannelMembersPanel } from './ChannelMembersPanel';
 import { IconClose, IconHash, IconList, IconPlusSmall, IconUsers } from './channel-icons';
 import type { DroppedChat } from './use-chat-drop-target';
+import { chatDisplayName, isChatWorking, sharedDroneName } from './channel-presentation';
 
 type Props = {
   droneById: Readonly<Record<string, DroneSummary>>;
@@ -108,9 +109,9 @@ function NameInput({
     }
   };
   return (
-    <div className="px-1.5 py-0.5">
-      <div className="flex items-center gap-1 rounded-[var(--radius-medium)] border border-[var(--accent-border)] bg-[var(--field-bg)] px-1.5">
-        <IconHash className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+    <div className="px-2 py-px">
+      <div className="flex items-center gap-2 rounded-[var(--radius-medium)] border border-[var(--accent-border)] bg-[var(--field-bg)] px-2">
+        <IconHash className="h-4 w-4 shrink-0 text-[var(--muted)]" />
         <input
           autoFocus
           value={value}
@@ -132,7 +133,7 @@ function NameInput({
               onCancel();
             }
           }}
-          className="h-7 min-w-0 flex-1 bg-transparent text-12 text-[var(--field-fg)] outline-none placeholder:text-[var(--field-placeholder)]"
+          className="h-[30px] min-w-0 flex-1 bg-transparent text-13 text-[var(--field-fg)] outline-none placeholder:text-[var(--field-placeholder)]"
         />
       </div>
       {error ? <div className="px-1 pt-0.5 text-10 text-[var(--red)]">{error}</div> : null}
@@ -169,19 +170,19 @@ function ChannelList({
 }) {
   return (
     <nav aria-label="Channels" className="flex min-h-0 w-full flex-col">
-      <div className="flex h-10 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] pl-3 pr-1.5">
-        <span className="dh-type-eyebrow">Channels</span>
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] pl-3.5 pr-2">
+        <span className="text-13 font-[var(--weight-semibold)] text-[var(--fg-strong)]">Channels</span>
         <button
           type="button"
           onClick={onStartCreate}
-          className="ml-auto inline-flex h-6 w-6 items-center justify-center rounded-[var(--radius-medium)] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--accent)]"
+          className="ml-auto inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-medium)] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg)]"
           title="New channel"
           aria-label="New channel"
         >
           <IconPlusSmall className="h-3.5 w-3.5" />
         </button>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto py-1.5">
+      <div className="min-h-0 flex-1 space-y-px overflow-y-auto py-2">
         {channels.map((channel) =>
           renamingId === channel.id ? (
             <NameInput
@@ -194,8 +195,8 @@ function ChannelList({
           ) : (
             <div
               key={channel.id}
-              className={`group mx-1.5 flex min-w-0 items-center rounded-[var(--radius-medium)] ${
-                channel.id === selectedId ? 'bg-[var(--accent-subtle)]' : 'hover:bg-[var(--hover)]'
+              className={`group mx-2 flex min-w-0 items-center rounded-[var(--radius-medium)] ${
+                channel.id === selectedId ? 'bg-[var(--selected,var(--accent-subtle))]' : 'hover:bg-[var(--hover)]'
               }`}
             >
               <button
@@ -203,23 +204,23 @@ function ChannelList({
                 onClick={() => onSelect(channel.id)}
                 onDoubleClick={() => onStartRename(channel.id)}
                 aria-current={channel.id === selectedId ? 'page' : undefined}
-                className={`flex h-7 min-w-0 flex-1 items-center gap-1.5 pl-2 text-left text-12 ${
+                className={`flex h-8 min-w-0 flex-1 items-center gap-2 pl-2 text-left text-13 ${
                   channel.id === selectedId
-                    ? 'text-[var(--fg-strong)]'
+                    ? 'font-[var(--weight-medium)] text-[var(--fg-strong)]'
                     : channel.unreadCount > 0
-                      ? 'font-[var(--weight-semibold)] text-[var(--fg)]'
-                      : 'text-[var(--fg-secondary)]'
+                      ? 'font-[var(--weight-semibold)] text-[var(--fg-strong)]'
+                      : 'text-[var(--muted)] hover:text-[var(--fg-secondary)]'
                 }`}
                 title={`#${channel.name} · ${channel.memberCount} member chat${channel.memberCount === 1 ? '' : 's'}`}
               >
-                <IconHash className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
+                <IconHash className={`h-4 w-4 shrink-0 ${channel.id === selectedId ? 'text-[var(--accent)]' : 'text-[var(--muted-dim)]'}`} />
                 <span className="min-w-0 flex-1 truncate">{channel.name}</span>
                 {channel.mentionCount > 0 ? (
                   <span className="mr-1 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--red)] px-1 text-[9px] font-[var(--weight-bold)] tabular-nums text-white" title={`${channel.mentionCount} mention${channel.mentionCount === 1 ? '' : 's'} of you`}>
                     {channel.mentionCount > 99 ? '99+' : channel.mentionCount}
                   </span>
                 ) : channel.unreadCount > 0 && channel.id !== selectedId ? (
-                  <span className="mr-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--fg-secondary)]" title={`${channel.unreadCount} unread`} />
+                   <span className="mr-2 h-2 w-2 shrink-0 rounded-full bg-[var(--fg-strong)]" title={`${channel.unreadCount} unread`} />
                 ) : null}
               </button>
               <div className="shrink-0 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
@@ -239,20 +240,91 @@ function ChannelList({
             </div>
           ),
         )}
-        {creating ? (
-          <NameInput initial="" placeholder="New channel name" onSubmit={onCreate} onCancel={onCancelCreate} />
-        ) : (
-          <button
-            type="button"
-            onClick={onStartCreate}
-            className="mx-1.5 flex h-7 w-[calc(100%-0.75rem)] items-center gap-1.5 rounded-[var(--radius-medium)] px-2 text-left text-12 text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg-secondary)]"
-          >
-            <IconPlusSmall className="h-3.5 w-3.5" />
-            New channel
-          </button>
-        )}
+        {creating ? <NameInput initial="" placeholder="New channel name" onSubmit={onCreate} onCancel={onCancelCreate} /> : null}
       </div>
     </nav>
+  );
+}
+
+function ChannelHeader({
+  channel,
+  members,
+  messages,
+  workingChatIds,
+  membersOpen,
+  onToggleMembers,
+  listToggle,
+  onRename,
+}: {
+  channel: ChannelSummary;
+  members: ChannelMember[];
+  messages: ChannelMessage[];
+  workingChatIds: ReadonlySet<string>;
+  membersOpen: boolean;
+  onToggleMembers: () => void;
+  listToggle: React.ReactNode;
+  onRename: () => void;
+}) {
+  const sharedDrone = sharedDroneName(members, messages);
+  const droneCount = new Set(members.map((member) => member.droneId)).size;
+  const working = members.filter((member) => workingChatIds.has(member.chatId));
+  // Working chats first, so the stack shows who is busy.
+  const stack = [...working, ...members.filter((member) => !workingChatIds.has(member.chatId))].slice(0, 4);
+  const context = sharedDrone ?? (droneCount > 1 ? `${droneCount} drones` : null);
+  return (
+    <header className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] pl-2 pr-2.5">
+      {listToggle}
+      <button
+        type="button"
+        className="flex min-w-0 shrink-0 items-center gap-1.5 rounded-[var(--radius-medium)] py-1 pl-1.5 pr-2 text-left hover:bg-[var(--hover)]"
+        onDoubleClick={onRename}
+        title="Double-click to rename"
+      >
+        <IconHash className="h-[18px] w-[18px] shrink-0 text-[var(--muted)]" />
+        <span className="min-w-0 truncate text-14 font-[var(--weight-semibold)] text-[var(--fg-strong)]">{channel.name}</span>
+      </button>
+      {context || working.length ? (
+        <div className="flex min-w-0 items-center gap-2 text-12 text-[var(--muted)]">
+          <span aria-hidden="true" className="h-4 w-px shrink-0 bg-[var(--border-subtle)]" />
+          {context ? <span className="min-w-0 truncate" title={sharedDrone ? `Every member chat is on ${sharedDrone}` : undefined}>{context}</span> : null}
+          {working.length ? (
+            <span
+              className="inline-flex shrink-0 items-center gap-1.5 text-[var(--green)]"
+              title={working.map((member) => chatDisplayName(member).name).join(', ')}
+            >
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--green)]" />
+              {working.length} working
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+      <button
+        type="button"
+        onClick={onToggleMembers}
+        aria-pressed={membersOpen}
+        title={membersOpen ? 'Hide members' : 'Show members'}
+        className={`ml-auto inline-flex h-8 shrink-0 items-center gap-2 rounded-full pl-1 pr-2.5 text-12 tabular-nums ${
+          membersOpen ? 'bg-[var(--selected)] text-[var(--fg)]' : 'text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg-secondary)]'
+        }`}
+      >
+        {stack.length ? (
+          <span className="flex items-center -space-x-1.5">
+            {stack.map((member) => (
+              <ChannelAvatar
+                key={member.chatId}
+                author={{ kind: 'chat', chatId: member.chatId, droneName: member.droneName, chatName: member.chatName }}
+                size="small"
+                working={workingChatIds.has(member.chatId)}
+                ring="var(--chat-background)"
+              />
+            ))}
+          </span>
+        ) : (
+          <IconUsers className="ml-1.5 h-4 w-4" />
+        )}
+        {members.length + 1}
+      </button>
+    </header>
   );
 }
 
@@ -263,6 +335,7 @@ function ChannelView({
   membersOpen,
   membersOverlay,
   onToggleMembers,
+  onCloseMembers,
   listToggle,
   onRename,
 }: {
@@ -272,6 +345,7 @@ function ChannelView({
   membersOpen: boolean;
   membersOverlay: boolean;
   onToggleMembers: () => void;
+  onCloseMembers: () => void;
   listToggle: React.ReactNode;
   onRename: () => void;
 }) {
@@ -291,6 +365,10 @@ function ChannelView({
   );
   const beingRead = useBeingRead(rootRef);
   const members = detail.data?.members ?? NO_MEMBERS;
+  const workingChatIds = React.useMemo(
+    () => new Set(members.filter((member) => member.available && isChatWorking(droneById[member.droneId], member.chatName)).map((member) => member.chatId)),
+    [droneById, members],
+  );
 
   // Older pages count only while they still meet the newest page; a burst of more new messages
   // than one page would leave a gap, so the list then starts again from the newest page.
@@ -369,6 +447,7 @@ function ChannelView({
       onUpdate={updateMember}
       onOpenChat={onOpenChat}
       busyChatIds={busyChatIds}
+      workingChatIds={workingChatIds}
     />
   );
   // Stable props, so the message list (memoized) does not re-render with every parent render,
@@ -395,29 +474,16 @@ function ChannelView({
     // The composer takes the chat shortcuts (Q records, S sends) anywhere in the channel.
     <div ref={rootRef} className="relative flex min-h-0 min-w-0 flex-1" data-composer-scope="channel">
       <section aria-label={`#${channel.name}`} className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--chat-background)]">
-        <header className="flex h-10 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] px-2">
-          {listToggle}
-          <button
-            type="button"
-            className="flex min-w-0 items-center gap-1 rounded-[var(--radius-medium)] px-1 py-0.5 text-left hover:bg-[var(--hover)]"
-            onDoubleClick={onRename}
-            title="Double-click to rename"
-          >
-            <IconHash className="h-4 w-4 shrink-0 text-[var(--muted)]" />
-            <span className="min-w-0 truncate text-13 font-[var(--weight-semibold)] text-[var(--fg-strong)]">{channel.name}</span>
-          </button>
-          <div className="ml-auto flex shrink-0 items-center gap-1">
-            <UiToolbarButton
-              size="xsmall"
-              pressed={membersOpen}
-              onClick={onToggleMembers}
-              leadingIcon={<IconUsers className="h-3.5 w-3.5" />}
-              title={membersOpen ? 'Hide members' : 'Show members'}
-            >
-              {members.length + 1}
-            </UiToolbarButton>
-          </div>
-        </header>
+        <ChannelHeader
+          channel={channel}
+          members={members}
+          messages={messages}
+          workingChatIds={workingChatIds}
+          membersOpen={membersOpen}
+          onToggleMembers={onToggleMembers}
+          listToggle={listToggle}
+          onRename={onRename}
+        />
         {error || loadError ? (
           <UiPanelStatusStrip
             tone="danger"
@@ -435,6 +501,7 @@ function ChannelView({
         ) : (
           <ChannelMessageList
             channelName={channel.name}
+            channelCreatedAt={detail.data?.channel.createdAt ?? channel.createdAt}
             messages={messages}
             members={members}
             hasMore={hasMore}
@@ -462,9 +529,18 @@ function ChannelView({
       </section>
       {membersOpen ? (
         membersOverlay ? (
-          <div className="absolute inset-y-0 right-0 z-20 flex w-[min(17rem,85%)] border-l border-[var(--border-subtle)] bg-[var(--panel)] shadow-[var(--shadow-dialog)]">
-            {membersPanel}
-          </div>
+          <>
+            {/* A click anywhere else, or Esc, puts the overlay away. */}
+            <button type="button" aria-label="Hide members" tabIndex={-1} className="absolute inset-0 z-20 cursor-default" onClick={onCloseMembers} />
+            <div
+              className="absolute inset-y-0 right-0 z-20 flex w-[min(17rem,85%)] border-l border-[var(--border-subtle)] bg-[var(--panel)] shadow-[var(--shadow-dialog)]"
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') onCloseMembers();
+              }}
+            >
+              {membersPanel}
+            </div>
+          </>
         ) : (
           <div className="flex w-[15.5rem] shrink-0 border-l border-[var(--border-subtle)] bg-[var(--panel-alt)]">{membersPanel}</div>
         )
@@ -492,8 +568,12 @@ export function ChannelsDock({ droneById, onOpenChat }: Props) {
   const [creating, setCreating] = React.useState(false);
   const [renamingId, setRenamingId] = React.useState<string | null>(null);
   const [listOpen, setListOpen] = React.useState(false);
+  // An overlay covers the messages, so it starts closed and stays a passing choice;
+  // the remembered setting is for the docked panel only.
+  const [membersOverlayOpen, setMembersOverlayOpen] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const compactList = width < 560;
+  const compactList = width < 600;
+  const membersOverlay = width < 920;
   const channels = list.data ?? [];
   const selected = channels.find((channel) => channel.id === selectedId) ?? null;
 
@@ -566,7 +646,7 @@ export function ChannelsDock({ droneById, onOpenChat }: Props) {
     <button
       type="button"
       onClick={() => setListOpen((open) => !open)}
-      className="relative inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-medium)] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg)]"
+      className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-medium)] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg)]"
       title={listOpen ? 'Hide channels' : 'Show channels'}
       aria-label={listOpen ? 'Hide channels' : 'Show channels'}
       aria-expanded={listOpen}
@@ -591,7 +671,7 @@ export function ChannelsDock({ droneById, onOpenChat }: Props) {
   } else if (!selected) {
     content = (
       <div className="flex min-h-0 flex-1 flex-col">
-        {compactList ? <div className="flex h-10 shrink-0 items-center border-b border-[var(--border-subtle)] px-2">{listToggle}</div> : null}
+        {compactList ? <div className="flex h-12 shrink-0 items-center border-b border-[var(--border-subtle)] px-2">{listToggle}</div> : null}
         <UiPaneState
           kind="empty"
           icon={<IconHash className="h-6 w-6" />}
@@ -618,9 +698,10 @@ export function ChannelsDock({ droneById, onOpenChat }: Props) {
         channel={selected}
         droneById={droneById}
         onOpenChat={onOpenChat}
-        membersOpen={membersOpen}
-        membersOverlay={width < 820}
-        onToggleMembers={() => setMembersOpen(!membersOpen)}
+        membersOpen={membersOverlay ? membersOverlayOpen : membersOpen}
+        membersOverlay={membersOverlay}
+        onToggleMembers={() => (membersOverlay ? setMembersOverlayOpen((open) => !open) : setMembersOpen(!membersOpen))}
+        onCloseMembers={() => (membersOverlay ? setMembersOverlayOpen(false) : setMembersOpen(false))}
         listToggle={listToggle}
         onRename={() => {
           setRenamingId(selected.id);
@@ -639,11 +720,24 @@ export function ChannelsDock({ droneById, onOpenChat }: Props) {
       ) : null}
       <div className="relative flex min-h-0 flex-1">
         {!compactList ? (
-          <div className="flex w-[13.5rem] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--panel-alt)]">{listPanel}</div>
+          <div className="flex w-[12.5rem] shrink-0 border-r border-[var(--border-subtle)] bg-[var(--panel-alt)]">{listPanel}</div>
         ) : listOpen || creating || renamingId ? (
-          <div className="absolute inset-y-0 left-0 z-30 flex w-[min(15rem,85%)] border-r border-[var(--border-subtle)] bg-[var(--panel)] shadow-[var(--shadow-dialog)]">
-            {listPanel}
-          </div>
+          <>
+            <button
+              type="button"
+              aria-label="Hide channels"
+              tabIndex={-1}
+              className="absolute inset-0 z-30 cursor-default"
+              onClick={() => {
+                setListOpen(false);
+                setCreating(false);
+                setRenamingId(null);
+              }}
+            />
+            <div className="absolute inset-y-0 left-0 z-30 flex w-[min(15rem,85%)] border-r border-[var(--border-subtle)] bg-[var(--panel)] shadow-[var(--shadow-dialog)]">
+              {listPanel}
+            </div>
+          </>
         ) : null}
         {content}
       </div>

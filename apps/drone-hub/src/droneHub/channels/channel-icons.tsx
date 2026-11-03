@@ -84,3 +84,7 @@ export const IconNoSend = ({ className }: { className?: string }) => (
 export const IconCheckSmall = ({ className }: { className?: string }) => (
   <Stroke className={className}><path d="M20 6 9 17l-5-5" /></Stroke>
 );
+
+export const IconArrowDown = ({ className }: { className?: string }) => (
+  <Stroke className={className}><path d="M12 5v14M19 12l-7 7-7-7" /></Stroke>
+);

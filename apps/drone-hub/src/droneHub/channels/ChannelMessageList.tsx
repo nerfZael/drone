@@ -1,40 +1,73 @@
 import React from 'react';
 import type { MarkdownTextMentionLink } from '../chat/MarkdownMessage';
 import { MarkdownMessage } from '../chat/MarkdownMessage';
-import { ChatMessageCopyAction } from '../chat/ChatMessageCopyAction';
+import { copyText } from '../app/clipboard';
+import { IconCopy } from '../chat/icons';
 import { UiSpinner } from '../../ui/components';
 import type { ChannelAuthor, ChannelMember, ChannelMessage } from './channels-api';
 import { formatClockTime, formatLongDay } from '../app/date-format';
-import { authorDisplay, avatarInitial, avatarTone, groupChannelMessages, plainPreview } from './channel-presentation';
-import { IconReply } from './channel-icons';
+import { authorDisplay, avatarInitial, avatarTone, groupChannelMessages, plainPreview, sharedDroneName, type AvatarTone } from './channel-presentation';
+import { IconArrowDown, IconCheckSmall, IconHash, IconReply } from './channel-icons';
 
-const TONE_STYLE: Record<ReturnType<typeof avatarTone>, React.CSSProperties> = {
-  accent: { color: 'var(--accent)', background: 'color-mix(in srgb, var(--accent) 16%, transparent)' },
-  green: { color: 'var(--green)', background: 'color-mix(in srgb, var(--green) 16%, transparent)' },
-  info: { color: 'var(--info)', background: 'color-mix(in srgb, var(--info) 16%, transparent)' },
-  yellow: { color: 'var(--yellow)', background: 'color-mix(in srgb, var(--yellow) 16%, transparent)' },
-  red: { color: 'var(--red)', background: 'color-mix(in srgb, var(--red) 16%, transparent)' },
-  user: { color: 'var(--user)', background: 'color-mix(in srgb, var(--user) 16%, transparent)' },
+const TONE_COLOR: Record<AvatarTone | 'self', string> = {
+  accent: 'var(--accent)',
+  green: 'var(--green)',
+  info: 'var(--info)',
+  yellow: 'var(--yellow)',
+  teal: 'color-mix(in srgb, var(--green) 50%, var(--info))',
+  pink: 'color-mix(in srgb, var(--accent) 55%, var(--red))',
+  self: 'var(--user)',
 };
 
-export function ChannelAvatar({ author, size = 'large' }: { author: ChannelAuthor | { kind: 'chat'; chatId: string; droneName: string; chatName: string }; size?: 'large' | 'small' }) {
-  const display = author.kind === 'user' ? { name: 'You' } : authorDisplay(author as ChannelAuthor);
-  const style = author.kind === 'user' ? TONE_STYLE.user : TONE_STYLE[avatarTone(author.chatId)];
-  return (
-    <span
-      aria-hidden="true"
-      className={`flex shrink-0 select-none items-center justify-center font-[var(--weight-semibold)] ${
-        size === 'large' ? 'h-8 w-8 rounded-[8px] text-13' : 'h-6 w-6 rounded-[6px] text-11'
-      }`}
-      style={style}
-    >
-      {avatarInitial(display.name)}
-    </span>
-  );
+type AvatarAuthor = ChannelAuthor | { kind: 'chat'; chatId: string; droneName: string; chatName: string };
+
+/** The color that stands for an author everywhere in Channels: avatar, name and reply quotes. */
+export function authorColor(author: AvatarAuthor): string {
+  return author.kind === 'user' ? TONE_COLOR.self : TONE_COLOR[avatarTone(author.chatId)];
 }
 
-function clockTime(at: string): string {
-  return formatClockTime(at);
+const AVATAR_SIZE = {
+  large: 'h-9 w-9 text-14',
+  medium: 'h-7 w-7 text-12',
+  small: 'h-6 w-6 text-11',
+  tiny: 'h-4 w-4 text-[9px]',
+} as const;
+
+export function ChannelAvatar({
+  author,
+  size = 'large',
+  working = false,
+  ring,
+}: {
+  author: AvatarAuthor;
+  size?: keyof typeof AVATAR_SIZE;
+  /** The chat's agent is answering a prompt right now. */
+  working?: boolean;
+  /** A ring in this color separates stacked avatars. */
+  ring?: string;
+}) {
+  const display = author.kind === 'user' ? { name: 'You' } : authorDisplay(author as ChannelAuthor);
+  const color = authorColor(author);
+  return (
+    <span aria-hidden="true" className={`relative inline-flex shrink-0 select-none ${AVATAR_SIZE[size]}`}>
+      <span
+        className="flex h-full w-full items-center justify-center rounded-full font-[var(--weight-semibold)] leading-none"
+        style={{
+          color,
+          background: `color-mix(in srgb, ${color} 24%, var(--panel))`,
+          boxShadow: ring ? `0 0 0 2px ${ring}` : undefined,
+        }}
+      >
+        {avatarInitial(display.name)}
+      </span>
+      {working ? (
+        <span
+          className={`absolute -bottom-px -right-px rounded-full bg-[var(--green)] ${size === 'large' ? 'h-2.5 w-2.5' : 'h-2 w-2'}`}
+          style={{ boxShadow: `0 0 0 2px ${ring ?? 'var(--chat-background)'}` }}
+        />
+      ) : null}
+    </span>
+  );
 }
 
 function dayLabel(at: string): string {
@@ -49,12 +82,13 @@ function dayLabel(at: string): string {
 function AuthorName({ author, onOpenChat }: { author: ChannelAuthor; onOpenChat: (droneId: string, chatName: string) => void }) {
   const display = authorDisplay(author);
   if (author.kind === 'user') {
-    return <span className="font-[var(--weight-semibold)] text-[var(--user)]">You</span>;
+    return <span className="shrink-0 font-[var(--weight-semibold)]" style={{ color: authorColor(author) }}>You</span>;
   }
   return (
     <button
       type="button"
-      className="min-w-0 truncate text-left font-[var(--weight-semibold)] text-[var(--fg-strong)] hover:underline"
+      className="min-w-0 truncate text-left font-[var(--weight-semibold)] hover:underline"
+      style={{ color: authorColor(author) }}
       title={`Open ${display.drone ? `${display.drone} / ${display.name}` : display.name}`}
       onClick={() => onOpenChat(author.droneId, author.chatName)}
     >
@@ -63,26 +97,61 @@ function AuthorName({ author, onOpenChat }: { author: ChannelAuthor; onOpenChat:
   );
 }
 
+/** The message this one replies to, joined to the author's avatar by a curved line. */
 function ReplyQuote({ replyTo, onJump }: { replyTo: NonNullable<ChannelMessage['replyTo']>; onJump: (id: string) => void }) {
   const display = authorDisplay(replyTo.author);
   return (
+    <div className="flex min-w-0 gap-3">
+      <div aria-hidden="true" className="relative w-9 shrink-0">
+        <span className="absolute -right-1 left-[17px] top-[9px] h-[calc(100%-5px)] rounded-tl-[7px] border-l-2 border-t-2 border-[var(--border)]" />
+      </div>
+      <button
+        type="button"
+        onClick={() => onJump(replyTo.id)}
+        className="flex h-[18px] min-w-0 flex-1 items-center gap-1.5 text-left text-12 text-[var(--muted)] hover:text-[var(--fg-secondary)]"
+        title="Show the message this replies to"
+      >
+        <ChannelAvatar author={replyTo.author} size="tiny" />
+        <span className="shrink-0 font-[var(--weight-semibold)]" style={{ color: authorColor(replyTo.author) }}>
+          {display.name}
+        </span>
+        <span className="min-w-0 truncate">{plainPreview(replyTo.text)}</span>
+      </button>
+    </div>
+  );
+}
+
+function ActionButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
     <button
       type="button"
-      onClick={() => onJump(replyTo.id)}
-      className="group/quote mb-0.5 flex w-full min-w-0 items-center gap-1.5 text-left text-11 text-[var(--muted)] hover:text-[var(--fg-secondary)]"
-      title="Show the message this replies to"
+      onClick={onClick}
+      className="inline-flex h-7 w-7 items-center justify-center rounded-[5px] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg)]"
+      title={label}
+      aria-label={label}
     >
-      <span aria-hidden="true" className="ml-4 h-2.5 w-6 shrink-0 rounded-tl-[6px] border-l-2 border-t-2 border-[var(--border)]" />
-      <span className="shrink-0 font-[var(--weight-semibold)]">
-        {replyTo.author.kind === 'user' ? '@user' : `@${replyTo.author.handle ?? display.name}`}
-      </span>
-      <span className="min-w-0 truncate">{plainPreview(replyTo.text)}</span>
+      {children}
     </button>
+  );
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [copied, setCopied] = React.useState(false);
+  React.useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 1200);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  return (
+    <ActionButton label={copied ? 'Copied' : 'Copy message'} onClick={() => void copyText(text).then((ok) => ok && setCopied(true))}>
+      {copied ? <IconCheckSmall className="h-3.5 w-3.5 text-[var(--green)]" /> : <IconCopy className="h-3.5 w-3.5" />}
+    </ActionButton>
   );
 }
 
 type Props = {
   channelName: string;
+  channelCreatedAt: string | null;
   messages: ChannelMessage[];
   members: ChannelMember[];
   hasMore: boolean;
@@ -95,12 +164,16 @@ type Props = {
   emptyState: React.ReactNode;
 };
 
+/** How far above the end the reader has to be before "Jump to latest" shows. */
+const JUMP_THRESHOLD_PX = 600;
+
 /**
  * The channel's messages, newest at the bottom. Follows new messages while scrolled to the
  * end and keeps the reading position when older messages load above.
  */
 export const ChannelMessageList = React.memo(function ChannelMessageList({
   channelName,
+  channelCreatedAt,
   messages,
   members,
   hasMore,
@@ -115,6 +188,10 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
   const atBottomRef = React.useRef(true);
   const previousHeightRef = React.useRef<{ first: string | undefined; last: string | undefined; height: number } | null>(null);
   const [flashId, setFlashId] = React.useState<string | null>(null);
+  // Set while scrolled well up: the newest seq then, so the jump button can count what came since.
+  const [awaySeq, setAwaySeq] = React.useState<number | null>(null);
+  const lastSeq = messages[messages.length - 1]?.seq ?? 0;
+  const sharedDrone = React.useMemo(() => sharedDroneName(members, messages), [members, messages]);
 
   const mentionLinks = React.useMemo<MarkdownTextMentionLink[]>(() => {
     const links: MarkdownTextMentionLink[] = [{ key: 'user', label: '@user', title: 'You' }];
@@ -153,6 +230,7 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
       // Following the end, or you just posted: show the newest message.
       element.scrollTop = element.scrollHeight;
       atBottomRef.current = true;
+      setAwaySeq(null);
     }
     previousHeightRef.current = { first: messages[0]?.id, last: newest?.id, height: element.scrollHeight };
   }, [messages]);
@@ -164,118 +242,145 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
     setFlashId(id);
     window.setTimeout(() => setFlashId((current) => (current === id ? null : current)), 1600);
   }, []);
+  const jumpToLatest = () => {
+    const element = scrollRef.current;
+    if (!element) return;
+    element.scrollTo({ top: element.scrollHeight, behavior: 'smooth' });
+  };
 
   const grouped = groupChannelMessages(messages);
+  const unseen = awaySeq === null ? 0 : messages.filter((message) => message.seq > awaySeq && message.author.kind !== 'user').length;
   return (
-    <div
-      ref={scrollRef}
-      className="dh-channel-messages min-h-0 flex-1 overflow-y-auto overflow-x-hidden py-3"
-      onScroll={(event) => {
-        const element = event.currentTarget;
-        atBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight < 48;
-        if (element.scrollTop < 80 && hasMore && !loadingOlder) onLoadOlder();
-      }}
-      role="log"
-      aria-label={`Messages in #${channelName}`}
-    >
-      {hasMore ? (
-        <div className="flex justify-center py-2">
-          {loadingOlder ? (
-            <UiSpinner size="small" label="Loading earlier messages" />
-          ) : (
-            <button type="button" className="text-11 text-[var(--muted)] hover:text-[var(--fg)]" onClick={onLoadOlder}>
-              Load earlier messages
-            </button>
-          )}
-        </div>
-      ) : messages.length ? (
-        <div className="px-4 pb-4 pt-6">
-          <div className="text-[20px] font-[var(--weight-semibold)] text-[var(--fg-strong)]">#{channelName}</div>
-          <div className="mt-1 text-12 text-[var(--muted)]">The start of this channel.</div>
-        </div>
-      ) : null}
-      {messages.length === 0 && !hasMore ? emptyState : null}
-      {grouped.map(({ message, continued }, index) => {
-        const previous = messages[index - 1];
-        const newDay = !previous || new Date(previous.createdAt).toDateString() !== new Date(message.createdAt).toDateString();
-        const unreadStart =
-          firstUnreadSeq !== null &&
-          message.seq >= firstUnreadSeq &&
-          (!previous || previous.seq < firstUnreadSeq) &&
-          message.author.kind !== 'user';
-        const showHeader = !continued || newDay || unreadStart;
-        const display = authorDisplay(message.author);
-        return (
-          <React.Fragment key={message.id}>
-            {newDay ? (
-              <div className="my-2 flex items-center gap-3 px-4" role="separator">
-                <span className="h-px flex-1 bg-[var(--border-subtle)]" />
-                <span className="text-10 font-[var(--weight-semibold)] uppercase tracking-wide text-[var(--muted)]">{dayLabel(message.createdAt)}</span>
-                <span className="h-px flex-1 bg-[var(--border-subtle)]" />
-              </div>
-            ) : null}
-            {unreadStart ? (
-              <div className="my-1 flex items-center gap-2 px-4" role="separator" aria-label="New messages">
-                <span className="h-px flex-1 bg-[var(--red-border)]" />
-                <span className="rounded-full bg-[var(--red)] px-1.5 text-[9px] font-[var(--weight-bold)] uppercase tracking-wide text-white">New</span>
-              </div>
-            ) : null}
-            <div
-              data-channel-message-id={message.id}
-              data-mentions-user={message.mentionsUser ? 'true' : undefined}
-              className={`dh-channel-message group relative flex gap-3 px-4 transition-colors ${showHeader ? 'mt-3 pt-0.5' : 'mt-0'} ${
-                message.mentionsUser
-                  ? 'border-l-2 border-[var(--yellow)] bg-[var(--yellow-subtle)] pl-[14px]'
-                  : 'border-l-2 border-transparent pl-[14px] hover:bg-[var(--hover)]'
-              } ${flashId === message.id ? '!bg-[var(--accent-subtle)]' : ''}`}
-            >
-              <div className="w-8 shrink-0">
-                {showHeader ? (
-                  <div className={message.replyTo ? 'mt-[22px]' : 'mt-0.5'}>
-                    <ChannelAvatar author={message.author} />
+    <div className="relative flex min-h-0 flex-1 flex-col">
+      <div
+        ref={scrollRef}
+        className="dh-channel-messages min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-4"
+        onScroll={(event) => {
+          const element = event.currentTarget;
+          const fromBottom = element.scrollHeight - element.scrollTop - element.clientHeight;
+          atBottomRef.current = fromBottom < 48;
+          if (fromBottom > JUMP_THRESHOLD_PX) setAwaySeq((current) => current ?? lastSeq);
+          else if (fromBottom < 48) setAwaySeq(null);
+          if (element.scrollTop < 80 && hasMore && !loadingOlder) onLoadOlder();
+        }}
+        role="log"
+        aria-label={`Messages in #${channelName}`}
+      >
+        {hasMore ? (
+          <div className="flex justify-center py-3">
+            {loadingOlder ? (
+              <UiSpinner size="small" label="Loading earlier messages" />
+            ) : (
+              <button type="button" className="text-11 text-[var(--muted)] hover:text-[var(--fg)]" onClick={onLoadOlder}>
+                Load earlier messages
+              </button>
+            )}
+          </div>
+        ) : messages.length ? (
+          <div className="px-5 pb-2 pt-8">
+            <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[var(--accent-subtle)] text-[var(--accent)]">
+              <IconHash className="h-6 w-6" />
+            </div>
+            <div className="mt-3 text-[22px] font-[var(--weight-semibold)] leading-tight text-[var(--fg-strong)]">Welcome to #{channelName}</div>
+            <div className="mt-1 text-12 text-[var(--muted)]">
+              The start of this channel{channelCreatedAt ? `, ${formatLongDay(new Date(channelCreatedAt))}` : ''}.
+            </div>
+          </div>
+        ) : null}
+        {messages.length === 0 && !hasMore ? emptyState : null}
+        {grouped.map(({ message, continued }, index) => {
+          const previous = messages[index - 1];
+          const newDay = !previous || new Date(previous.createdAt).toDateString() !== new Date(message.createdAt).toDateString();
+          const unreadStart =
+            firstUnreadSeq !== null &&
+            message.seq >= firstUnreadSeq &&
+            (!previous || previous.seq < firstUnreadSeq) &&
+            message.author.kind !== 'user';
+          const showHeader = !continued || newDay || unreadStart;
+          const display = authorDisplay(message.author);
+          const time = formatClockTime(message.createdAt);
+          const fullTime = new Date(message.createdAt).toLocaleString();
+          return (
+            <React.Fragment key={message.id}>
+              {newDay ? (
+                <div className="mx-5 mb-1 mt-5 flex items-center gap-3" role="separator">
+                  <span className="h-px flex-1 bg-[var(--border-subtle)]" />
+                  <span className="text-11 font-[var(--weight-medium)] text-[var(--muted)]">{dayLabel(message.createdAt)}</span>
+                  <span className="h-px flex-1 bg-[var(--border-subtle)]" />
+                </div>
+              ) : null}
+              {unreadStart ? (
+                <div className="mx-5 my-1 flex items-center gap-2" role="separator" aria-label="New messages">
+                  <span className="h-px flex-1 bg-[var(--red)] opacity-60" />
+                  <span className="text-10 font-[var(--weight-bold)] uppercase tracking-wide text-[var(--red)]">New</span>
+                </div>
+              ) : null}
+              <div
+                data-channel-message-id={message.id}
+                data-mentions-user={message.mentionsUser ? 'true' : undefined}
+                // Spacing is padding, not margin, so highlighted messages in a row read as one band.
+                className={`dh-channel-message group relative px-5 transition-colors duration-300 ${showHeader ? 'pt-4' : ''} ${
+                  flashId === message.id
+                    ? 'bg-[var(--accent-subtle)]'
+                    : message.mentionsUser
+                      ? 'bg-[color-mix(in_srgb,var(--yellow)_6%,transparent)] shadow-[inset_2px_0_0_var(--yellow)]'
+                      : 'hover:bg-[var(--hover)]'
+                }`}
+              >
+                {message.replyTo && showHeader ? <ReplyQuote replyTo={message.replyTo} onJump={jumpTo} /> : null}
+                <div className="flex min-w-0 gap-3">
+                  <div className="w-9 shrink-0">
+                    {showHeader ? (
+                      <div className="pt-0.5">
+                        <ChannelAvatar author={message.author} />
+                      </div>
+                    ) : (
+                      <span
+                        className="block pt-[3px] text-right text-[10px] tabular-nums leading-5 text-[var(--muted-dim)] opacity-0 group-hover:opacity-100"
+                        title={fullTime}
+                      >
+                        {time}
+                      </span>
+                    )}
                   </div>
-                ) : (
-                  <span
-                    className="block pt-[3px] text-right text-[9px] tabular-nums leading-5 text-[var(--muted-dim)] opacity-0 group-hover:opacity-100"
-                    title={new Date(message.createdAt).toLocaleString()}
-                  >
-                    {clockTime(message.createdAt)}
-                  </span>
-                )}
-              </div>
-              <div className="min-w-0 flex-1 pb-0.5">
-                {message.replyTo ? <ReplyQuote replyTo={message.replyTo} onJump={jumpTo} /> : null}
-                {showHeader ? (
-                  <div className="flex min-w-0 items-baseline gap-2 text-13 leading-5">
-                    <AuthorName author={message.author} onOpenChat={onOpenChat} />
-                    {display.drone ? <span className="min-w-0 truncate text-11 text-[var(--muted)]">{display.drone}</span> : null}
-                    <span className="shrink-0 text-10 tabular-nums text-[var(--muted-dim)]" title={new Date(message.createdAt).toLocaleString()}>
-                      {clockTime(message.createdAt)}
-                    </span>
+                  <div className="min-w-0 max-w-[52rem] flex-1 pb-0.5">
+                    {showHeader ? (
+                      <div className="flex min-w-0 items-baseline gap-2 text-13 leading-5">
+                        <AuthorName author={message.author} onOpenChat={onOpenChat} />
+                        {display.drone && !sharedDrone ? (
+                          <span className="min-w-0 truncate text-11 text-[var(--muted)]">{display.drone}</span>
+                        ) : null}
+                        <span className="shrink-0 text-11 tabular-nums text-[var(--muted-dim)]" title={fullTime}>
+                          {time}
+                        </span>
+                      </div>
+                    ) : null}
+                    <div className="dh-channel-message-body min-w-0 text-[length:var(--chat-font-size,14px)] leading-relaxed text-[var(--fg)]">
+                      <MarkdownMessage text={message.text} textMentionLinks={mentionLinks} onOpenTextMention={openMention} />
+                    </div>
                   </div>
-                ) : null}
-                <div className="dh-channel-message-body min-w-0 text-[length:var(--chat-font-size,14px)] leading-relaxed text-[var(--fg)]">
-                  <MarkdownMessage text={message.text} textMentionLinks={mentionLinks} onOpenTextMention={openMention} />
+                </div>
+                <div className={`pointer-events-none absolute right-4 z-10 flex ${showHeader ? '-top-2' : '-top-4'} items-center gap-px rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--panel-raised)] p-0.5 opacity-0 shadow-[var(--shadow-menu)] group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100`}>
+                  <ActionButton label={`Reply to ${display.name}`} onClick={() => onReply(message)}>
+                    <IconReply className="h-3.5 w-3.5" />
+                  </ActionButton>
+                  <CopyButton text={message.text} />
                 </div>
               </div>
-              <div className="pointer-events-none absolute -top-3 right-3 z-10 flex items-center gap-1 opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
-                <button
-                  type="button"
-                  onClick={() => onReply(message)}
-                  className="inline-flex h-7 items-center gap-1 rounded border border-[var(--border-subtle)] bg-[var(--panel-raised)] px-2 text-11 text-[var(--muted)] shadow-sm hover:text-[var(--accent)]"
-                  title={`Reply to ${display.name}`}
-                  aria-label={`Reply to ${display.name}`}
-                >
-                  <IconReply className="h-3.5 w-3.5" />
-                  Reply
-                </button>
-                <ChatMessageCopyAction text={message.text} position="hover-rail" />
-              </div>
-            </div>
-          </React.Fragment>
-        );
-      })}
+            </React.Fragment>
+          );
+        })}
+      </div>
+      {awaySeq !== null ? (
+        <button
+          type="button"
+          onClick={jumpToLatest}
+          className="absolute bottom-3 left-1/2 z-20 inline-flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-full border border-[var(--border)] bg-[var(--panel-raised)] px-3 text-11 font-[var(--weight-medium)] text-[var(--fg-secondary)] shadow-[var(--shadow-menu)] hover:text-[var(--fg)]"
+        >
+          <IconArrowDown className="h-3.5 w-3.5" />
+          {unseen > 0 ? `${unseen} new message${unseen === 1 ? '' : 's'}` : 'Jump to latest'}
+        </button>
+      ) : null}
     </div>
   );
 });
-
