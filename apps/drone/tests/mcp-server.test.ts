@@ -385,6 +385,9 @@ describe('Drone Hub MCP principal authorization', () => {
 
     expect(createTool).not.toBeNull();
     expect(createTool!.config.description).toContain('CR #<number>');
+    // Agents must name where the change lands; a silent origin default made CRs nobody could complete by committing locally.
+    expect(createTool!.config.inputSchema.destinationBranch.isOptional()).toBe(false);
+    expect(createTool!.config.inputSchema.destinationLocation.isOptional()).toBe(false);
     const result = await createTool!.handler({ drone: 'drone-a', title: 'Link this request' });
     expect(result.instructions).toContain('Write CR #42 in your chat response');
     expect(result.instructions).toContain('interactive card');

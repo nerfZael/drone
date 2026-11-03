@@ -58,6 +58,7 @@ import {
   changeRequestRouteLabel,
   changeRequestStatusClasses,
   changeRequestStatusLabel,
+  checkoutPlainLabel,
   checkoutRefId,
   checkoutShortLabel,
   requestDroneNames,
@@ -521,6 +522,7 @@ export function ChangeRequestDetail({
               </>
             ) : null}
             <span className="min-w-0 truncate font-mono text-[var(--fg-secondary)]">{request.destination.branch}</span>
+            <span className="min-w-0 truncate">{destinationPlace(request)}</span>
           </span>
           <span className="text-[var(--muted-dim)]">·</span>
           <span className="whitespace-nowrap" title={formatDetailTime(request.updatedAt)}>
@@ -1086,6 +1088,14 @@ function ChangeRequestOverview({
       aside={<ChangeRequestAgentsSection key={request.number} request={request} />}
     />
   );
+}
+
+/** Where the destination branch lives, in words: "on origin", "in the host checkout", "in alpha worktree fix". */
+function destinationPlace(request: ChangeRequestView): string {
+  const { location } = request.destination;
+  return location.kind === 'origin'
+    ? 'on origin'
+    : `in ${checkoutPlainLabel(location.checkout, request.repoRoot, requestDroneNames(request))}`;
 }
 
 function destinationLocationId(request: ChangeRequestView): string {
