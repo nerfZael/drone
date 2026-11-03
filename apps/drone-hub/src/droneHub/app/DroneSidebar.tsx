@@ -1,5 +1,5 @@
 import { DetachedChatIndicator, detachChatMenuItems } from './DetachedChatIndicator';
-import { TopicsSidebarSection } from '../topics/TopicsSidebarSection';
+import { TopicsDronesHeading, TopicsSidebarSection } from '../topics/TopicsSidebarSection';
 import { requestComposerSideChatRename } from './composer-side-chats';
 import React from 'react';
 import { openChatWorkspaces } from './chat-workspaces-store';
@@ -2746,6 +2746,7 @@ export function DroneSidebar({
             style={navigationItemScaleStyle}
           >
           <TopicsSidebarSection />
+          <TopicsDronesHeading />
           {dronesError && (
             <UiPanelStatusStrip tone="danger" className="mx-2 mb-2 rounded border">
               Failed to load drones: {dronesError}

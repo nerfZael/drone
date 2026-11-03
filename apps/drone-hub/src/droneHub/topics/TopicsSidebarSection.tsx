@@ -24,6 +24,15 @@ import { startAgentInTopic } from './TopicNewAgent';
 import { TopicDropTarget } from './TopicDropTarget';
 
 const FOLDED_KEY = 'drone-hub:topics:folded';
+const SECTION_FOLDED_KEY = 'drone-hub:topics:section-folded';
+
+function readSectionFolded(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(SECTION_FOLDED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function readFolded(): Record<string, boolean> {
   try {
@@ -75,6 +84,7 @@ export function TopicsSidebarSection() {
   const channels = useChannelList();
   const confirm = useAppConfirmDialog();
   const [folded, setFolded] = React.useState<Record<string, boolean>>(() => (typeof window === 'undefined' ? {} : readFolded()));
+  const [sectionFolded, setSectionFolded] = React.useState<boolean>(() => readSectionFolded());
   const [menu, setMenu] = React.useState<{ x: number; y: number; topic: CanvasTopic } | null>(null);
   const [chatMenu, setChatMenu] = React.useState<{ x: number; y: number; topic: CanvasTopic; chatId: string; droneId: string; chatName: string; owned: boolean } | null>(null);
   const [renaming, setRenaming] = React.useState<string | null>(null);
@@ -88,6 +98,24 @@ export function TopicsSidebarSection() {
     const ids = new Set(ownedBy(owners, 'channels', topic.id));
     return (channels.data ?? []).reduce((total, channel) => total + (ids.has(channel.id) ? channel.mentionCount : 0), 0);
   };
+  const toggleSection = () => {
+    setSectionFolded((current) => {
+      try {
+        window.localStorage.setItem(SECTION_FOLDED_KEY, current ? '0' : '1');
+      } catch {
+        // Remembered only where storage works.
+      }
+      return !current;
+    });
+  };
+  // Folded, the heading still says what needs a look: any member working, and mentions of you.
+  const isWorking = (drone: { id: string; busyChats?: string[] }, chatName: string) =>
+    (drone.busyChats ?? []).includes(chatName) || busyChatNodeIds.has(createCanvasChatNodeId(drone.id, chatName));
+  const totalMentions = shown.reduce((total, topic) => total + mentionsByTopic(topic), 0);
+  const anyWorking = shown.some((topic) => topicMemberChatIds(topic).some((chatId) => {
+    const found = findChatById(drones, chatId);
+    return found ? isWorking(found.drone, found.chatName) : false;
+  }));
   const toggle = (topicId: string) => {
     setFolded((current) => {
       const next = { ...current, [topicId]: !current[topicId] };
@@ -116,7 +144,24 @@ export function TopicsSidebarSection() {
   return (
     <section className="mb-2 flex flex-col gap-0.5" data-sidebar-topics="">
       <div className="group/topics-header flex min-h-7 items-center gap-1 px-1.5">
-        <span className={`${sidebarFolderLabelClass} ${density.folderLabel}`}>Topics</span>
+        <button
+          type="button"
+          onClick={toggleSection}
+          aria-expanded={!sectionFolded}
+          className="flex min-w-0 flex-1 items-center gap-1 text-left text-[var(--muted)] hover:text-[var(--fg-secondary)]"
+          title={sectionFolded ? 'Show topics' : 'Hide topics'}
+        >
+          <IconChevron open={!sectionFolded} />
+          <span className={`${sidebarFolderLabelClass} ${density.folderLabel}`}>Topics</span>
+          {sectionFolded && anyWorking ? (
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--yellow)]" role="img" aria-label="Some topic chats are working" title="Some topic chats are working" />
+          ) : null}
+          {sectionFolded && totalMentions > 0 ? (
+            <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--red)] px-1 text-[9px] font-[var(--weight-bold)] tabular-nums text-white">
+              {totalMentions > 99 ? '99+' : totalMentions}
+            </span>
+          ) : null}
+        </button>
         <button
           type="button"
           onClick={() => setCreating(true)}
@@ -127,6 +172,7 @@ export function TopicsSidebarSection() {
           <IconPlus />
         </button>
       </div>
+      {sectionFolded ? null : (<>
       {error ? (
         <button type="button" onClick={() => setError(null)} className="mx-2 rounded px-1.5 py-1 text-left text-11 text-[var(--red)] hover:bg-[var(--hover)]" title="Dismiss">
           {error}
@@ -257,6 +303,7 @@ export function TopicsSidebarSection() {
           </TopicDropTarget>
         );
       })}
+      </>)}
       {menu ? (
         <SidebarContextMenu x={menu.x} y={menu.y} label={`Topic ${menu.topic.name}`} items={menuItems(menu.topic)} onClose={() => setMenu(null)} />
       ) : null}
@@ -334,6 +381,22 @@ export function TopicNameInput({
         className="h-7 rounded border border-[var(--accent-border)] bg-[var(--panel)] px-2 text-12 text-[var(--fg)] outline-none"
       />
       {error ? <span className="px-1 text-11 text-[var(--red)]">{error}</span> : null}
+    </div>
+  );
+}
+
+/**
+ * The heading over the drone list while Topics are on, so the two parts of the sidebar read as two: Topics above,
+ * the drones (by repository) below.
+ */
+export function TopicsDronesHeading() {
+  const enabled = useTopicsEnabled();
+  const sidebarDensityMode = useDroneHubUiStore((state) => state.sidebarDensityMode);
+  const density = sidebarDensityClasses(sidebarDensityMode);
+  if (!enabled) return null;
+  return (
+    <div className="flex min-h-7 items-center px-1.5 pt-1" data-sidebar-drones-heading="">
+      <span className={`${sidebarFolderLabelClass} ${density.folderLabel}`}>Drones</span>
     </div>
   );
 }
