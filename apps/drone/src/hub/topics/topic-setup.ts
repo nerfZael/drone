@@ -9,7 +9,7 @@ import { droneRootPath } from '../../host/paths';
 import { isFullTopic } from '@drone/hub-model';
 import { archiveTopic } from './topic-archive';
 import { hubChangeEvents } from '../hub-change-events';
-import { chatRelated, readCreationLinks } from './topic-related';
+import { chatRelated, readCreationLinks, readWorkspaceUsers, thingRelated } from './topic-related';
 import {
   TopicService,
   workspaceIdOfTarget,
@@ -180,6 +180,16 @@ export function setUpTopics(input: {
     service,
     views,
     resolveChat: (chatId) => input.resolveChats([chatId]).get(chatId) ?? null,
+    relatedTo: (kind, id) => thingRelated({
+      kind,
+      id,
+      service,
+      channels,
+      resolveChats: input.resolveChats,
+      changeRequests: input.changeRequests,
+      topicChangeRequests: (topicId) => views.changeRequests(topicId),
+      workspaceUsers: readWorkspaceUsers,
+    }),
     related: (chatId) => chatRelated({
       chatId,
       service,

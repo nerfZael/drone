@@ -1,4 +1,5 @@
 import React from 'react';
+import { ThingRelated } from '../topics/ThingRelated';
 import { useAppConfirmDialog } from '../../ui/AppConfirmDialog';
 import { UiActionMenu, UiButton, UiPaneState, UiPanelStatusStrip, UiToolbarButton } from '../../ui/components';
 import { IconMore } from '../overview/icons';
@@ -740,6 +741,7 @@ function ChannelHeader({
       ) : null}
       <span className="min-w-0 flex-1" aria-hidden="true" />
       <TopicChannelNewAgent channelId={channel.id} channelName={channel.name} />
+      {channel.kind !== 'direct' ? <ThingRelated kind="channel" id={channel.id} /> : null}
       <button
         type="button"
         onClick={onToggleMembers}

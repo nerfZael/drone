@@ -43,7 +43,10 @@ Built, steps 1–8, in seven commits after the plan commit. Everything is behind
   and a member chat (sidebar chat menu, or the chat's row under its Topic: it is made by that chat). A container agent
   joins the Topic when its drone first writes the chat; the Hub keeps that wait (`topics.pending-chats`, one day).
 - **The chat header chip** sits in the chat's metadata line (beside Host), with **Related** as a popover next to it.
-  Related covers chats only, not change requests, channels or workspaces.
+  Related is also beside a channel (its header), a change request (its header) and a workspace (the Explorer, beside
+  the chosen workspace, and the Topic's Files tab): the Topics it is in, and the chats that use it (a workspace's
+  chats with their access, a channel's members, a change request's author). Reviewer runs stay in the change
+  request's own timeline.
 - **Status document** is picked from the markdown files at the top of a Topic workspace (Files tab → Status
   document…), not from the explorer's context menu.
 - **Add to topic…** is on sidebar chats, channels, drones, change requests, Explorer files and folders (context

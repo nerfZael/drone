@@ -16,6 +16,7 @@ export function registerTopicRoutes(
     views: TopicViews;
     resolveChat: (chatId: string) => TopicChatLocation | null;
     related?: (chatId: string) => Promise<unknown>;
+    relatedTo?: (kind: 'workspace' | 'channel' | 'change-request', id: string) => Promise<unknown>;
   },
 ): void {
   const { service, views } = deps;
@@ -88,6 +89,12 @@ export function registerTopicRoutes(
   router.get('/api/topics/related/:chatId', handle(async ({ params }) => {
     if (!deps.related) throw new TopicError(503, 'Related links are not available here.');
     return { related: await deps.related(decodeURIComponent(params.chatId!)) };
+  }));
+  router.get('/api/topics/related-to/:kind/:id', handle(async ({ params }) => {
+    const kind = params.kind as 'workspace' | 'channel' | 'change-request';
+    if (kind !== 'workspace' && kind !== 'channel' && kind !== 'change-request') throw new TopicError(400, 'Say what it is: workspace, channel or change-request.');
+    if (!deps.relatedTo) throw new TopicError(503, 'Related links are not available here.');
+    return { related: await deps.relatedTo(kind, decodeURIComponent(params.id!)) };
   }));
   router.get('/api/topics/archive', handle(async () => ({ topics: await listArchivedTopics() })));
 

@@ -1,4 +1,5 @@
 import React from 'react';
+import { ThingRelated } from './ThingRelated';
 import { formatWorkspaceLink } from '@drone/assistant-chat';
 import type { CanvasTopic } from '@drone/hub-model';
 import { UiActionMenu, UiButton } from '../../ui';
@@ -110,6 +111,7 @@ export function TopicFilesTab({ topic, detail, onError }: { topic: CanvasTopic; 
             : [{ kind: 'label' as const, id: 'none', label: 'Every workspace is here already' }]}
           onSelect={(id) => run(topicsApi.linkWorkspace(topic.id, id))}
         />
+        {selected ? <ThingRelated kind="workspace" id={selected.browseId} /> : null}
         {selected && markdown.length ? (
           <div className="ml-auto">
             <UiActionMenu
