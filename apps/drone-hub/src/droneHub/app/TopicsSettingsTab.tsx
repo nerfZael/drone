@@ -1,7 +1,11 @@
 import React from 'react';
-import { UiSegmentedControl, UiSwitch } from '../../ui/components';
+import { UiButton, UiSegmentedControl, UiSwitch } from '../../ui/components';
+import { useAppConfirmDialog } from '../../ui/AppConfirmDialog';
+import { requestJson } from '../http';
+import { subscribeCanvasTopics, useCanvasTopicsStore } from '../canvas/canvas-topics-store';
+import { deleteTopicForever, restoreTopic } from '../topics/topic-actions';
 import { SettingsSection } from './SettingsSurface';
-import { subscribeTopicSettings, topicsApi, useTopicSettingsStore, type TopicAccessLevel } from '../topics/topics-api';
+import { subscribeTopicSettings, topicsApi, useTopicRevision, useTopicSettingsStore, type TopicAccessLevel } from '../topics/topics-api';
 
 const LEVELS = [
   { value: 'read' as const, label: 'Read' },
@@ -61,7 +65,85 @@ export function TopicsSettingsTab() {
         </div>
         {error ? <p role="alert" className="text-sm text-[var(--red)]">{error}</p> : null}
       </SettingsSection>
+      <TopicTrashSection />
     </>
+  );
+}
+
+/** Topics in trash, to restore or delete for good, and Topics deleted for good, kept in the archive. */
+function TopicTrashSection() {
+  React.useEffect(() => subscribeCanvasTopics(), []);
+  const topics = useCanvasTopicsStore((state) => state.topics);
+  const trashed = topics.filter((topic) => topic.trashedAt).sort((a, b) => String(b.trashedAt).localeCompare(String(a.trashedAt)));
+  const revision = useTopicRevision((state) => state.revision);
+  const [archived, setArchived] = React.useState<Array<{ id: string; name: string; deletedAt: string; path: string }>>([]);
+  const [busy, setBusy] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const confirm = useAppConfirmDialog();
+  React.useEffect(() => {
+    let cancelled = false;
+    requestJson<{ topics: typeof archived }>('/api/topics/archive')
+      .then((result) => {
+        if (!cancelled) setArchived(result.topics);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [revision]);
+  const run = async (id: string, work: () => Promise<void>) => {
+    setBusy(id);
+    setError(null);
+    try {
+      await work();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <SettingsSection
+      title="Trash"
+      description="Topics you deleted, with the channels, workspaces and chats that belong to them. Restoring brings the members back with the channels and access they had. Deleting one for good keeps its record, channel messages and files in the archive."
+    >
+      {trashed.length === 0 ? <p className="text-12 text-[var(--muted)]">No topics in trash.</p> : null}
+      {trashed.map((topic) => (
+        <div key={topic.id} className="flex items-center gap-2">
+          <span className="min-w-0 flex-1 truncate text-13 text-[var(--fg)]">{topic.name}</span>
+          <span className="shrink-0 text-11 text-[var(--muted-dim)]">{new Date(String(topic.trashedAt)).toLocaleString()}</span>
+          <UiButton size="small" loading={busy === topic.id} onClick={() => void run(topic.id, () => restoreTopic(topic.id))}>Restore</UiButton>
+          <UiButton
+            size="small"
+            variant="danger"
+            disabled={busy === topic.id}
+            onClick={() => void run(topic.id, async () => {
+              const ok = await confirm({
+                title: `Delete “${topic.name}” for good?`,
+                message: 'Its channels are deleted. Its record, channel messages and workspace files go to the archive, read-only.',
+                confirmLabel: 'Delete for good',
+                destructive: true,
+              });
+              if (ok) await deleteTopicForever(topic.id);
+            })}
+          >
+            Delete for good
+          </UiButton>
+        </div>
+      ))}
+      {archived.length ? (
+        <div className="mt-3 flex flex-col gap-1">
+          <span className="text-11 font-[var(--weight-semibold)] uppercase tracking-wide text-[var(--muted)]">Archive</span>
+          {archived.map((topic) => (
+            <div key={topic.id} className="flex items-center gap-2 text-12">
+              <span className="min-w-0 flex-1 truncate text-[var(--fg-secondary)]">{topic.name}</span>
+              <span className="min-w-0 truncate font-mono text-11 text-[var(--muted-dim)]" title={topic.path}>{topic.path}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {error ? <p role="alert" className="text-sm text-[var(--red)]">{error}</p> : null}
+    </SettingsSection>
   );
 }
 

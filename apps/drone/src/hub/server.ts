@@ -6391,6 +6391,19 @@ async function startDroneHubApiServerWithLifecycle(
     workspaces: agentChatWorkspaces,
     resolveChats: (chatIds) => resourceSubscriptionRepository?.resolveChatResources(chatIds) ?? new Map(),
     changeRequests: () => changeRequestService?.listRecords() ?? [],
+    chats: {
+      trash: async (chat) => {
+        const registry: any = await loadRegistry();
+        const droneEntry = registry?.drones?.[chat.droneId];
+        if (!droneEntry) return;
+        await stopSingleDroneChatActivity({ droneId: chat.droneId, chatName: chat.chatName, droneEntry }).catch(() => undefined);
+        const { trashRetention } = await resolveEffectiveDeleteActionSettings();
+        await trashChatById({ droneId: chat.droneId, chatName: chat.chatName, trashRetention });
+      },
+      restore: async (chat) => {
+        await restoreTrashedChatById({ droneId: chat.droneId, trashedChatName: chat.chatName });
+      },
+    },
     log: hubLog,
   });
   // An agent that answers the user's direct message in its chat gets that answer copied over.

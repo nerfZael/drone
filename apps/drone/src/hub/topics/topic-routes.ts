@@ -2,6 +2,7 @@ import type { HubRouteContext, HubRouter } from '../hub-router';
 import type { CanvasTopicsActor } from '../canvas-topics';
 import { TopicError, type TopicChatLocation, type TopicService } from './topic-service';
 import type { TopicViews } from './topic-views';
+import { listArchivedTopics } from './topic-archive';
 import type { TopicOwnedKind } from '@drone/hub-model';
 
 /**
@@ -79,8 +80,23 @@ export function registerTopicRoutes(
     await service.setHome(String(body?.chatId ?? ''), body?.topicId ? String(body.topicId) : null);
   }));
 
+  router.get('/api/topics/archive', handle(async () => ({ topics: await listArchivedTopics() })));
+
   router.get('/api/topics/:id', handle(async ({ params }) => ({ detail: await views.detail(params.id!) })));
   router.get('/api/topics/:id/change-requests', handle(async ({ params }) => ({ requests: await views.changeRequests(params.id!) })));
+
+  router.post('/api/topics/:id/trash', handle(async ({ actor, params, body }) => {
+    userOnly(actor, 'delete topics');
+    return await service.trashTopic(params.id!, { keepChats: body?.keepChats === true });
+  }));
+  router.post('/api/topics/:id/restore', handle(async ({ actor, params }) => {
+    userOnly(actor, 'restore topics');
+    await service.restoreTopic(params.id!);
+  }));
+  router.post('/api/topics/:id/delete-forever', handle(async ({ actor, params }) => {
+    userOnly(actor, 'delete topics');
+    await service.deleteForever(params.id!);
+  }));
 
   router.post('/api/topics/:id/setup', handle(async ({ actor, params }) => {
     userOnly(actor, 'set up Topics');

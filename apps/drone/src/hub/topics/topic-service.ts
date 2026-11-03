@@ -79,6 +79,14 @@ export type TopicChannelPort = {
   setSubscription(channelId: string, chatId: string, mode: 'none' | 'mentions' | 'all'): Promise<void>;
   /** Posts a line as an agent chat that is a member of the channel. */
   postAsChat(chat: TopicChatLocation, channelId: string, text: string): Promise<void>;
+  /** Deletes a channel and its messages for good. */
+  delete(channelId: string): Promise<void>;
+};
+
+/** Chat trash, as deleting a chat in the sidebar uses it. */
+export type TopicChatPort = {
+  trash(chat: TopicChatLocation): Promise<void>;
+  restore(chat: { droneId: string; chatName: string }): Promise<void>;
 };
 
 export type TopicWorkspaceInfo = { id: string; name: string; root: string; missing: boolean };
@@ -86,6 +94,42 @@ export type TopicWorkspaceInfo = { id: string; name: string; root: string; missi
 export type TopicWorkspacePort = {
   createIn(name: string, parents: string[]): Promise<TopicWorkspaceInfo>;
   list(): Promise<TopicWorkspaceInfo[]>;
+  /** Moves the folder into the Hub's trash; the workspace is offered nowhere until restored. */
+  trash?(workspaceId: string): Promise<void>;
+  restore?(workspaceId: string): Promise<void>;
+  /** Forgets a trashed workspace; answers where its folder is. */
+  purge?(workspaceId: string): Promise<string | null>;
+};
+
+/** What a Topic going to trash had, so restoring puts it back as it was. */
+export type TopicTrashRecord = {
+  topicId: string;
+  at: string;
+  /** Each owned channel's members and their subscriptions. */
+  channels: Record<string, Array<{ chatId: string; subscription: 'none' | 'mentions' | 'all' }>>;
+  /** What the Topic granted, per member and workspace. */
+  grants: Array<{ chatId: string; workspaceId: string; level: TopicAccessLevel }>;
+  /** Owned chats sent to chat trash with the Topic. */
+  trashedChats: Array<{ chatId: string; droneId: string; chatName: string }>;
+  /** Owned workspaces whose folders went to the Hub's trash. */
+  trashedWorkspaces: string[];
+};
+
+export type TopicTrashStore = {
+  read(): Promise<Record<string, TopicTrashRecord>>;
+  write(value: Record<string, TopicTrashRecord>): Promise<void>;
+};
+
+const TRASH_KEY = 'topics.trash';
+
+export const topicTrashStore: TopicTrashStore = {
+  async read() {
+    const value = (await getHubSettingsRepository()).get<unknown>(TRASH_KEY)?.value;
+    return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, TopicTrashRecord>) : {};
+  },
+  async write(value) {
+    await (await getHubSettingsRepository()).put(TRASH_KEY, value);
+  },
 };
 
 /** A chat's access to user workspaces, through its Workspaces selection. */
@@ -106,6 +150,10 @@ export type TopicServiceDependencies = {
   access: TopicAccessPort;
   resolveChats: (chatIds: string[]) => Map<string, TopicChatLocation>;
   settings?: TopicSettingsStore;
+  chats?: TopicChatPort;
+  trash?: TopicTrashStore;
+  /** Keeps a Topic deleted from trash in the archive: its record, channel messages and workspace files. */
+  archive?: (input: { topic: CanvasTopic; record: TopicTrashRecord | null; channelIds: string[]; workspaceFolders: Array<{ id: string; name: string; path: string }> }) => Promise<void>;
   log?: (level: 'info' | 'warn', message: string, details?: Record<string, unknown>) => void;
 };
 
@@ -145,9 +193,11 @@ function activeFull(topic: CanvasTopic | undefined): topic is CanvasTopic {
 export class TopicService {
   private effects: Promise<unknown> = Promise.resolve();
   private readonly settingsStore: TopicSettingsStore;
+  private readonly trashStore: TopicTrashStore;
 
   constructor(private readonly deps: TopicServiceDependencies) {
     this.settingsStore = deps.settings ?? topicSettingsStore;
+    this.trashStore = deps.trash ?? topicTrashStore;
     deps.topics.setHooks({
       validate: (input) => this.validate(input),
       afterCommit: (input) => {
@@ -407,6 +457,139 @@ export class TopicService {
   async setStatusDocument(topicId: string, link: string): Promise<void> {
     await this.requireTopic(topicId);
     await this.deps.topics.applyInternal([{ type: 'set-status-doc', topicId, link }]);
+  }
+
+  // ---------------------------------------------------------------------------------------------------- trash
+
+  /**
+   * Sends a full Topic to trash: its owned channels lose their members (kept for restoring), its owned workspaces'
+   * folders move to the Hub's trash, and its owned chats go to chat trash, unless `keepChats`, which leaves them as
+   * chats in no Topic. Linked members just leave. A plain Topic is deleted, as canvas topics always were.
+   */
+  async trashTopic(topicId: string, options: { keepChats?: boolean } = {}): Promise<{ trashed: boolean }> {
+    const { state, topic } = await this.requireTopic(topicId);
+    if (topic.trashedAt) return { trashed: true };
+    if (!isFullTopic(topic)) {
+      await this.deps.topics.applyInternal([{ type: 'delete', topicId }]);
+      return { trashed: false };
+    }
+    await this.settled();
+    const channels = this.deps.channels();
+    const ownedChannels = ownedBy(state.owners, 'channels', topicId).filter((id) => channels?.exists(id));
+    const ownedWorkspaces = ownedBy(state.owners, 'workspaces', topicId);
+    const ownedChats = ownedBy(state.owners, 'chats', topicId);
+    const grants = [];
+    for (const entry of await this.deps.grants.read()) {
+      const level = entry.byTopic[topicId];
+      if (level) grants.push({ chatId: entry.chatId, workspaceId: entry.workspaceId, level });
+    }
+    const locations = this.deps.resolveChats(ownedChats);
+    const record: TopicTrashRecord = {
+      topicId,
+      at: new Date().toISOString(),
+      channels: Object.fromEntries(ownedChannels.map((id) => [id, channels!.members(id)])),
+      grants,
+      trashedChats: options.keepChats
+        ? []
+        : ownedChats.flatMap((chatId) => {
+          const location = locations.get(chatId);
+          return location ? [{ chatId, droneId: location.droneId, chatName: location.chatName }] : [];
+        }),
+      trashedWorkspaces: [],
+    };
+    const changes: CanvasTopicsChange[] = [];
+    if (options.keepChats && ownedChats.length) {
+      // Kept chats leave: they are in no Topic now, unless linked to others.
+      for (const chatId of ownedChats) changes.push({ type: 'set-owner', kind: 'chats', id: chatId, topicId: null });
+      const keys = topic.items.flatMap((item) => (item.kind === 'chat' && item.chatId && ownedChats.includes(item.chatId) ? [canvasTopicItemKey(item)] : []));
+      changes.push({ type: 'remove-items', container: { topicId }, keys });
+    }
+    changes.push({ type: 'trash', topicId, at: record.at });
+    const records = await this.trashStore.read();
+    await this.trashStore.write({ ...records, [topicId]: record });
+    await this.deps.topics.applyInternal(changes);
+    await this.settled();
+    for (const workspaceId of ownedWorkspaces) {
+      try {
+        await this.deps.workspaces.trash?.(workspaceId);
+        record.trashedWorkspaces.push(workspaceId);
+      } catch (error: any) {
+        this.deps.log?.('warn', 'a Topic workspace could not go to trash', { topicId, workspaceId, error: String(error?.message ?? error) });
+      }
+    }
+    for (const chat of record.trashedChats) {
+      await this.deps.chats?.trash(chat).catch((error: any) =>
+        this.deps.log?.('warn', 'a Topic chat could not go to trash', { topicId, chatId: chat.chatId, error: String(error?.message ?? error) }));
+    }
+    await this.trashStore.write({ ...(await this.trashStore.read()), [topicId]: record });
+    return { trashed: true };
+  }
+
+  /** Brings a Topic back from trash with its chats, workspaces, channel members and access as they were. */
+  async restoreTopic(topicId: string): Promise<void> {
+    const { topic } = await this.requireTopic(topicId);
+    if (!topic.trashedAt) return;
+    const record = (await this.trashStore.read())[topicId] ?? null;
+    for (const workspaceId of record?.trashedWorkspaces ?? []) {
+      await this.deps.workspaces.restore?.(workspaceId).catch((error: any) =>
+        this.deps.log?.('warn', 'a Topic workspace could not come back from trash', { topicId, workspaceId, error: String(error?.message ?? error) }));
+    }
+    for (const chat of record?.trashedChats ?? []) {
+      await this.deps.chats?.restore(chat).catch((error: any) =>
+        this.deps.log?.('warn', 'a Topic chat could not come back from trash', { topicId, chatId: chat.chatId, error: String(error?.message ?? error) }));
+    }
+    // Members join again with the defaults; then their channels, subscriptions and access are put back as they were.
+    await this.deps.topics.applyInternal([{ type: 'restore', topicId }]);
+    await this.settled();
+    if (record) {
+      const channels = this.deps.channels();
+      const { state } = await this.requireTopic(topicId);
+      const members = new Set(topicMemberChatIds(state.topics.find((item) => item.id === topicId)!));
+      for (const [channelId, saved] of Object.entries(record.channels)) {
+        if (!channels?.exists(channelId)) continue;
+        const present = new Set(channels.memberIds(channelId));
+        const missing = saved.filter((member) => members.has(member.chatId) && !present.has(member.chatId)).map((member) => member.chatId);
+        if (missing.length) await channels.addMembers(channelId, missing).catch(() => undefined);
+        for (const member of saved) {
+          if (!members.has(member.chatId) || member.subscription === 'mentions') continue;
+          await channels.setSubscription(channelId, member.chatId, member.subscription).catch(() => undefined);
+        }
+      }
+      const grants = record.grants.filter((grant) => members.has(grant.chatId));
+      if (grants.length) await this.run('restore access', () => this.changeGrants(grants.map((grant) => ({ ...grant, topicId }))));
+      const records = await this.trashStore.read();
+      delete records[topicId];
+      await this.trashStore.write(records);
+    }
+  }
+
+  /** Deletes a trashed Topic for good: into the archive, with its channels and workspaces. */
+  async deleteForever(topicId: string): Promise<void> {
+    const { state, topic } = await this.requireTopic(topicId);
+    if (!topic.trashedAt) throw new TopicError(409, 'Send the topic to trash first.');
+    const record = (await this.trashStore.read())[topicId] ?? null;
+    const channelIds = ownedBy(state.owners, 'channels', topicId);
+    const workspaceIds = ownedBy(state.owners, 'workspaces', topicId);
+    const all = await this.deps.workspaces.list().catch(() => []);
+    const workspaceFolders: Array<{ id: string; name: string; path: string }> = [];
+    for (const workspaceId of workspaceIds) {
+      const trashedPath = await this.deps.workspaces.purge?.(workspaceId).catch(() => null);
+      const item = topic.items.find((entry) => entry.kind === 'workspace' && entry.browseId === workspaceTargetId(workspaceId));
+      const name = (item?.kind === 'workspace' ? item.name : undefined)
+        ?? all.find((item) => item.id === workspaceId)?.name
+        ?? workspaceId;
+      if (trashedPath) workspaceFolders.push({ id: workspaceId, name: String(name), path: trashedPath });
+    }
+    await this.deps.archive?.({ topic, record, channelIds, workspaceFolders }).catch((error: any) =>
+      this.deps.log?.('warn', 'a deleted Topic could not be archived', { topicId, error: String(error?.message ?? error) }));
+    await this.deps.topics.applyInternal([{ type: 'delete', topicId }]);
+    const channels = this.deps.channels();
+    for (const channelId of channelIds) {
+      if (channels?.exists(channelId)) await channels.delete(channelId).catch(() => undefined);
+    }
+    const records = await this.trashStore.read();
+    delete records[topicId];
+    await this.trashStore.write(records);
   }
 
   // ---------------------------------------------------------------------------------------------------- checks

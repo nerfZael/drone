@@ -44,7 +44,12 @@ function fixture(settings: Partial<TopicSettings> = {}) {
     members: (id) => [...(channels.get(id)?.members ?? [])].map(([chatId, subscription]) => ({ chatId, subscription })),
     setSubscription: async (id, chatId, mode) => { channels.get(id)!.members.set(chatId, mode); },
     postAsChat: async (chat, channelId, text) => { posts.push({ chatId: chat.chatId, channelId, text }); },
+    delete: async (id) => { channels.delete(id); },
   };
+  const trashedChats = new Set<string>();
+  const trashedWorkspaces = new Set<string>();
+  let trashRecords: Record<string, any> = {};
+  const archived: any[] = [];
   const workspaces = new Map<string, { id: string; name: string; root: string; missing: boolean }>();
   let nextWorkspace = 1;
   /** Each chat's access by workspace id, as its Workspaces picker holds it. */
@@ -60,8 +65,17 @@ function fixture(settings: Partial<TopicSettings> = {}) {
         workspaces.set(workspace.id, workspace);
         return workspace;
       },
-      list: async () => [...workspaces.values()],
+      list: async () => [...workspaces.values()].filter((workspace) => !trashedWorkspaces.has(workspace.id)),
+      trash: async (id) => { trashedWorkspaces.add(id); },
+      restore: async (id) => { trashedWorkspaces.delete(id); },
+      purge: async (id) => { workspaces.delete(id); return `/trash/${id}`; },
     },
+    chats: {
+      trash: async (chat) => { trashedChats.add(chat.chatId); },
+      restore: async (chat) => { for (const [id, location] of chats) if (location.droneId === chat.droneId && location.chatName === chat.chatName) trashedChats.delete(id); },
+    },
+    trash: { read: async () => structuredClone(trashRecords), write: async (value) => { trashRecords = structuredClone(value); } },
+    archive: async (input) => { archived.push(input); },
     access: {
       reconcile: async (chat, workspaceId, decide) => {
         const byWorkspace = access.get(chat.chatId) ?? new Map<string, Permissions>();
@@ -89,7 +103,7 @@ function fixture(settings: Partial<TopicSettings> = {}) {
     if (permissions) byWorkspace.set(workspaceId, permissions);
     else byWorkspace.delete(workspaceId);
   };
-  return { service, views, topics, state: () => topicsState, channels, workspaces, accessOf, setAccess, posts, chats };
+  return { service, views, topics, state: () => topicsState, channels, workspaces, accessOf, setAccess, posts, chats, trashedChats, trashedWorkspaces, archived };
 }
 
 const RW = { read: true, write: true, execute: false };
@@ -289,5 +303,60 @@ describe('Topics', () => {
     const agent = await hub.views.forAgent('T', 'b');
     expect(agent.workspaces).toEqual([{ id: 'host:workspace-w1', name: 'T', owned: true, default: true, access: R }]);
     await expect(hub.views.forAgent('T', 'e')).rejects.toThrow();
+  });
+
+  test('trash takes members out and keeps what they had; restore puts it all back', async () => {
+    const hub = fixture();
+    const topic = await hub.service.createTopic({ name: 'T', full: true, chatIds: ['b'] });
+    await hub.service.addMembers(topic.id, ['a'], { owned: true });
+    await hub.service.settled();
+    const ui = await hub.service.createChannel(topic.id, 'ui', ['b']);
+    await hub.service.settled();
+    hub.channels.get(ui.id)!.members.set('b', 'all');
+    await hub.service.setMemberAccess(topic.id, 'b', 'w1', 'write');
+    expect(await hub.service.trashTopic(topic.id)).toEqual({ trashed: true });
+    expect(hub.state().topics[0]!.trashedAt).toBeTruthy();
+    expect(hub.channels.get('ch1')!.members.size).toBe(0);
+    expect(hub.channels.get(ui.id)!.members.size).toBe(0);
+    expect(hub.accessOf('a', 'w1')).toBeNull();
+    expect(hub.accessOf('b', 'w1')).toBeNull();
+    expect([...hub.trashedChats]).toEqual(['a']);
+    expect([...hub.trashedWorkspaces]).toEqual(['w1']);
+    await hub.service.restoreTopic(topic.id);
+    await hub.service.settled();
+    expect(hub.state().topics[0]!.trashedAt).toBeUndefined();
+    expect([...hub.trashedChats]).toEqual([]);
+    expect([...hub.trashedWorkspaces]).toEqual([]);
+    expect(hub.channels.get(ui.id)!.members.get('b')).toBe('all');
+    expect([...hub.channels.get('ch1')!.members.keys()].sort()).toEqual(['a', 'b']);
+    expect(hub.accessOf('b', 'w1')).toEqual(RW);
+    expect(hub.accessOf('a', 'w1')).toEqual(RW);
+  });
+
+  test('Keep chats leaves the owned chats out of trash, in no topic', async () => {
+    const hub = fixture();
+    const topic = await hub.service.createTopic({ name: 'T', full: true });
+    await hub.service.addMembers(topic.id, ['a'], { owned: true });
+    await hub.service.trashTopic(topic.id, { keepChats: true });
+    expect([...hub.trashedChats]).toEqual([]);
+    expect(hub.state().owners.chats).toEqual({});
+    expect(topicMemberChatIds(hub.state().topics[0]!)).toEqual([]);
+  });
+
+  test('deleting a trashed topic for good archives it and deletes its channels; a plain topic is deleted at once', async () => {
+    const hub = fixture();
+    const topic = await hub.service.createTopic({ name: 'T', full: true, chatIds: ['a'] });
+    await hub.service.settled();
+    await expect(hub.service.deleteForever(topic.id)).rejects.toThrow('trash first');
+    await hub.service.trashTopic(topic.id);
+    await hub.service.deleteForever(topic.id);
+    expect(hub.state().topics).toEqual([]);
+    expect(hub.channels.has('ch1')).toBe(false);
+    expect(hub.archived).toHaveLength(1);
+    expect(hub.archived[0].channelIds).toEqual(['ch1']);
+    expect(hub.archived[0].workspaceFolders).toEqual([{ id: 'w1', name: 'T', path: '/trash/w1' }]);
+    const plain = await hub.service.createTopic({ name: 'P', full: false });
+    expect(await hub.service.trashTopic(plain.id)).toEqual({ trashed: false });
+    expect(hub.state().topics).toEqual([]);
   });
 });

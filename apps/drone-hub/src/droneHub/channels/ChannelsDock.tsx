@@ -64,8 +64,10 @@ function groupRoomsByTopic(
     }))
     .filter((group) => group.rooms.length > 0);
   const grouped = new Set(groups.flatMap((group) => group.rooms.map((room) => room.id)));
-  const rest = rooms.filter((room) => !grouped.has(room.id));
-  if (groups.length === 0) return [{ topicId: null, name: '', rooms }];
+  // A trashed Topic's channels are in trash with it.
+  const trashedTopicIds = new Set(topics.filter((topic) => topic.trashedAt).map((topic) => topic.id));
+  const rest = rooms.filter((room) => !grouped.has(room.id) && !trashedTopicIds.has(ownerByChannel[room.id] ?? ''));
+  if (groups.length === 0) return [{ topicId: null, name: '', rooms: rest }];
   return rest.length ? [...groups, { topicId: null, name: 'Other channels', rooms: rest }] : groups;
 }
 

@@ -5,16 +5,20 @@ import type { ChannelChatLocation } from '../channels/channel-model';
 import type { AgentChatWorkspaces } from '../assistant/chat-agent-workspaces';
 import { userWorkspaces, userWorkspaceTargetId } from '../user-workspaces';
 import { TopicGrants } from './topic-grants';
+import { droneRootPath } from '../../host/paths';
+import { isFullTopic } from '@drone/hub-model';
+import { archiveTopic } from './topic-archive';
 import {
   TopicService,
   workspaceIdOfTarget,
+  type TopicChatPort,
   type TopicAccessPort,
   type TopicChannelPort,
   type TopicWorkspacePort,
 } from './topic-service';
 import { TopicViews, type TopicChangeRequestRecord } from './topic-views';
 import { registerTopicRoutes } from './topic-routes';
-import { setTopicChatCreatedHook, setTopicChatStartedHook } from './topic-hooks';
+import { setTopicChatCreatedHook, setTopicChatStartedHook, setTopicDeleteHook } from './topic-hooks';
 
 const USER = { kind: 'user' } as const;
 
@@ -41,7 +45,20 @@ export function channelPort(channels: ChannelService): TopicChannelPort {
     postAsChat: async (chat, channelId, text) => {
       await channels.postMessage({ kind: 'chat', chatId: chat.chatId, droneId: chat.droneId, chatName: chat.chatName }, channelId, { text });
     },
+    delete: (channelId) => channels.deleteChannel(USER, channelId),
   };
+}
+
+/** Every message of a channel, oldest first. */
+function allMessages(channels: ChannelService, channelId: string): unknown[] {
+  const out: unknown[] = [];
+  let afterSeq = 0;
+  for (;;) {
+    const page = channels.readMessages(USER, channelId, { afterSeq, limit: 200 });
+    out.push(...page.messages);
+    if (!page.hasMore || page.messages.length === 0) return out;
+    afterSeq = page.messages[page.messages.length - 1]!.seq;
+  }
 }
 
 export const workspacePort: TopicWorkspacePort = {
@@ -55,6 +72,11 @@ export const workspacePort: TopicWorkspacePort = {
     root: workspace.root,
     missing: workspace.missing,
   })),
+  trash: async (workspaceId) => {
+    await userWorkspaces().trash(workspaceId, droneRootPath('trash', 'topic-workspaces'));
+  },
+  restore: (workspaceId) => userWorkspaces().restore(workspaceId),
+  purge: async (workspaceId) => (await userWorkspaces().purge(workspaceId)).trashedPath,
 };
 
 export function accessPort(workspaces: Pick<AgentChatWorkspaces, 'reconcileAccess' | 'accessById'>): TopicAccessPort {
@@ -81,6 +103,7 @@ export function setUpTopics(input: {
   workspaces: Pick<AgentChatWorkspaces, 'reconcileAccess' | 'accessById'>;
   resolveChats: (chatIds: string[]) => Map<string, ChannelChatLocation>;
   changeRequests?: () => TopicChangeRequestRecord[];
+  chats?: TopicChatPort;
   memberBranches?: (chatIds: string[]) => Promise<Array<{ repoRoot: string; branch: string }>>;
   log?: (level: 'info' | 'warn', message: string, details?: Record<string, unknown>) => void;
 }): TopicService {
@@ -93,6 +116,22 @@ export function setUpTopics(input: {
     workspaces: workspacePort,
     access,
     resolveChats: input.resolveChats,
+    chats: input.chats,
+    archive: async ({ topic, record, channelIds, workspaceFolders }) => {
+      const channelService = input.channels;
+      await archiveTopic({
+        topic,
+        record,
+        channels: channelService
+          ? channelIds.filter((id) => channelService.channelName(id) !== null).map((id) => ({
+            id,
+            name: channelService.channelName(id) ?? id,
+            messages: allMessages(channelService, id),
+          }))
+          : [],
+        workspaceFolders,
+      });
+    },
     log: input.log,
   });
   input.channels?.setTopicHooks({
@@ -102,6 +141,12 @@ export function setUpTopics(input: {
     channelDeleted: (channelId) => service.channelDeleted(channelId),
   });
   setTopicChatCreatedHook((created) => service.chatCreated(created));
+  setTopicDeleteHook(async (topicId) => {
+    const topic = (await service.state()).topics.find((item) => item.id === topicId);
+    if (!topic || !isFullTopic(topic) || topic.trashedAt) return false;
+    await service.trashTopic(topicId);
+    return true;
+  });
   setTopicChatStartedHook(({ topicId, chatId }) => service.addMembers(topicId, [chatId], { owned: true }));
   const views = new TopicViews({
     service,

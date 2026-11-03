@@ -21,6 +21,7 @@ import { openTopicPage, useTopicPageStore } from './topic-page-store';
 import { findChatById, useTopicsContext } from './TopicsContext';
 import { renameTopic, deleteTopic } from './topic-actions';
 import { TopicChooser } from './TopicChooser';
+import { TopicDeleteDialog } from './TopicDeleteDialog';
 import { TopicNewAgentDialog, startAgentInTopic } from './TopicNewAgent';
 
 const FOLDED_KEY = 'drone-hub:topics:folded';
@@ -241,6 +242,7 @@ export function TopicsSidebarSection() {
       ) : null}
       <TopicChooser />
       <TopicNewAgentDialog />
+      <TopicDeleteDialog />
     </section>
   );
 }

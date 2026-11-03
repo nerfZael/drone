@@ -14,3 +14,10 @@ export let topicChatStartedHook: ((input: { topicId: string; chatId: string }) =
 export function setTopicChatStartedHook(hook: typeof topicChatStartedHook): void {
   topicChatStartedHook = hook;
 }
+
+/** A client deleting a full Topic (the canvas switcher) sends it to trash instead; answers whether it did. */
+export let topicDeleteHook: ((topicId: string) => Promise<boolean>) | null = null;
+
+export function setTopicDeleteHook(hook: typeof topicDeleteHook): void {
+  topicDeleteHook = hook;
+}

@@ -1,5 +1,6 @@
 import type { HubRouter } from '../hub-router';
 import type { CanvasTopics, CanvasTopicsActor } from '../canvas-topics';
+import { topicDeleteHook } from '../topics/topic-hooks';
 
 /**
  * The canvas's topics, shared by every window and device. GET reads them; POST applies a list of changes in order
@@ -23,8 +24,18 @@ export function registerCanvasTopicRoutes(
   router.post('/api/canvas/topics', async ({ readJson, json, fail }) => {
     try {
       const body = (await readJson<{ changes?: unknown; actor?: any }>()) ?? {};
-      const changes = Array.isArray(body.changes) ? body.changes : [];
-      json(200, { ok: true, ...(await deps.topics.apply(changes, readActor(body.actor, deps.resolveChat))) });
+      const actor = readActor(body.actor, deps.resolveChat);
+      let changes = Array.isArray(body.changes) ? body.changes : [];
+      if (actor.kind === 'user' && topicDeleteHook) {
+        // A full Topic goes to trash with what it owns, not away outright.
+        const kept: unknown[] = [];
+        for (const change of changes as any[]) {
+          if (change?.type === 'delete' && typeof change.topicId === 'string' && (await topicDeleteHook(change.topicId))) continue;
+          kept.push(change);
+        }
+        changes = kept;
+      }
+      json(200, { ok: true, ...(await deps.topics.apply(changes, actor)) });
     } catch (error: any) {
       fail(statusOf(error), error?.message ?? String(error));
     }
