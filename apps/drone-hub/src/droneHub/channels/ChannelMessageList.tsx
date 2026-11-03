@@ -159,8 +159,6 @@ type Props = {
   onLoadOlder: () => void;
   /** Messages after this were not read when the channel was opened. */
   firstUnreadSeq: number | null;
-  /** Tint the background of messages that mention you, not just mark their edge. */
-  mentionTint: boolean;
   onReply: (message: ChannelMessage) => void;
   onOpenChat: (droneId: string, chatName: string) => void;
   emptyState: React.ReactNode;
@@ -182,7 +180,6 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
   loadingOlder,
   onLoadOlder,
   firstUnreadSeq,
-  mentionTint,
   onReply,
   onOpenChat,
   emptyState,
@@ -326,10 +323,8 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
                   flashId === message.id
                     ? 'bg-[var(--accent-subtle)]'
                     : message.mentionsUser
-                      ? mentionTint
-                        ? 'bg-[color-mix(in_srgb,var(--yellow)_6%,transparent)] shadow-[inset_2px_0_0_var(--yellow)]'
-                        : 'shadow-[inset_2px_0_0_var(--yellow)] hover:bg-[var(--hover)]'
-                      : 'hover:bg-[var(--hover)]'
+                      ? 'bg-[color-mix(in_srgb,var(--yellow)_6%,transparent)] shadow-[inset_2px_0_0_var(--yellow)]'
+                      : 'hover:bg-[color-mix(in_srgb,var(--fg)_2.5%,transparent)]'
                 }`}
               >
                 {message.replyTo && showHeader ? <ReplyQuote replyTo={message.replyTo} onJump={jumpTo} /> : null}

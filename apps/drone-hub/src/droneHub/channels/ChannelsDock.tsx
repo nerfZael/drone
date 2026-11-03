@@ -26,7 +26,7 @@ import { useDroneHubUiStore } from '../app/use-drone-hub-ui-store';
 import { ChannelAvatar, ChannelMessageList } from './ChannelMessageList';
 import { ChannelComposer, channelDraftKey } from './ChannelComposer';
 import { ChannelMembersPanel } from './ChannelMembersPanel';
-import { IconAt, IconClose, IconHash, IconList, IconPlusSmall, IconUsers } from './channel-icons';
+import { IconClose, IconHash, IconList, IconPlusSmall, IconUsers } from './channel-icons';
 import type { DroppedChat } from './use-chat-drop-target';
 import { chatDisplayName, isChatWorking, sharedDroneName } from './channel-presentation';
 
@@ -271,8 +271,6 @@ function ChannelHeader({
   // Working chats first, so the stack shows who is busy.
   const stack = [...working, ...members.filter((member) => !workingChatIds.has(member.chatId))].slice(0, 4);
   const context = sharedDrone ?? (droneCount > 1 ? `${droneCount} drones` : null);
-  const mentionTint = useChannelsUiStore((state) => state.mentionTint);
-  const setMentionTint = useChannelsUiStore((state) => state.setMentionTint);
   return (
     <header className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] pl-2 pr-2.5">
       {listToggle}
@@ -302,22 +300,10 @@ function ChannelHeader({
       ) : null}
       <button
         type="button"
-        onClick={() => setMentionTint(!mentionTint)}
-        aria-pressed={mentionTint}
-        title={mentionTint ? 'Messages that mention you: tinted background' : 'Messages that mention you: edge bar only'}
-        aria-label="Tint messages that mention you"
-        className={`ml-auto inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-medium)] ${
-          mentionTint ? 'bg-[var(--selected)] text-[var(--yellow)]' : 'text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg-secondary)]'
-        }`}
-      >
-        <IconAt className="h-4 w-4" />
-      </button>
-      <button
-        type="button"
         onClick={onToggleMembers}
         aria-pressed={membersOpen}
         title={membersOpen ? 'Hide members' : 'Show members'}
-        className={`inline-flex h-8 shrink-0 items-center gap-2 rounded-full pl-1 pr-2.5 text-12 tabular-nums ${
+        className={`ml-auto inline-flex h-8 shrink-0 items-center gap-2 rounded-full pl-1 pr-2.5 text-12 tabular-nums ${
           membersOpen ? 'bg-[var(--selected)] text-[var(--fg)]' : 'text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg-secondary)]'
         }`}
       >
@@ -379,7 +365,6 @@ function ChannelView({
   );
   const beingRead = useBeingRead(rootRef);
   const members = detail.data?.members ?? NO_MEMBERS;
-  const mentionTint = useChannelsUiStore((state) => state.mentionTint);
   const workingChatIds = React.useMemo(
     () => new Set(members.filter((member) => member.available && isChatWorking(droneById[member.droneId], member.chatName)).map((member) => member.chatId)),
     [droneById, members],
@@ -523,7 +508,6 @@ function ChannelView({
             loadingOlder={loadingOlder}
             onLoadOlder={handleLoadOlder}
             firstUnreadSeq={firstUnreadSeq}
-            mentionTint={mentionTint}
             onReply={setReplyTo}
             onOpenChat={stableOpenChat}
             emptyState={emptyState}
