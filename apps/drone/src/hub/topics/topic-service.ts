@@ -596,11 +596,12 @@ export class TopicService {
 
   private validate(input: { before: CanvasTopicsState; after: CanvasTopicsState; changes: readonly CanvasTopicsChange[]; actor: CanvasTopicsActor }) {
     const { before, after, actor } = input;
-    // A chat a Topic owns is one of its members, until it is deleted or moved.
+    // A chat a Topic owns stays one of its members until it is deleted or moved: a change may not take it off.
     for (const [chatId, topicId] of Object.entries(after.owners.chats)) {
-      const topic = after.topics.find((item) => item.id === topicId);
-      if (topic && !topicMemberChatIds(topic).includes(chatId)) {
-        throw new TopicError(409, `That chat belongs to “${topic.name}”: move it to another Topic, or delete the chat.`);
+      const was = before.topics.find((item) => item.id === topicId);
+      const now = after.topics.find((item) => item.id === topicId);
+      if (was && now && topicMemberChatIds(was).includes(chatId) && !topicMemberChatIds(now).includes(chatId)) {
+        throw new TopicError(409, `That chat belongs to “${now.name}”: move it to another Topic, or delete the chat.`);
       }
     }
     if (actor.kind !== 'chat') return;

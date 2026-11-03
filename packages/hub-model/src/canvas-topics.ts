@@ -534,8 +534,11 @@ export function applyCanvasTopicsChange(state: CanvasTopicsState, change: Canvas
         if (pruned !== items) changed = true;
         if (pruned.length > 0) groupItems[key] = pruned;
       }
-      // A deleted chat is owned by no Topic and has no home.
+      // A deleted chat is owned by no Topic and has no home: named, or on a deleted drone.
       const chatIds = new Set(chats.flatMap((chat) => (chat.chatId ? [chat.chatId] : [])));
+      for (const topic of state.topics) {
+        for (const item of topic.items) if (item.kind === 'chat' && item.chatId && forgotten(item)) chatIds.add(item.chatId);
+      }
       const without = (map: Record<string, string>) => {
         if (!Object.keys(map).some((id) => chatIds.has(id))) return map;
         changed = true;

@@ -359,4 +359,14 @@ describe('Topics', () => {
     expect(await hub.service.trashTopic(plain.id)).toEqual({ trashed: false });
     expect(hub.state().topics).toEqual([]);
   });
+
+  test('a deleted drone takes its chats out of the topics that owned them; topics keep working', async () => {
+    const hub = fixture();
+    const topic = await hub.service.createTopic({ name: 'T', full: true });
+    await hub.service.addMembers(topic.id, ['a'], { owned: true });
+    await hub.topics.apply([{ type: 'forget', droneIds: ['d1'] }]);
+    expect(hub.state().owners.chats).toEqual({});
+    await hub.topics.apply([{ type: 'rename', topicId: topic.id, name: 'Renamed' }]);
+    expect(hub.state().topics[0]!.name).toBe('Renamed');
+  });
 });
