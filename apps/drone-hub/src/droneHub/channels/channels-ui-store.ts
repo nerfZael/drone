@@ -4,6 +4,7 @@ import { useDesktopToolWindows } from '../app/desktop-tool-windows';
 
 const SELECTED_CHANNEL_KEY = profileStorageKey('droneHub.channels.selected');
 const MEMBERS_OPEN_KEY = profileStorageKey('droneHub.channels.membersOpen');
+const MENTION_TINT_KEY = profileStorageKey('droneHub.channels.mentionTint');
 
 /** Asks the selected drone's workspace to show the Channels window. */
 export const OPEN_CHANNELS_PANE_EVENT = 'droneHub:channels:open';
@@ -29,11 +30,15 @@ function write(key: string, value: string | null): void {
 export const useChannelsUiStore = create<{
   selectedChannelId: string | null;
   membersOpen: boolean;
+  /** Messages that mention you get a tinted background as well as the bar at their edge. */
+  mentionTint: boolean;
   select(channelId: string | null): void;
   setMembersOpen(open: boolean): void;
+  setMentionTint(on: boolean): void;
 }>((set) => ({
   selectedChannelId: read(SELECTED_CHANNEL_KEY),
   membersOpen: read(MEMBERS_OPEN_KEY) !== 'false',
+  mentionTint: read(MENTION_TINT_KEY) === 'true',
   select(channelId) {
     write(SELECTED_CHANNEL_KEY, channelId);
     set({ selectedChannelId: channelId });
@@ -41,6 +46,10 @@ export const useChannelsUiStore = create<{
   setMembersOpen(open) {
     write(MEMBERS_OPEN_KEY, open ? 'true' : 'false');
     set({ membersOpen: open });
+  },
+  setMentionTint(on) {
+    write(MENTION_TINT_KEY, on ? 'true' : 'false');
+    set({ mentionTint: on });
   },
 }));
 
