@@ -1,0 +1,65 @@
+import path from 'node:path';
+import { homeTopicId, isFullTopic, type CanvasTopicsState, type IssueScope } from '@drone/hub-model';
+import type { HubDatabase } from '../../host/hub-database';
+import type { HubRouter } from '../hub-router';
+import { canvasTopics } from '../canvas-topics';
+import { hubChangeEvents } from '../hub-change-events';
+import type { AgentChatWorkspaces } from '../assistant/chat-agent-workspaces';
+import { DiscussionStore } from '../discussions/discussion-store';
+import { issueHomes } from './issue-homes';
+import { IssueRepository } from './issue-repository';
+import { IssueService, type IssueChat } from './issue-service';
+import { registerIssueRoutes } from './issue-routes';
+
+/** Issues on this Hub: the store, the service, and its API. Null without the Hub database. */
+export function setUpIssues(input: {
+  router: HubRouter;
+  database: HubDatabase | null;
+  resolveChat: (chatId: string) => IssueChat | null;
+  workspaces: Pick<AgentChatWorkspaces, 'reconcileAccess'>;
+  /** The repository (main checkout) of the drone a chat is in, if any. */
+  repoOf: (chat: IssueChat) => string | null;
+  log?: (level: 'info' | 'warn', message: string, details?: Record<string, unknown>) => void;
+}): IssueService | null {
+  if (!input.database) return null;
+  // Topic names and homes, kept current for scope labels and defaults.
+  let topics: CanvasTopicsState | null = null;
+  const loadTopics = () => {
+    void canvasTopics().state().then((state) => {
+      topics = state;
+    }).catch(() => undefined);
+  };
+  loadTopics();
+  hubChangeEvents.onCanvasTopicsChange(loadTopics);
+  const homes = issueHomes();
+  const service = new IssueService({
+    repository: new IssueRepository(input.database),
+    discussions: new DiscussionStore(input.database),
+    homes,
+    resolveChat: input.resolveChat,
+    access: {
+      grantWrite: async (chat, targetId) => {
+        await input.workspaces.reconcileAccess(chat, targetId, (current) => ({ read: true, write: true, execute: current?.execute ?? false }));
+      },
+      revokeWrite: async (chat, targetId) => {
+        await input.workspaces.reconcileAccess(chat, targetId, () => null);
+      },
+    },
+    defaultScopeFor: async (chat): Promise<IssueScope> => {
+      const state = topics ?? (await canvasTopics().state());
+      const home = homeTopicId(state, chat.chatId);
+      const topic = home ? state.topics.find((item) => item.id === home) : undefined;
+      if (topic && isFullTopic(topic) && !topic.trashedAt) return { kind: 'topic', topicId: topic.id };
+      const repoRoot = input.repoOf(chat);
+      return repoRoot ? { kind: 'repo', repoRoot } : { kind: 'profile' };
+    },
+    scopeLabel: (scope) => {
+      if (scope.kind === 'profile') return 'Profile';
+      if (scope.kind === 'repo') return path.basename(scope.repoRoot) || scope.repoRoot;
+      return topics?.topics.find((topic) => topic.id === scope.topicId)?.name ?? 'a deleted Topic';
+    },
+    log: input.log,
+  });
+  registerIssueRoutes(input.router, { service, homes });
+  return service;
+}

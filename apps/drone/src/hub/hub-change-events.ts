@@ -12,6 +12,7 @@ const chatListeners = new Set<Listener<DroneChatChange>>();
 const resourceDeliveryListeners = new Set<Listener<void>>();
 const userWorkspaceListeners = new Set<Listener<void>>();
 const canvasTopicListeners = new Set<Listener<void>>();
+const issueListeners = new Set<Listener<void>>();
 /** What changed in a channel, so open windows refetch only that. */
 export type ChannelChangeScope = 'all' | 'messages' | 'members' | 'read';
 type ChannelChange = { channelId: string | null; scope: ChannelChangeScope };
@@ -59,6 +60,16 @@ export const hubChangeEvents = {
   onCanvasTopicsChange(listener: Listener<void>): () => void {
     canvasTopicListeners.add(listener);
     return () => canvasTopicListeners.delete(listener);
+  },
+  /** Issues changed: created, edited, commented, deleted, or mentioned somewhere. */
+  emitIssuesChange(): void {
+    for (const listener of issueListeners) {
+      try { listener(); } catch { /* A disconnected UI must not interrupt an issue write. */ }
+    }
+  },
+  onIssuesChange(listener: Listener<void>): () => void {
+    issueListeners.add(listener);
+    return () => issueListeners.delete(listener);
   },
   /** A channel changed (null: the channel list as a whole did); `scope` says which part. */
   emitChannelsChange(channelId: string | null = null, scope: ChannelChangeScope = 'all'): void {

@@ -65,6 +65,7 @@ import { registerWorkflowMcpTools } from './workflows/workflow-mcp-tools';
 import { registerAgentChatWorkspaceTools } from './mcp-workspace-tools';
 import { registerCurrentWorktreeTool } from './mcp-worktree-tools';
 import { registerCanvasTopicTools } from './mcp-canvas-topic-tools';
+import { registerIssueMcpTools } from './issues/issue-mcp-tools';
 import { CHANNEL_READ_ONLY_MCP_TOOL_NAMES, registerChannelMcpTools } from './channels/channel-mcp-tools';
 import type { WorkspaceToolDefinition } from './assistant/workspace-tool-definitions';
 import { isHiddenDroneEntry } from './hidden-drones';
@@ -315,6 +316,7 @@ async function defaultCronTimeZone(): Promise<string> {
 const DRONE_HUB_MCP_INSTRUCTIONS = [
   "Worktrees: whenever you create a git worktree, cd into one, or switch which worktree you work in, call set_current_worktree right away with its path or branch; call it with clear: true when you are back in the drone's main checkout. The user's canvas and Changes explorer show each chat's worktree from this report only.",
   "Canvas topics are the user's boards for one piece of work; list_canvas_topics reads them and add_to_canvas_topic puts drones, chats, groups, workspaces, files, worktrees or change requests on one when the user asks.",
+  "When you find work that shouldn't be done now (a follow-up, a bug, an idea), log it with create_issue instead of doing it or noting it in the repository; list_issues with assignee 'me' shows the issues assigned to you. Refer to issues as I-12.",
   "You may belong to Topics. A Topic groups the chats, channels, workspaces and branches of one piece of work. Use list_my_topics when you need context about the work around you.",
 ].join('\n');
 
@@ -2905,6 +2907,18 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
         return { droneId: principal.droneId, chatName: principal.chatName };
       },
       requestJson,
+    });
+  }
+
+  // Issues: work logged for later, by the user and agents.
+  if (workspaceChat) {
+    registerIssueMcpTools(server, {
+      chat: () => {
+        const principal = chatPrincipal(context) ?? workspaceChat;
+        return { chatId: principal.chatId, droneId: principal.droneId, chatName: principal.chatName };
+      },
+      requestJson,
+      toolResult,
     });
   }
 

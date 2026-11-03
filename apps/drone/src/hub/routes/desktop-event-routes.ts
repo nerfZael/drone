@@ -71,6 +71,9 @@ export function registerDesktopEventRoutes(
     const unsubscribeCanvasTopics = hubChangeEvents.onCanvasTopicsChange(() => {
       deps.writeSseEvent(res, 'canvas_topics_changed', { at: deps.nowIso() });
     });
+    const unsubscribeIssues = hubChangeEvents.onIssuesChange(() => {
+      deps.writeSseEvent(res, 'issues_changed', { at: deps.nowIso() });
+    });
     const unsubscribeChannels = hubChangeEvents.onChannelsChange(({ channelId, scope }) => {
       deps.writeSseEvent(res, 'channels_changed', { channelId, scope, at: deps.nowIso() });
     });
@@ -113,6 +116,7 @@ export function registerDesktopEventRoutes(
       unsubscribeDeliveries();
       unsubscribeWorkspaces();
       unsubscribeChannels();
+      unsubscribeIssues();
       unsubscribeCanvasTopics();
       deps.droneRegistryBroadcaster.stopIfIdle();
       deps.droneChatBroadcaster.stopIfIdle();

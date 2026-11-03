@@ -356,6 +356,7 @@ import { registerCanvasTopicRoutes } from './routes/canvas-topic-routes';
 import { canvasTopics } from './canvas-topics';
 import { userWorkspaces } from './user-workspaces';
 import { setUpTopics } from './topics/topic-setup';
+import { setUpIssues } from './issues/issue-setup';
 import { appendBranchHistory, chatBranches } from './topics/topic-branches';
 import { chatHomes } from './chat-homes';
 import { registerFolderWorkspace, resolveFolderWorkspace } from './folder-workspaces';
@@ -6388,6 +6389,19 @@ async function startDroneHubApiServerWithLifecycle(
     channelService,
     (chatId) => resourceSubscriptionRepository?.resolveChatResource(chatId) ?? null,
   );
+  const issueService = setUpIssues({
+    router: apiRouter,
+    database: resourceSubscriptionDatabase ?? null,
+    resolveChat: (chatId) => resourceSubscriptionRepository?.resolveChatResource(chatId) ?? null,
+    workspaces: agentChatWorkspaces,
+    repoOf: (chat) => {
+      const model: any = readCanonicalChatActivityModel(chat.droneId, chat.chatName);
+      const drone = model?.drones?.[chat.droneId];
+      return String(drone?.repoPath ?? '').trim() || null;
+    },
+    log: hubLog,
+  });
+  void issueService;
   setUpTopics({
     router: apiRouter,
     channels: channelService,
