@@ -244,22 +244,36 @@ export function AuthorAvatar({ author }: { author: ChangeRequestActor }) {
   );
 }
 
+/**
+ * What a comment thread does with its comments, for whatever it is on (a change request, an issue): the thread view is
+ * the same, the requests differ.
+ */
+export type CommentThreadAdapter = {
+  reply: (threadId: string, body: string) => Promise<unknown>;
+  edit: (commentId: string, body: string) => Promise<unknown>;
+  remove: (commentId: string) => Promise<unknown>;
+  resolve: (threadId: string, resolved: boolean) => Promise<unknown>;
+  versions: (commentId: string) => Promise<ChangeRequestCommentVersion[]>;
+  /** Where relative images in comments load from. */
+  resolveImageSrc: (src: string) => string | null;
+};
+
+/** A comment as the thread view shows it: a change request's, or a discussion's. */
+export type ThreadComment = Pick<ChangeRequestComment, 'id' | 'body' | 'createdAt' | 'editedAt' | 'deleted'> & {
+  author: ChangeRequestActor;
+  editCount?: number | null;
+};
+
 function CommentItem({
-  requestNumber,
-  revision,
+  adapter,
   comment,
   onChanged,
 }: {
-  requestNumber: number;
-  /** The thread's revision; relative images load from its files. */
-  revision: number;
-  comment: ChangeRequestComment;
+  adapter: CommentThreadAdapter;
+  comment: ThreadComment;
   onChanged: () => void;
 }) {
-  const resolveImageSrc = React.useMemo(
-    () => changeRequestImageResolver(requestNumber, revision),
-    [requestNumber, revision],
-  );
+  const resolveImageSrc = adapter.resolveImageSrc;
   const confirm = useAppConfirmDialog();
   const [editing, setEditing] = React.useState(false);
   const [showVersions, setShowVersions] = React.useState(false);
@@ -305,7 +319,7 @@ function CommentItem({
                     }))
                   )
                     return;
-                  await editChangeRequestComment(requestNumber, comment.id, { deleted: true });
+                  await adapter.remove(comment.id);
                   onChanged();
                 }}
               >
@@ -325,7 +339,7 @@ function CommentItem({
               initialBody={comment.body}
               onCancel={() => setEditing(false)}
               onSubmit={async (body) => {
-                await editChangeRequestComment(requestNumber, comment.id, { body });
+                await adapter.edit(comment.id, body);
                 setEditing(false);
                 onChanged();
               }}
@@ -346,9 +360,8 @@ function CommentItem({
           <CommentVersions
             // A new edit reloads the list.
             key={comment.editedAt ?? ''}
-            requestNumber={requestNumber}
+            adapter={adapter}
             commentId={comment.id}
-            resolveImageSrc={resolveImageSrc}
           />
         ) : null}
       </div>
@@ -384,25 +397,26 @@ function CommentAction({
 
 /** A comment's earlier text, oldest first, under the current text. */
 function CommentVersions({
-  requestNumber,
+  adapter,
   commentId,
-  resolveImageSrc,
 }: {
-  requestNumber: number;
+  adapter: CommentThreadAdapter;
   commentId: string;
-  resolveImageSrc: (src: string) => string | null;
 }) {
+  const resolveImageSrc = adapter.resolveImageSrc;
   const [versions, setVersions] = React.useState<ChangeRequestCommentVersion[] | null>(null);
   const [error, setError] = React.useState('');
   React.useEffect(() => {
     let cancelled = false;
-    loadChangeRequestCommentVersions(requestNumber, commentId)
+    adapter.versions(commentId)
       .then((next) => !cancelled && setVersions(next))
       .catch((cause) => !cancelled && setError(cause instanceof Error ? cause.message : String(cause)));
     return () => {
       cancelled = true;
     };
-  }, [commentId, requestNumber]);
+    // The adapter is rebuilt with its thread; the comment decides what is read.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [commentId]);
   if (error) return <p role="alert" className="text-10 text-[var(--red)]">{error}</p>;
   if (!versions) return <p className="text-10 text-[var(--muted-dim)]">Loading earlier versions…</p>;
   const earlier = versions.slice(0, -1);
@@ -428,6 +442,18 @@ function CommentVersions({
   );
 }
 
+/** A change request thread's requests, for the thread view. */
+export function changeRequestThreadAdapter(requestNumber: number, revision: number): CommentThreadAdapter {
+  return {
+    reply: (threadId, body) => addChangeRequestComment(requestNumber, { body, replyTo: threadId }),
+    edit: (commentId, body) => editChangeRequestComment(requestNumber, commentId, { body }),
+    remove: (commentId) => editChangeRequestComment(requestNumber, commentId, { deleted: true }),
+    resolve: (threadId, resolved) => resolveChangeRequestThread(requestNumber, threadId, resolved),
+    versions: (commentId) => loadChangeRequestCommentVersions(requestNumber, commentId),
+    resolveImageSrc: changeRequestImageResolver(requestNumber, revision),
+  };
+}
+
 /**
  * One thread: its comments, a reply box, and resolve or reopen. Outdated
  * threads show the lines as they were when the thread started.
@@ -444,11 +470,83 @@ export function CommentThread({
   onOpenLocation?: (thread: ChangeRequestThreadView) => void;
 }) {
   const outdated = thread.position.status === 'outdated';
-  const [expanded, setExpanded] = React.useState(!thread.resolved && !outdated);
-  const [replying, setReplying] = React.useState(false);
   const location = threadLocationLabel(thread);
-  const first = thread.comments[0];
-  const open = !thread.resolved && !outdated;
+  const adapter = React.useMemo(
+    () => changeRequestThreadAdapter(thread.requestNumber, thread.revision),
+    [thread.requestNumber, thread.revision],
+  );
+  return (
+    <CommentThreadFrame
+      threadId={thread.threadId}
+      comments={thread.comments}
+      resolved={thread.resolved}
+      resolvedBy={thread.resolvedBy}
+      closed={outdated}
+      adapter={adapter}
+      onChanged={onChanged}
+      leading={
+        <>
+          {showLocation && location ? (
+            <button
+              type="button"
+              className="min-w-0 truncate rounded-[var(--radius-small)] bg-[var(--surface-strong)] px-1.5 py-0.5 font-mono text-9 text-[var(--link)] hover:text-[var(--link-hover)]"
+              title={location}
+              onClick={() => onOpenLocation?.(thread)}
+            >
+              {location}
+            </button>
+          ) : null}
+          {outdated ? (
+            <ThreadChip tone="warning" title={`Written on revision ${thread.revision}; the lines have changed since`}>
+              Outdated
+            </ThreadChip>
+          ) : null}
+        </>
+      }
+      trailing={<span className="shrink-0 text-[var(--muted-dim)]">revision {thread.revision}</span>}
+      beforeComments={
+        outdated && thread.anchor.kind === 'lines' ? (
+          <pre className="m-0 max-h-40 overflow-auto border-b border-[var(--border-subtle)] bg-[var(--surface-inset)] px-4 py-2 font-mono text-caption text-[var(--muted)]">
+            {thread.anchor.excerpt}
+          </pre>
+        ) : null
+      }
+    />
+  );
+}
+
+/**
+ * A comment thread, on whatever has them: it says up front whether it is open, lists its comments one under the other,
+ * and has a reply box and Resolve or Reopen. `leading` and `trailing` add to its header (where it is, which revision);
+ * `closed` folds it like a resolved thread (an outdated one).
+ */
+export function CommentThreadFrame({
+  threadId,
+  comments,
+  resolved,
+  resolvedBy,
+  closed = false,
+  adapter,
+  onChanged,
+  leading,
+  trailing,
+  beforeComments,
+}: {
+  threadId: string;
+  comments: ThreadComment[];
+  resolved: boolean;
+  resolvedBy: ChangeRequestActor | null;
+  closed?: boolean;
+  adapter: CommentThreadAdapter;
+  onChanged: () => void;
+  leading?: React.ReactNode;
+  trailing?: React.ReactNode;
+  beforeComments?: React.ReactNode;
+}) {
+  const [expanded, setExpanded] = React.useState(!resolved && !closed);
+  const [replying, setReplying] = React.useState(false);
+  const first = comments[0];
+  const open = !resolved && !closed;
   return (
     <div
       className="overflow-hidden rounded-[var(--radius-large)] border border-[var(--border-subtle)]"
@@ -458,23 +556,9 @@ export function CommentThread({
       <div
         className={`flex min-h-9 min-w-0 flex-wrap items-center gap-2 px-4 py-1.5 text-caption ${expanded ? 'border-b border-[var(--border-subtle)]' : ''}`}
       >
-        {showLocation && location ? (
-          <button
-            type="button"
-            className="min-w-0 truncate rounded-[var(--radius-small)] bg-[var(--surface-strong)] px-1.5 py-0.5 font-mono text-9 text-[var(--link)] hover:text-[var(--link-hover)]"
-            title={location}
-            onClick={() => onOpenLocation?.(thread)}
-          >
-            {location}
-          </button>
-        ) : null}
-        {outdated ? (
-          <ThreadChip tone="warning" title={`Written on revision ${thread.revision}; the lines have changed since`}>
-            Outdated
-          </ThreadChip>
-        ) : null}
-        {thread.resolved ? (
-          <ThreadChip tone="success" title={thread.resolvedBy ? `Resolved by ${authorLabel(thread.resolvedBy)}` : 'Resolved'}>
+        {leading}
+        {resolved ? (
+          <ThreadChip tone="success" title={resolvedBy ? `Resolved by ${authorLabel(resolvedBy)}` : 'Resolved'}>
             Resolved
           </ThreadChip>
         ) : null}
@@ -492,13 +576,13 @@ export function CommentThread({
         ) : (
           <span className="flex-1" />
         )}
-        {!expanded && thread.comments.length > 1 ? (
+        {!expanded && comments.length > 1 ? (
           <span className="shrink-0 tabular-nums text-[var(--muted-dim)]">
-            {thread.comments.length - 1} {thread.comments.length === 2 ? 'reply' : 'replies'}
+            {comments.length - 1} {comments.length === 2 ? 'reply' : 'replies'}
           </span>
         ) : null}
-        <span className="shrink-0 text-[var(--muted-dim)]">revision {thread.revision}</span>
-        {expanded && (thread.resolved || outdated) ? (
+        {trailing}
+        {expanded && (resolved || closed) ? (
           <button
             type="button"
             className="shrink-0 rounded-[var(--radius-small)] px-1.5 py-0.5 text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg-secondary)]"
@@ -510,21 +594,11 @@ export function CommentThread({
       </div>
       {expanded ? (
         <>
-          {outdated && thread.anchor.kind === 'lines' ? (
-            <pre className="m-0 max-h-40 overflow-auto border-b border-[var(--border-subtle)] bg-[var(--surface-inset)] px-4 py-2 font-mono text-caption text-[var(--muted)]">
-              {thread.anchor.excerpt}
-            </pre>
-          ) : null}
+          {beforeComments}
           {/* The chain: every comment the same way, one under the other, a rule between. */}
           <div className="divide-y divide-[var(--border-subtle)]">
-            {thread.comments.map((comment) => (
-              <CommentItem
-                key={comment.id}
-                requestNumber={thread.requestNumber}
-                revision={thread.revision}
-                comment={comment}
-                onChanged={onChanged}
-              />
+            {comments.map((comment) => (
+              <CommentItem key={comment.id} adapter={adapter} comment={comment} onChanged={onChanged} />
             ))}
           </div>
           <div className="flex items-start gap-2 border-t border-[var(--border-subtle)] px-4 py-2.5">
@@ -536,7 +610,7 @@ export function CommentThread({
                   submitLabel="Reply"
                   onCancel={() => setReplying(false)}
                   onSubmit={async (body) => {
-                    await addChangeRequestComment(thread.requestNumber, { body, replyTo: thread.threadId });
+                    await adapter.reply(threadId, body);
                     setReplying(false);
                     onChanged();
                   }}
@@ -554,15 +628,15 @@ export function CommentThread({
             {!replying ? (
               <UiButton
                 size="small"
-                variant={thread.resolved ? 'ghost' : 'secondary'}
+                variant={resolved ? 'ghost' : 'secondary'}
                 className="h-8"
-                leadingIcon={thread.resolved ? undefined : <CheckIcon />}
+                leadingIcon={resolved ? undefined : <CheckIcon />}
                 onClick={async () => {
-                  await resolveChangeRequestThread(thread.requestNumber, thread.threadId, !thread.resolved);
+                  await adapter.resolve(threadId, !resolved);
                   onChanged();
                 }}
               >
-                {thread.resolved ? 'Reopen' : 'Resolve'}
+                {resolved ? 'Reopen' : 'Resolve'}
               </UiButton>
             ) : null}
           </div>

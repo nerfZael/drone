@@ -70,7 +70,12 @@ export function registerIssueRoutes(router: HubRouter, deps: { service: IssueSer
 
   router.post('/api/issues/delete', handle(async ({ body, actor }) => ({ deleted: await service.remove(numbers(body?.numbers), actor) })));
 
-  router.get('/api/issues/:number', handle(({ params }) => ({ detail: service.detail(number(params.number)) })));
+  router.get('/api/issues/:number', handle(async ({ params }) => {
+    const detail = service.detail(number(params.number));
+    // Its home exists once the issue is looked at, so files can be added to it and it opens as a workspace.
+    await deps.homes.ensure(detail.issue.number);
+    return { detail };
+  }));
 
   router.post('/api/issues/:number', handle(async ({ params, body, actor }) => {
     const patch: Record<string, unknown> = {};

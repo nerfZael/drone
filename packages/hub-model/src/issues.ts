@@ -48,7 +48,7 @@ export type IssueRecord = {
   status: IssueStatus;
   scope: IssueScope;
   createdBy: IssueActor;
-  /** null: the user. */
+  /** Who works on it: the user by default, or an agent chat. */
   assignee: IssueActor;
   createdAt: string;
   updatedAt: string;
@@ -111,6 +111,8 @@ export type DiscussionComment = {
   author: IssueActor;
   createdAt: string;
   editedAt: string | null;
+  /** How many earlier texts it has (edits and the deletion). */
+  editCount: number;
   deleted: boolean;
 };
 

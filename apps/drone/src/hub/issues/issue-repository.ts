@@ -283,7 +283,7 @@ export class IssueRepository {
 
   events(number: number): IssueEvent[] {
     return this.database.read((connection) =>
-      (connection.prepare('SELECT * FROM issue_events WHERE issue_number = ? ORDER BY at, id').all(number) as any[]).map((row) => ({
+      (connection.prepare('SELECT * FROM issue_events WHERE issue_number = ? ORDER BY at, rowid').all(number) as any[]).map((row) => ({
         id: row.id,
         issueNumber: row.issue_number,
         kind: row.kind,

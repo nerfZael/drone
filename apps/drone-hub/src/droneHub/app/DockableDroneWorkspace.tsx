@@ -760,7 +760,7 @@ function ToolPanel({ api, containerApi, params }: IDockviewPanelProps<{ tab?: un
           <ChangesExplorerContext.Provider value={tab === 'changes' ? ctx.changesExplorerHost : undefined}>
           <ChangesExplorerTabContext.Provider value={tab === 'changes' ? ctx.changesExplorerTabSlot : null}>
             {previewHostedHere ? <div className="absolute inset-0 min-h-0 overflow-hidden" aria-hidden="true" /> : (
-              <React.Fragment key={tab === 'canvas' || tab === 'channels' ? tab : ctx.droneId}>
+              <React.Fragment key={tab === 'canvas' || tab === 'channels' || tab === 'issues' ? tab : ctx.droneId}>
                 {ctx.renderToolPane(tab, paneKey)}
               </React.Fragment>
             )}
@@ -2167,7 +2167,7 @@ export function DockableDroneWorkspace({
                 </UiPanel>
               ) : (
                 <UiPanel flush surface="alternate" className="h-full">
-                  <React.Fragment key={activeToolTab === 'canvas' || activeToolTab === 'channels' ? activeToolTab : currentDrone.id}>
+                  <React.Fragment key={activeToolTab === 'canvas' || activeToolTab === 'channels' || activeToolTab === 'issues' ? activeToolTab : currentDrone.id}>
                     {renderToolPane(activeToolTab, 'single')}
                   </React.Fragment>
                 </UiPanel>

@@ -131,13 +131,22 @@ export class DiscussionStore {
       const comments = connection
         .prepare(
           `SELECT c.* FROM discussion_comments c JOIN discussion_threads t ON t.id = c.thread_id
-           WHERE t.subject_kind = ? AND t.subject_id = ? ORDER BY c.created_at, c.id`,
+           WHERE t.subject_kind = ? AND t.subject_id = ? ORDER BY c.created_at, c.rowid`,
         )
         .all(subject.kind, subject.id) as CommentRow[];
+      const editCounts = new Map(
+        (connection
+          .prepare(
+            `SELECT e.comment_id, COUNT(*) AS edits FROM discussion_comment_edits e
+             JOIN discussion_comments c ON c.id = e.comment_id JOIN discussion_threads t ON t.id = c.thread_id
+             WHERE t.subject_kind = ? AND t.subject_id = ? GROUP BY e.comment_id`,
+          )
+          .all(subject.kind, subject.id) as Array<{ comment_id: string; edits: number }>).map((row) => [row.comment_id, row.edits]),
+      );
       const byThread = new Map<string, DiscussionComment[]>();
       for (const row of comments) {
         const list = byThread.get(row.thread_id) ?? [];
-        list.push(commentFromRow(row));
+        list.push({ ...commentFromRow(row), editCount: editCounts.get(row.id) ?? 0 });
         byThread.set(row.thread_id, list);
       }
       return threads.map((row) => ({
@@ -290,6 +299,7 @@ function commentFromRow(row: CommentRow): DiscussionComment {
     author: parseActor(row.author_json) ?? { kind: 'user', id: null, label: 'You' },
     createdAt: row.created_at,
     editedAt: row.edited_at,
+    editCount: 0,
     deleted: row.deleted === 1,
   };
 }

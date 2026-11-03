@@ -122,6 +122,13 @@ export function WorkspaceToolIcon({
           <path d="M9.5 6.5 8.5 13M14.5 6.5l-1 6.5M7.5 8.5h9M7 11h9" />
         </ActivityIcon>
       );
+    case 'issues':
+      return (
+        <ActivityIcon tab={tab} className={className}>
+          <circle cx="12" cy="12" r="8.5" />
+          <circle cx="12" cy="12" r="2.5" />
+        </ActivityIcon>
+      );
     case 'whiteboard':
       return (
         <ActivityIcon tab={tab} className={className}>

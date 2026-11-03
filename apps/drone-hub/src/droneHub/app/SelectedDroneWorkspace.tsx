@@ -108,6 +108,7 @@ import type { RepoOpErrorMeta } from './helpers';
 import type { DroneDeleteMode } from './settings-types';
 import { CHANGES_OPEN_AGENT_RUN_EVENT, hasRequestedAgentRunChanges, requestChangesPullRequest } from '../changes/navigation';
 import { OPEN_CHANNELS_PANE_EVENT } from '../channels/channels-ui-store';
+import { OPEN_ISSUES_PANE_EVENT } from '../issues/issues-ui-store';
 import { useChannelMentionCount } from '../channels/channels-api';
 import {
   OPEN_CHANGE_REQUEST_EVENT,
@@ -1260,6 +1261,14 @@ export function SelectedDroneWorkspace({
     };
     window.addEventListener(OPEN_CHANNELS_PANE_EVENT, openChannels);
     return () => window.removeEventListener(OPEN_CHANNELS_PANE_EVENT, openChannels);
+  }, [requestRightPanelTab]);
+  React.useEffect(() => {
+    const openIssues = (event: Event) => {
+      event.preventDefault();
+      requestRightPanelTab('issues');
+    };
+    window.addEventListener(OPEN_ISSUES_PANE_EVENT, openIssues);
+    return () => window.removeEventListener(OPEN_ISSUES_PANE_EVENT, openIssues);
   }, [requestRightPanelTab]);
   // Agents that @mention you or reply to you show on the Channels button, even with the window closed.
   const channelMentionCount = useChannelMentionCount();
