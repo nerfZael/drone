@@ -2,10 +2,11 @@ import React from 'react';
 import { formatWorkspaceLink, workspaceLinkPath } from '@drone/assistant-chat';
 import { UiDialog, UiInput, UiMenuSelect } from '../../ui/components';
 import { requestJson } from '../http';
+import { profileStorageKey } from '../../profile-storage';
 import { FileTypeIcon } from '../files/FileTypeIcon';
 import { loadBrowsableWorkspaces, type BrowsableWorkspace } from './workspaces-client';
 
-const LAST_WORKSPACE_KEY = 'drone-hub:link-file-picker:workspace';
+const LAST_WORKSPACE_KEY = profileStorageKey('droneHub.linkFilePicker.workspace');
 
 type Found = { path: string; name: string; relativePath: string | null };
 

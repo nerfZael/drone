@@ -111,3 +111,18 @@ Fixed:
 - **Prompt link recording.** Only messages someone wrote (yours, or `send_message`) record their links. Subscription events and workflow steps don't.
 
 Noted, by design: a file you link in an issue or change request comment keeps a copy that any chat may read, since every chat can read comments there. Link it only if it may be shared.
+
+## Third review (2026-11-04)
+
+Fixed:
+- **Change request comment edits.** An edit now wakes only chats it newly mentions. Before, a chat mentioned in the original was woken again by every edit, typo fixes included.
+- **Issue comment edits.** They are not announced, so mentions an edit adds are links only. Before, they subscribed a chat that would never hear about the comment.
+- **Grant log.** The Hub shares one log, so concurrent grants cannot drop each other's entries.
+- **Link picker.** The workspace it remembers is kept per profile, as other UI state is.
+
+Checked and fine:
+- The editor preview opens workspace links itself, the same way the new default does.
+- Change request subscription ids normalize to the number, so mention subscriptions don't duplicate.
+- Workspace folder creation is recursive, so saving into existing folders works.
+
+Known limit: a chat that already follows a change request without comment events (status only) does not hear mentions there; a mention does not widen its subscription.

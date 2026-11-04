@@ -130,7 +130,8 @@ export function registerIssueRoutes(
     return { ...result, ...(await links(number(params.number), result.commentId, text, actor)) };
   }));
   router.post('/api/issues/:number/comments/:commentId', handle(async ({ params, body, actor }) => {
-    const text = await prepareChatMentions(String(body?.body ?? ''), { kind: 'issue', number: number(params.number) }, authorChatId(actor));
+    // Issue comment edits are not announced, so mentions an edit adds are links only.
+    const text = await prepareChatMentions(String(body?.body ?? ''), null, authorChatId(actor));
     await service.editComment(number(params.number), String(params.commentId), text, actor);
     await links(number(params.number), String(params.commentId), text, actor);
   }));

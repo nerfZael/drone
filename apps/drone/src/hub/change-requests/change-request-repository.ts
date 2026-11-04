@@ -1404,7 +1404,8 @@ export class SqliteChangeRequestRepository implements ChangeRequestRepository {
           previousBody: before.body,
           author: comment.author,
           threadChatIds: threadChatIds(connection, before.thread_id),
-          mentionedChatIds: chatMentionIds(patch.body),
+          // Only chats the edit newly mentions: one mentioned before heard about it then.
+          mentionedChatIds: chatMentionIds(patch.body).filter((id) => !chatMentionIds(before.body).includes(id)),
         },
       });
     });

@@ -1,6 +1,6 @@
 import type { AgentTool, AgentToolResult } from '@mariozechner/pi-agent-core';
 import type { ChatWorkspaceAccess, ChatWorkspaceCatalog, ChatWorkspaceGrant, ChatWorkspaceOption, ChatWorkspaceTarget } from '@drone/assistant-chat';
-import { WorkspaceGrantLog } from './workspace-grant-log';
+import { workspaceGrantLog, type WorkspaceGrantLog } from './workspace-grant-log';
 import { fileNameOf, readSourceFile, writeDestinationFile, type WorkspaceFileRead } from '../message-files/workspace-file-read';
 import {
   formatWorkspaceLink,
@@ -73,7 +73,7 @@ export class AgentChatWorkspaces {
     private readonly mesh: Mesh,
     private readonly store: AgentChatWorkspaceStore,
     private readonly homes: Pick<ChatHomes, 'ensure'> = chatHomes(),
-    private readonly grantLog: Pick<WorkspaceGrantLog, 'record' | 'latestFor'> | null = new WorkspaceGrantLog(),
+    private readonly grantLog: Pick<WorkspaceGrantLog, 'record' | 'latestFor'> | null = workspaceGrantLog(),
   ) {}
 
   /** How the grant log knows a chat: its stable id, else its drone and name. */

@@ -55,3 +55,10 @@ export class WorkspaceGrantLog {
     return out;
   }
 }
+
+/** The Hub's one grant log: every user of it shares its write queue, so no grant overwrites another's record. */
+let shared: WorkspaceGrantLog | null = null;
+export function workspaceGrantLog(): WorkspaceGrantLog {
+  shared ??= new WorkspaceGrantLog();
+  return shared;
+}
