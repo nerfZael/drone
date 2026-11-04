@@ -1,5 +1,6 @@
 import React from 'react';
-import { ComposerHomeContext, insertAtCursor, useHomeAttachments, type ThingHome } from '../homes/home-attachments';
+import { ComposerHomeContext, uploadToHome, type ThingHome } from '../homes/home-attachments';
+import { ChatInput, type ChatSendPayload } from '../chat/ChatInput';
 import type {
   ChangeRequestActor,
   ChangeRequestComment,
@@ -58,12 +59,18 @@ export function threadLocationLabel(thread: ChangeRequestThreadView): string | n
   return `${anchor.path}:${anchor.side === 'old' ? 'old ' : ''}${lines}`;
 }
 
+/**
+ * A comment's composer: the composer chats and channels use (voice, live dictation, the full editor, file links and
+ * attachments), set up for a comment. Files attached go into the thing's home when it is sent, and the comment shows
+ * each (images inline). Enter sends, as everywhere; it takes Q, W, E and S once worked in.
+ */
 export function CommentComposer({
   placeholder,
   submitLabel = 'Comment',
   autoFocus = false,
   initialBody = '',
   home,
+  draftKey,
   onSubmit,
   onCancel,
 }: {
@@ -71,66 +78,80 @@ export function CommentComposer({
   submitLabel?: string;
   autoFocus?: boolean;
   initialBody?: string;
-  /** Where pasted or dropped files go; the comment links them by name. Defaults to the view's ComposerHomeContext. */
+  /** Where attached files go; the comment links them by name. Defaults to the view's ComposerHomeContext. */
   home?: ThingHome | null;
+  /** Keeps an unsent comment across reloads, like a chat's draft. */
+  draftKey?: string;
   onSubmit: (body: string) => Promise<void>;
   onCancel?: () => void;
 }) {
+  const fallbackKey = React.useId();
+  const key = `comment:${draftKey ?? fallbackKey}`;
   const [body, setBody] = React.useState(initialBody);
-  const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const textRef = React.useRef<HTMLTextAreaElement>(null);
   const contextHome = React.useContext(ComposerHomeContext);
-  const attachments = useHomeAttachments(home === undefined ? contextHome : home, (snippet) => insertAtCursor(textRef.current, setBody, snippet), 'its home');
-  const submit = async () => {
-    if (!body.trim() || busy) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await onSubmit(body.trim());
-      setBody('');
-    } catch (cause: unknown) {
-      setError(errorMessage(cause));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const target = home === undefined ? contextHome : home;
   return (
-    // One box: the text, and under it in the same frame, what sends it.
-    <div className="overflow-hidden rounded-[var(--radius-medium)] border border-[var(--field-border)] bg-[var(--field-bg)] transition-colors focus-within:border-[var(--accent-muted)]">
-      <textarea
-        ref={textRef}
-        autoFocus={autoFocus}
-        value={body}
-        rows={3}
+    <div
+      data-composer-scope=""
+      data-comment-composer=""
+      className="[&_.dh-chat-composer]:px-0 [&_.dh-chat-composer]:pb-0"
+      onKeyDown={(event) => {
+        // Escape leaves an edit or a reply, unless the composer used it (a recording, a menu).
+        if (event.key === 'Escape' && onCancel && !event.defaultPrevented) onCancel();
+      }}
+    >
+      <ChatInput
+        resetKey={key}
+        {...(draftKey ? { draftPersistenceKey: key } : {})}
+        focusTargetId={key}
+        droneName="comment"
         placeholder={placeholder}
-        onChange={(event) => setBody(event.target.value)}
-        onPaste={attachments.onPaste}
-        onDrop={attachments.onDrop}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault();
-            void submit();
+        promptError={error}
+        waiting={false}
+        autoFocus={autoFocus}
+        sendLabel={submitLabel}
+        draftValue={body}
+        onDraftValueChange={setBody}
+        attachmentsEnabled={Boolean(target)}
+        attachmentMode="files"
+        composerTopAction={onCancel ? (
+          <span className="flex w-full items-center justify-end">
+            <UiButton size="small" variant="ghost" onClick={onCancel}>Cancel</UiButton>
+          </span>
+        ) : undefined}
+        onSend={async (payload) => {
+          const text = payload.prompt.trim();
+          if (!text && !payload.attachments.length) return false;
+          setError(null);
+          try {
+            // Attached files are kept in the home, beside the thing they are about, and linked from the comment.
+            const files = target ? await saveAttachmentsToHome(target, payload.attachments) : '';
+            await onSubmit(files ? (text ? `${text}\n\n${files}` : files) : text);
+            setBody('');
+            return true;
+          } catch (cause: unknown) {
+            setError(errorMessage(cause));
+            return false;
           }
-          if (event.key === 'Escape' && onCancel) onCancel();
         }}
-        className="block w-full resize-y border-0 bg-transparent px-3 py-2.5 text-ui leading-relaxed text-[var(--field-fg)] placeholder:text-[var(--muted-dim)] focus:outline-none"
       />
-      <div className="flex items-center gap-1.5 px-2 pb-2">
-        {error ? <span className="min-w-0 truncate pl-1 text-caption text-[var(--red)]">{error}</span> : null}
-        {!error && attachments.note ? <span className="min-w-0 truncate pl-1 text-caption text-[var(--muted)]">{attachments.note}</span> : null}
-        <span className="ml-auto hidden text-micro text-[var(--muted-dim)] sm:inline">Ctrl+Enter</span>
-        {onCancel ? (
-          <UiButton size="small" variant="ghost" disabled={busy} onClick={onCancel}>
-            Cancel
-          </UiButton>
-        ) : null}
-        <UiButton size="small" variant="primary" loading={busy} disabled={!body.trim()} onClick={() => void submit()}>
-          {submitLabel}
-        </UiButton>
-      </div>
     </div>
   );
+}
+
+/** Composer attachments into a home: each saved under its name (or a free one), as Markdown that shows it. */
+async function saveAttachmentsToHome(home: ThingHome, attachments: ChatSendPayload['attachments']): Promise<string> {
+  const lines: string[] = [];
+  for (const attachment of attachments) {
+    if (typeof attachment.dataBase64 !== 'string') throw new Error(`${attachment.name} could not be read; attach it again.`);
+    const bytes = Uint8Array.from(atob(attachment.dataBase64), (char) => char.charCodeAt(0));
+    const name = await uploadToHome(home, new File([bytes], attachment.name, { type: attachment.mime }));
+    // encodeURI leaves parentheses, which would end the Markdown link early.
+    const link = encodeURI(name).replace(/\(/g, '%28').replace(/\)/g, '%29');
+    lines.push(attachment.mime.startsWith('image/') || attachment.mime.startsWith('video/') ? `![${name}](${link})` : `[${name}](${link})`);
+  }
+  return lines.join('\n');
 }
 
 /** Thread cards are solid so a collapsed comment can fade into them. */
