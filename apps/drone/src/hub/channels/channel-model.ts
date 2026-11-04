@@ -80,6 +80,8 @@ export type ChannelMessageAttachment = {
   size: number;
   fileName: string;
   dir: string;
+  /** Decided from its bytes when stored: readable UTF-8 is text whatever its type says (Markdown, JSON, code). */
+  kind?: 'image' | 'text' | 'file';
 };
 
 export type ChannelMessageRecord = {
@@ -118,6 +120,13 @@ export function normalizeChannelMessageText(raw: unknown, options: { allowEmpty?
     throw new Error(`message text must be at most ${CHANNEL_MESSAGE_MAX_CHARS} characters`);
   }
   return text;
+}
+
+/** A message's text for previews and notifications: its text, or what it carries when it is files alone. */
+export function channelMessagePreviewText(message: Pick<ChannelMessageRecord, 'text' | 'attachments'>): string {
+  if (message.text.trim() || !message.attachments?.length) return message.text;
+  const names = message.attachments.map((attachment) => attachment.name).join(', ');
+  return message.attachments.length === 1 ? `Sent a file: ${names}` : `Sent ${message.attachments.length} files: ${names}`;
 }
 
 export function normalizeChannelSubscriptionMode(raw: unknown): ChannelSubscriptionMode {

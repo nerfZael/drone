@@ -16,6 +16,7 @@ import {
   directChannelRunLength,
   channelSubscriptionModeFromEvents,
   normalizeChannelMessageText,
+  channelMessagePreviewText,
   normalizeChannelName,
   normalizeChannelSubscriptionMode,
   parseChannelMentions,
@@ -961,7 +962,7 @@ export class ChannelService {
           ? {
               id: replyTo.id,
               author: eventAuthor(replyTo.author, handles),
-              text: preview(replyTo.text, REPLY_PREVIEW_CHARS),
+              text: preview(channelMessagePreviewText(replyTo), REPLY_PREVIEW_CHARS),
             }
           : null,
         mentions: message.mentions.map((mention) => `@${mention.handle}`),
@@ -1116,7 +1117,7 @@ export class ChannelService {
         createdAt: message.createdAt,
         author: authorView(message.author),
         text: message.text,
-        replyTo: reply ? { id: reply.id, author: authorView(reply.author), text: preview(reply.text, REPLY_PREVIEW_CHARS) } : null,
+        replyTo: reply ? { id: reply.id, author: authorView(reply.author), text: preview(channelMessagePreviewText(reply), REPLY_PREVIEW_CHARS) } : null,
         mentions: message.mentions,
         mentionsUser: message.mentionsUser,
         ...(message.viaChat ? { viaChat: true } : {}),

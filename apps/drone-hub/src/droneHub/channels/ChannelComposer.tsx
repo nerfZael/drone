@@ -1,8 +1,9 @@
 import React from 'react';
 import { ChatInput } from '../chat/ChatInput';
+import { requireInlineAttachmentPayloads } from '../chat/chat-input-attachments';
 import { useDroneHubUiStore } from '../app/use-drone-hub-ui-store';
 import type { ChannelAttachmentUpload, ChannelMember, ChannelMessage } from './channels-api';
-import { activeMentionQuery, authorDisplay, insertMention, mentionCandidates, plainPreview, type MentionCandidate } from './channel-presentation';
+import { activeMentionQuery, authorDisplay, insertMention, mentionCandidates, messagePreview, type MentionCandidate } from './channel-presentation';
 import { ChannelAvatar } from './ChannelMessageList';
 import { IconClose, IconReply } from './channel-icons';
 
@@ -169,13 +170,10 @@ export function ChannelComposer({ channelId, label, members, replyTo, onCancelRe
         onSend={async (payload) => {
           const text = payload.prompt.trim();
           // Files, images and long pasted text come as attachments with their bytes inline (no uploads here).
-          const attachments = payload.attachments.flatMap((attachment) =>
-            typeof attachment.dataBase64 === 'string'
-              ? [{ name: attachment.name, mime: attachment.mime, size: attachment.size, dataBase64: attachment.dataBase64 }]
-              : []);
-          if (!text && !attachments.length) return false;
+          if (!text && !payload.attachments.length) return false;
           setError(null);
           try {
+            const attachments = requireInlineAttachmentPayloads(payload.attachments).map(({ name, mime, size, dataBase64 }) => ({ name, mime, size, dataBase64 }));
             await onSend(text, replyTo?.id ?? null, attachments);
             return true;
           } catch (cause) {
@@ -190,7 +188,7 @@ export function ChannelComposer({ channelId, label, members, replyTo, onCancelRe
               <span className="shrink-0">
                 Replying to <span className="font-[var(--weight-semibold)] text-[var(--fg-secondary)]">{replyDisplay.name}</span>
               </span>
-              <span className="min-w-0 truncate opacity-75">{plainPreview(replyTo.text)}</span>
+              <span className="min-w-0 truncate opacity-75">{messagePreview(replyTo)}</span>
               <button
                 type="button"
                 className="ml-auto inline-flex h-5 w-5 shrink-0 items-center justify-center rounded hover:bg-[var(--hover)] hover:text-[var(--fg)]"

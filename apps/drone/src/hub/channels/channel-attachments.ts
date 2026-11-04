@@ -37,7 +37,14 @@ export async function storeChannelAttachments(
     for (const attachment of attachments) {
       const bytes = Buffer.from(attachment.dataBase64, 'base64');
       await fs.writeFile(path.join(folder, attachment.fileName), bytes, { mode: 0o600 });
-      stored.push({ name: attachment.name, mime: attachment.mime, size: bytes.length, fileName: attachment.fileName, dir });
+      stored.push({
+        name: attachment.name,
+        mime: attachment.mime,
+        size: bytes.length,
+        fileName: attachment.fileName,
+        dir,
+        kind: sniffKind(attachment.mime, bytes),
+      });
     }
   } catch (error) {
     await fs.rm(folder, { recursive: true, force: true }).catch(() => undefined);
@@ -82,7 +89,7 @@ export async function readChannelAttachment(
 export function attachmentFromBytes(name: string, bytes: Buffer): { name: string; mime: string; size: number; dataBase64: string } {
   const image = normalizeChatAttachmentMime('', name);
   const head = bytes.subarray(0, 8192);
-  const text = !image.startsWith('image/') && !head.includes(0) && isUtf8Start(head);
+  const text = !image.startsWith('image/') && !hasControlBytes(head) && isUtf8Start(head);
   return {
     name,
     mime: image.startsWith('image/') ? image : text ? 'text/plain' : 'application/octet-stream',
@@ -101,8 +108,29 @@ function isUtf8Start(bytes: Buffer): boolean {
   }
 }
 
-export function channelAttachmentKind(attachment: Pick<ChannelMessageAttachment, 'mime' | 'name'>): 'image' | 'text' | 'file' {
-  return chatAttachmentKind({ mime: attachment.mime });
+/**
+ * An image by its type. A file typed as something specific and not text (a zip, a PDF) stays a file. Otherwise its
+ * bytes decide: UTF-8 without control bytes is text, whatever type it came with, and is served as plain text.
+ */
+function sniffKind(mime: string, bytes: Buffer): 'image' | 'text' | 'file' {
+  const declared = chatAttachmentKind({ mime });
+  if (declared === 'image') return 'image';
+  const generic = !mime || mime === 'application/octet-stream';
+  if (declared === 'file' && !generic) return 'file';
+  const head = bytes.subarray(0, 8192);
+  return !hasControlBytes(head) && isUtf8Start(head) ? 'text' : 'file';
+}
+
+/** NUL and the other C0 controls that text does not carry (tab, newlines, form feed and escape aside). */
+function hasControlBytes(bytes: Buffer): boolean {
+  for (const byte of bytes) {
+    if (byte < 0x20 && byte !== 0x09 && byte !== 0x0a && byte !== 0x0c && byte !== 0x0d && byte !== 0x1b) return true;
+  }
+  return false;
+}
+
+export function channelAttachmentKind(attachment: Pick<ChannelMessageAttachment, 'mime' | 'kind'>): 'image' | 'text' | 'file' {
+  return attachment.kind ?? chatAttachmentKind({ mime: attachment.mime });
 }
 
 export const CHANNEL_ATTACHMENT_LIMITS = {

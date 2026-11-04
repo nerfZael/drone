@@ -96,7 +96,10 @@ export function registerChannelMcpTools(
           ],
         };
       }
-      if (typeof result?.text === 'string') return { content: [{ type: 'text' as const, text: `${label}\n\n${result.text}` }] };
+      if (typeof result?.text === 'string') {
+        const note = result?.note ? ` ${result.note}` : '';
+        return { content: [{ type: 'text' as const, text: `${label}${note}\n\n${result.text}` }] };
+      }
       return toolResult({ attachment, note: result?.note });
     },
   );

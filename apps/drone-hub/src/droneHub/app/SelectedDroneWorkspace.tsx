@@ -760,7 +760,6 @@ export function SelectedDroneWorkspace({
     visit && visitedChatContext && visit.hostDroneId === currentDrone.id ? (
       <VisitedChat visit={visit} context={visitedChatContext} onBack={() => useVisitedChatStore.getState().close()} />
     ) : null;
-  // A Topic's channel opened from the sidebar shows in the chat's place, over the chat it was opened on.
   // A Topic's channel or your messages with an agent, shown in the chat's place until a chat or drone is opened.
   const mainPaneView = useMainPaneView();
   const channelSlotContent = mainPaneView ? <MainPaneViewContent view={mainPaneView} /> : null;

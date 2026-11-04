@@ -7,6 +7,8 @@ import { ChannelError, type ChannelChatRef, type ChannelService } from './channe
  * member chat). Agent requests name their chat in `actor`; channel paths then also accept the
  * channel's name among that chat's channels.
  */
+const ATTACHMENT_TEXT_LIMIT = 200_000;
+
 export function registerChannelRoutes(
   router: HubRouter,
   service: ChannelService | null,
@@ -90,7 +92,8 @@ export function registerChannelRoutes(
       const found = await service.readAttachment(actor, channelId(actor, context.params.id!), context.params.messageId!, context.params.fileName!);
       const safeName = found.attachment.name.replace(/["\\\r\n]/g, '_');
       context.res.writeHead(200, {
-        'content-type': found.kind === 'text' ? `${found.attachment.mime || 'text/plain'}; charset=utf-8` : found.attachment.mime || 'application/octet-stream',
+        // Text is shown as plain text whatever it is (an attached HTML file shows its source, never runs).
+        'content-type': found.kind === 'text' ? 'text/plain; charset=utf-8' : found.attachment.mime || 'application/octet-stream',
         'content-length': String(found.bytes.length),
         'content-disposition': `${found.kind === 'file' ? 'attachment' : 'inline'}; filename="${safeName}"`,
         'cache-control': 'private, max-age=31536000, immutable',
@@ -109,7 +112,12 @@ export function registerChannelRoutes(
     const found = await service!.readAttachment(actor, channelId(actor, params.id!), params.messageId!, params.fileName!);
     const { attachment, bytes, kind } = found;
     const meta = { name: attachment.name, fileName: attachment.fileName, mime: attachment.mime, size: attachment.size, kind };
-    if (kind === 'text') return { attachment: meta, text: bytes.toString('utf8') };
+    if (kind === 'text') {
+      // A long log or dump is cut, not handed whole into the reader's context.
+      const text = bytes.toString('utf8');
+      if (text.length <= ATTACHMENT_TEXT_LIMIT) return { attachment: meta, text };
+      return { attachment: meta, text: text.slice(0, ATTACHMENT_TEXT_LIMIT), note: `Cut at ${ATTACHMENT_TEXT_LIMIT} of ${text.length} characters.` };
+    }
     if (kind === 'image') return { attachment: meta, dataBase64: bytes.toString('base64') };
     return { attachment: meta, note: 'A binary file: its bytes are not shown. Ask the user for what it holds, or for it in a format you can read.' };
   }));

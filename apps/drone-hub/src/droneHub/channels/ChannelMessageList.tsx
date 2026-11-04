@@ -467,11 +467,11 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
                         </div>
                         <span className="shrink-0 pb-1">{messageStatus.node}</span>
                       </div>
-                    ) : (
+                    ) : message.text.trim() ? (
                       <div className="dh-channel-message-body min-w-0 text-[length:var(--chat-font-size,14px)] leading-relaxed text-[var(--fg)]">
                         <MarkdownMessage text={message.text} textMentionLinks={mentionLinks} onOpenTextMention={openMention} />
                       </div>
-                    )}
+                    ) : null}
                     {message.attachments?.length ? <MessageAttachments attachments={message.attachments} /> : null}
                   </div>
                 </div>

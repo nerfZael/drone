@@ -578,6 +578,18 @@ test('files sent with channel messages reach member agents, who read them back; 
     });
     assert.equal(filesOnly.status, 200, JSON.stringify(filesOnly.json));
     assert.equal(filesOnly.json.message.text, '');
+    // A reply quotes a file-only message by its files.
+    const reply = await ui('POST', `/api/channels/${channelId}/messages`, { text: 'got it', replyTo: filesOnly.json.message.id });
+    assert.equal(reply.json.message.replyTo.text, 'Sent a file: later.txt');
+    // Whether a file reads as text is decided by its bytes, not the type the sender gave.
+    const typed = await ui('POST', `/api/channels/${channelId}/messages`, {
+      text: 'two more',
+      attachments: [
+        { name: 'build.log', mime: 'application/octet-stream', size: 6, dataBase64: Buffer.from('ok\nok\n').toString('base64') },
+        { name: 'blob.txt', mime: 'text/plain', size: 3, dataBase64: Buffer.from([0, 255, 1]).toString('base64') },
+      ],
+    });
+    assert.deepEqual(typed.json.message.attachments.map((attachment: any) => attachment.kind), ['text', 'file']);
 
     // The mentioned agent is told about the files and how to read them.
     await deliver();

@@ -681,7 +681,7 @@ function UserDirectHeader({
   );
 }
 
-/** Under your newest message to an agent: whether it has it yet. */
+/** Where your newest message to an agent is: sending, waiting, delivered, being worked on, or failed. */
 function DeliveryIcon({ state }: { state: 'sending' | 'waiting' | 'delivered' | 'working' | 'failed' }) {
   const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
   if (state === 'failed') {
