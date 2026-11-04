@@ -62,6 +62,21 @@ export class NumberedHomes {
     });
   }
 
+  /** Where an archived home went (the latest, if archived more than once), or null. */
+  async archivedRoot(number: number): Promise<string | null> {
+    const prefix = `${this.options.folderPrefix}${number}-`;
+    let entries: string[];
+    try {
+      entries = await fs.readdir(this.options.archiveDirectory());
+    } catch {
+      return null;
+    }
+    const stamps = entries
+      .filter((entry) => entry.startsWith(prefix) && /^\d+$/.test(entry.slice(prefix.length)))
+      .sort((a, b) => Number(b.slice(prefix.length)) - Number(a.slice(prefix.length)));
+    return stamps[0] ? path.join(this.options.archiveDirectory(), stamps[0]) : null;
+  }
+
   /** The folder goes into the archive. Answers where it went, or null when there was none. */
   async archive(number: number): Promise<string | null> {
     const root = this.root(number);
@@ -86,8 +101,8 @@ export class NumberedHomes {
    * Where a path inside a home really is, following links; null when that is outside the home (a link out of it, or
    * `..`) or nothing is there.
    */
-  async resolveInside(number: number, relativeRaw: string): Promise<string | null> {
-    const root = this.root(number);
+  async resolveInside(number: number, relativeRaw: string, rootOverride?: string): Promise<string | null> {
+    const root = rootOverride ?? this.root(number);
     const target = path.resolve(root, String(relativeRaw ?? '').replace(/^\/+/, ''));
     if (target !== root && !target.startsWith(`${root}${path.sep}`)) return null;
     try {
@@ -106,13 +121,15 @@ export class NumberedHomes {
     number: number,
     relativeRaw: string,
     maxBytes: number,
+    /** Read an archived home here instead. */
+    rootOverride?: string,
   ): Promise<
     | { kind: 'directory'; path: string; entries: Array<{ name: string; directory: boolean }> }
     | { kind: 'file'; path: string; size: number; content: string | null; truncated?: boolean }
     | { kind: 'outside' }
     | { kind: 'missing'; path: string }
   > {
-    const root = this.root(number);
+    const root = rootOverride ?? this.root(number);
     const relative = String(relativeRaw ?? '').replace(/^\/+/, '');
     const target = path.resolve(root, relative);
     if (target !== root && !target.startsWith(`${root}${path.sep}`)) return { kind: 'outside' };
@@ -123,7 +140,7 @@ export class NumberedHomes {
       return relative ? { kind: 'missing', path: relative } : { kind: 'directory', path: '', entries: [] };
     }
     // A link inside the home must not reach out of it.
-    const real = await this.resolveInside(number, relative);
+    const real = await this.resolveInside(number, relative, rootOverride);
     if (!real) return { kind: 'outside' };
     if (stat.isDirectory()) {
       const entries = await fs.readdir(real, { withFileTypes: true });

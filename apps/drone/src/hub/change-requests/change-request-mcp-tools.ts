@@ -70,7 +70,7 @@ export function registerChangeRequestMcpTools(
     {
       title: 'Read a change request home file',
       description:
-        "Read the change request's home: a folder beside the change for screenshots and notes that aren't part of it (workspace host:change-request-home-<number>). With no path, lists its top folder; a folder path lists that folder; a file path answers its text (up to 512 KB). Relative images in the request's description and comments load from the revision's files first, then from this home. Its author chat writes there with the workspace file tools; everyone reads it.",
+        "Read the change request's home: a folder beside the change for screenshots and notes that aren't part of it (workspace host:change-request-home-<number>). With no path, lists its top folder; a folder path lists that folder; a file path answers its text (up to 512 KB). Relative images in the request's description and comments load from the revision's files first, then from this home. Its author chat writes there with the workspace file tools while the request is open; everyone reads it. A month after the request lands or closes the home goes to the archive, and is still read here.",
       inputSchema: { requestNumber: z.number().int().positive(), path: z.string().optional() },
     },
     async (args) => {

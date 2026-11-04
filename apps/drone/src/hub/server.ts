@@ -357,7 +357,7 @@ import { canvasTopics } from './canvas-topics';
 import { userWorkspaces } from './user-workspaces';
 import { setUpTopics } from './topics/topic-setup';
 import { setUpIssues } from './issues/issue-setup';
-import { createChangeRequestHomeAccess } from './change-requests/change-request-home-access';
+import { createChangeRequestHomeKeeper } from './change-requests/change-request-home-access';
 import { changeRequestHomes } from './change-requests/change-request-homes';
 import type { IssueService } from './issues/issue-service';
 import { appendBranchHistory, chatBranches } from './topics/topic-branches';
@@ -6106,7 +6106,7 @@ async function startDroneHubApiServerWithLifecycle(
   registerChatQuestionRoutes(apiRouter, hubApplication.questions);
   registerClaudeBackgroundTaskRoutes(apiRouter, claudeBackgroundTasksForChat);
   registerAgentRunDiffRoutes(apiRouter);
-  const grantChangeRequestHome = createChangeRequestHomeAccess({
+  const changeRequestHomeKeeper = createChangeRequestHomeKeeper({
     homes: changeRequestHomes(),
     workspaces: agentChatWorkspaces,
     log: hubLog,
@@ -6177,12 +6177,29 @@ async function startDroneHubApiServerWithLifecycle(
     onGithubChanged: clearGithubPullRequestListCache,
     deliverEvent: async (event) => {
       await resourceSubscriptionService?.publishChangeRequest(event);
-      await grantChangeRequestHome({ ...event.request, number: event.requestNumber });
+      await changeRequestHomeKeeper.follow({ ...event.request, number: event.requestNumber });
     },
-    grantAuthorHome: (request) => grantChangeRequestHome(request),
+    grantAuthorHome: (request) => changeRequestHomeKeeper.follow(request),
     log: hubLog,
   });
   registerBackgroundResource('change request events', changeRequestFeature.stop);
+  // Homes of requests that landed or closed a month ago go to the archive: soon after start, then every six hours.
+  const sweepChangeRequestHomes = () => {
+    void changeRequestHomeKeeper
+      .sweep((requestNumber) => getChangeRequestRepository().getByNumber(requestNumber))
+      .then((archived) => {
+        if (archived.length) hubLog('info', 'archived change request homes', { requestNumbers: archived });
+      })
+      .catch((error: unknown) => hubLog('warn', 'change request home sweep failed', { error: error instanceof Error ? error.message : String(error) }));
+  };
+  const changeRequestHomeSweepStart = setTimeout(sweepChangeRequestHomes, 5 * 60_000);
+  changeRequestHomeSweepStart.unref?.();
+  const changeRequestHomeSweep = setInterval(sweepChangeRequestHomes, 6 * 60 * 60_000);
+  changeRequestHomeSweep.unref?.();
+  registerBackgroundResource('change request home sweep', async () => {
+    clearTimeout(changeRequestHomeSweepStart);
+    clearInterval(changeRequestHomeSweep);
+  });
   const changeRequestService = changeRequestFeature.service;
   const changeRequestAgentFeature = registerChangeRequestAgentFeature(apiRouter, {
     changeRequests: changeRequestService

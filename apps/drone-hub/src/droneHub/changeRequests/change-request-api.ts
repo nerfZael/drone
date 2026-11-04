@@ -13,12 +13,15 @@ import type {
 import { requestJson } from '../http';
 import type { ThingHome } from '../homes/home-attachments';
 
-const homes = new Map<number, Promise<ThingHome>>();
-/** A change request's home folder: its workspace and where it is. It never moves, so it is asked once. */
-export function loadChangeRequestHome(requestNumber: number): Promise<ThingHome> {
+const homes = new Map<number, Promise<ThingHome | null>>();
+/**
+ * A change request's home folder: its workspace and where it is; null once it went to the archive (a month after the
+ * request ended). Asked once per request.
+ */
+export function loadChangeRequestHome(requestNumber: number): Promise<ThingHome | null> {
   let found = homes.get(requestNumber);
   if (!found) {
-    found = requestJson<{ home: ThingHome }>(`/api/change-requests/${encodeURIComponent(requestNumber)}/home`).then((result) => result.home);
+    found = requestJson<{ home: ThingHome | null }>(`/api/change-requests/${encodeURIComponent(requestNumber)}/home`).then((result) => result.home ?? null);
     found.catch(() => homes.delete(requestNumber));
     homes.set(requestNumber, found);
   }

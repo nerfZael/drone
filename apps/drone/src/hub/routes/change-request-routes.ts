@@ -158,16 +158,25 @@ export function registerChangeRequestRoutes(
     const number = Number(params.requestNumber);
     if (!Number.isSafeInteger(number) || number <= 0) throw new ChangeRequestError('A change request number is required.');
     // Only that it exists: the full view can mean git work.
-    service().record(number);
+    const record = service().record(number);
+    const homes = changeRequestHomes();
+    // An archived home (a month after the request ended) isn't made again: it is history now.
+    if (record.status !== 'open' && !(await homes.exists(number)) && (await homes.archivedRoot(number))) {
+      json(200, { ok: true, home: null, archived: true });
+      return;
+    }
     // Made when asked for, so an older request's home can take files too (it is a workspace once it exists).
-    const root = await changeRequestHomes().ensure(number);
+    const root = await homes.ensure(number);
     json(200, { ok: true, home: { workspaceId: changeRequestHomeTargetId(number), root } });
   });
 
   // Reads the request's home: a folder's entries, or a text file. Anyone may read it.
   route.get('/api/change-requests/:requestNumber/home-file', async ({ params, url, json }) => {
     const request = service().record(params.requestNumber);
-    const result = await changeRequestHomes().read(request.number, String(url.searchParams.get('path') ?? ''), HOME_READ_BYTES);
+    const homes = changeRequestHomes();
+    // After the home went to the archive it is read there.
+    const archived = (await homes.exists(request.number)) ? null : await homes.archivedRoot(request.number);
+    const result = await homes.read(request.number, String(url.searchParams.get('path') ?? ''), HOME_READ_BYTES, archived ?? undefined);
     if (result.kind === 'outside') throw new ChangeRequestError('That path is outside the change request’s home.', 403);
     if (result.kind === 'missing') throw new ChangeRequestError(`No ${result.path} in change request #${request.number}'s home.`, 404);
     const { kind: _kind, ...rest } = result;
@@ -563,8 +572,10 @@ async function homeMedia(requestNumber: number, relativeRaw: string): Promise<{ 
   if (!Number.isSafeInteger(requestNumber) || requestNumber <= 0) return null;
   const relative = relativeRaw.trim().replace(/^\.\//, '').replace(/^\/+/, '');
   if (!relative) return null;
-  // Inside the home, links followed: a link out of it serves nothing.
-  const target = await changeRequestHomes().resolveInside(requestNumber, relative);
+  // Inside the home (or where it was archived), links followed: a link out of it serves nothing.
+  const homes = changeRequestHomes();
+  const archived = (await homes.exists(requestNumber)) ? null : await homes.archivedRoot(requestNumber);
+  const target = await homes.resolveInside(requestNumber, relative, archived ?? undefined);
   if (!target) return null;
   const image = guessImageMimeType(target);
   const contentType = image.startsWith('image/') ? image : guessVideoMimeType(target);

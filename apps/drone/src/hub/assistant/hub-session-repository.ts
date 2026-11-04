@@ -1,4 +1,5 @@
 import { NativeUsageOutbox } from '../usage/NativeUsageOutbox';
+import { reportIssueMentions } from '../issues/issue-hooks';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
@@ -292,12 +293,32 @@ export class HubSessionRepository implements SessionRepository {
     this.usageOutbox?.drain();
   }
 
-  appendMessage(session: BlipSessionState, message: AgentMessage): Promise<void> {
-    return this.appendEntry(session, {
-      type: 'message',
-      id: crypto.randomUUID(),
-      timestamp: nowIso(),
-      message,
+  async appendMessage(session: BlipSessionState, message: AgentMessage): Promise<void> {
+    const id = crypto.randomUUID();
+    await this.appendEntry(session, { type: 'message', id, timestamp: nowIso(), message });
+    this.reportReplyIssueMentions(session.id, id, message);
+  }
+
+  /** A built-in chat's reply that mentions issues (I-12) is recorded where they're listed as mentioned. */
+  private reportReplyIssueMentions(sessionId: string, messageId: string, message: AgentMessage): void {
+    const raw = message as { role?: unknown; content?: unknown };
+    if (raw.role !== 'assistant') return;
+    const text = typeof raw.content === 'string'
+      ? raw.content
+      : Array.isArray(raw.content)
+        ? raw.content.map((block: any) => (block?.type === 'text' && typeof block.text === 'string' ? block.text : '')).join('\n')
+        : '';
+    if (!/(?:I-|issue:\/\/)\d/.test(text)) return;
+    // A native chat's thread id is its chat id; Issues fills in its drone and name.
+    const binding = this.db
+      .prepare('SELECT thread_id FROM assistant_blip_thread_bindings WHERE session_id = ? LIMIT 1')
+      .get(sessionId) as { thread_id?: string } | undefined;
+    if (!binding?.thread_id) return;
+    reportIssueMentions(text, {
+      sourceKind: 'chat',
+      sourceId: `${binding.thread_id}/${messageId}:reply`,
+      sourceLabel: 'reply',
+      source: { chatId: binding.thread_id },
     });
   }
 

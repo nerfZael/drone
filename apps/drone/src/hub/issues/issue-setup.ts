@@ -74,6 +74,19 @@ export function setUpIssues(input: {
   });
   loadTopics();
   registerIssueRoutes(input.router, { service, homes });
-  setIssueMentionHook((text, source) => service.recordMentions(text, source));
+  setIssueMentionHook((text, mention) => {
+    // A built-in chat's reply names only its chat id: its drone and name open it, and label it.
+    const chatId = typeof mention.source.chatId === 'string' ? mention.source.chatId : '';
+    if (chatId && !mention.source.droneId) {
+      const chat = input.resolveChat(chatId);
+      if (!chat) return Promise.resolve([]);
+      mention = {
+        ...mention,
+        sourceLabel: `${chat.chatName} (${mention.sourceLabel})`,
+        source: { ...mention.source, droneId: chat.droneId, chatName: chat.chatName },
+      };
+    }
+    return service.recordMentions(text, mention);
+  });
   return service;
 }

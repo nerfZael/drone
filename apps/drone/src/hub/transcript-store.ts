@@ -1,4 +1,5 @@
 import { repairDuplicateChatIdentities } from './chat-identity-migration';
+import { reportIssueMentions } from './issues/issue-hooks';
 import crypto from 'node:crypto';
 import { syncNativeChatSearch } from './chat-read/syncNativeChatSearch';
 import { nativeMessagesToTurns } from './archive/archive-turns';
@@ -1491,6 +1492,26 @@ function deleteChatWithConnection(
   const deleted = Number(info.changes) === 1;
   if (deleted) appendChatEvent(connection, 'chat.deleted', opts.droneId, opts.chatName, {});
   return deleted;
+}
+
+/** Replies finished longer ago than this are imports of old transcripts: their mentions aren't recorded (from now on only). */
+const REPLY_MENTION_WINDOW_MS = 10 * 60_000;
+
+/**
+ * An agent's finished reply that mentions issues (I-12) is recorded where they're listed as mentioned. Only replies
+ * that just finished; the mention is written after this transaction, and never fails the write.
+ */
+function reportReplyIssueMentions(droneId: string, chatName: string, turnId: string, turn: StoredTranscriptTurn): void {
+  const output = typeof turn.output === 'string' ? turn.output : '';
+  if (!turn.completedAt || !output || !/(?:I-|issue:\/\/)\d/.test(output)) return;
+  const completed = Date.parse(turn.completedAt);
+  if (!Number.isFinite(completed) || Date.now() - completed > REPLY_MENTION_WINDOW_MS) return;
+  setImmediate(() => reportIssueMentions(output, {
+    sourceKind: 'chat',
+    sourceId: `${droneId}/${chatName}/${turnId}:reply`,
+    sourceLabel: `${chatName} (reply)`,
+    source: { droneId, chatName },
+  }));
 }
 
 export class ChatTranscriptRepository {
@@ -3033,6 +3054,7 @@ export class ChatTranscriptRepository {
         at = excluded.at, prompt_at = excluded.prompt_at,
         completed_at = excluded.completed_at, turn_json = excluded.turn_json
     `).run(droneId, chatName, id, ordinal, turn.at, turn.promptAt ?? null, turn.completedAt ?? null, stableJson(turn));
+    reportReplyIssueMentions(droneId, chatName, id, turn);
     return true;
   }
 

@@ -183,3 +183,14 @@ description, rendered like the editor's HTML preview, with **Page / Description*
 (all issues, all change requests), not per item. The same goes for Topics: the overview shows `index.html` from the
 root of the Topic's workspace, else its `status.md`, with **Page / Status** tabs. With neither file, the overview lists
 members. The old "Status document…" setting on the Files tab is gone. Pages update when an agent edits the file.
+
+## Follow-ups (2026-11-04)
+
+✅ **Mentions in agent replies:** an `I-12` in a reply an agent just finished (Claude/Codex turns, and built-in chats'
+replies) is listed under the issue's "Mentioned in". Replies imported from older transcripts aren't (from now on only).
+
+✅ **Change request home cleanup:** while the request is open its chat reads and writes the home; when it lands or
+closes the chat keeps reading but no longer writes; 30 days after that the Hub moves the home into the archive
+(`archive/change-request-homes/CR-12-…`), drops its grant, and it leaves the workspace lists. Images in the request's
+description and comments, and `read_change_request_home_file`, still read it from the archive. Checked soon after the
+Hub starts and every six hours.
