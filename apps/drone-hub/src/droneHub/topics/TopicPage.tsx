@@ -1,6 +1,6 @@
 import React from 'react';
 import { isFullTopic } from '@drone/hub-model';
-import { UiButton, UiPaneState } from '../../ui';
+import { UiActionMenu, UiButton, UiPaneState } from '../../ui';
 import { useAppConfirmDialog } from '../../ui/AppConfirmDialog';
 import { useCanvasTopicsStore, subscribeCanvasTopics } from '../canvas/canvas-topics-store';
 import { closeTopicPage, useTopicPageStore, type TopicPageTab } from './topic-page-store';
@@ -11,7 +11,8 @@ import { TopicMembersTab } from './TopicMembersTab';
 import { TopicFilesTab } from './TopicFilesTab';
 import { TopicChangeRequestsTab } from './TopicChangeRequestsTab';
 import { TopicChannelsTab } from './TopicChannelsTab';
-import { TopicCanvasTab } from './TopicCanvasTab';
+import { useTopicBoardOpener } from './TopicCanvasTab';
+import { IconMore } from '../overview/icons';
 import { TopicBranchesTab } from './TopicBranchesTab';
 import { TopicNameInput } from './TopicsSidebarSection';
 import { deleteTopic, renameTopic } from './topic-actions';
@@ -24,7 +25,6 @@ const TABS: Array<{ id: TopicPageTab; label: string }> = [
   { id: 'files', label: 'Files' },
   { id: 'branches', label: 'Branches' },
   { id: 'change-requests', label: 'Change requests' },
-  { id: 'canvas', label: 'Canvas' },
 ];
 
 /**
@@ -40,6 +40,8 @@ export function TopicPage({ topicId }: { topicId: string }) {
   const detail = useTopicDetail(topicId);
   const requests = useTopicChangeRequests(topicId);
   const confirm = useAppConfirmDialog();
+  const openBoardFor = useTopicBoardOpenerSafe(topicId);
+  const openBoard = openBoardFor;
   const [renaming, setRenaming] = React.useState(false);
   const [settingUp, setSettingUp] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -99,7 +101,7 @@ export function TopicPage({ topicId }: { topicId: string }) {
   } else if (tab === 'change-requests') {
     body = <TopicChangeRequestsTab requests={requests.data} error={requests.error} />;
   } else {
-    body = <TopicCanvasTab topic={topic} />;
+    body = <TopicOverviewTab topic={topic} detail={detail.data} requests={requests.data ?? []} />;
   }
 
   return (
@@ -130,16 +132,39 @@ export function TopicPage({ topicId }: { topicId: string }) {
             )}
             <div className="ml-auto flex shrink-0 items-center gap-1.5">
               {!full ? (
-                <UiButton size="small" variant="primary" loading={settingUp} onClick={() => void setUp()}>
+                <UiButton size="small" variant="secondary" loading={settingUp} onClick={() => void setUp()}>
                   Set up channel and workspace
                 </UiButton>
               ) : null}
-              <UiButton size="small" variant={full ? 'primary' : 'secondary'} onClick={() => startAgentInTopic({ topic })}>New agent</UiButton>
-              <UiButton size="small" variant="ghost" onClick={() => setRenaming(true)}>Rename</UiButton>
-              <UiButton size="small" variant="ghost" onClick={() => void deleteTopic(topic, confirm).catch((cause) => setError(String(cause?.message ?? cause)))}>
-                Delete
-              </UiButton>
-              <UiButton size="small" variant="ghost" onClick={closeTopicPage} aria-label="Close topic">Close</UiButton>
+              <UiButton size="small" variant="primary" onClick={() => startAgentInTopic({ topic })}>New agent</UiButton>
+              <UiActionMenu
+                label="Topic options"
+                icon={<IconMore />}
+                size="small"
+                align="end"
+                entries={[
+                  { id: 'rename', label: 'Rename' },
+                  { id: 'board', label: 'Open the board', disabled: !openBoard },
+                  { kind: 'separator', id: 'separator' },
+                  { id: 'delete', label: full ? 'Move to trash…' : 'Delete…', tone: 'danger' },
+                ]}
+                onSelect={(id) => {
+                  if (id === 'rename') setRenaming(true);
+                  else if (id === 'board') openBoard?.();
+                  else if (id === 'delete') void deleteTopic(topic, confirm).catch((cause) => setError(String(cause?.message ?? cause)));
+                }}
+              />
+              <button
+                type="button"
+                onClick={closeTopicPage}
+                aria-label="Close topic"
+                title="Close"
+                className="inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-medium)] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg)]"
+              >
+                <svg viewBox="0 0 12 12" fill="none" className="h-3 w-3" aria-hidden="true">
+                  <path d="m3 3 6 6M9 3 3 9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                </svg>
+              </button>
             </div>
           </div>
           <nav className="-mb-px flex items-end gap-1" aria-label="Topic sections">
@@ -171,3 +196,12 @@ export function TopicPage({ topicId }: { topicId: string }) {
     </div>
   );
 }
+
+/** The board opener for a Topic that may not be loaded yet (hooks run before the page knows it has one). */
+function useTopicBoardOpenerSafe(topicId: string): (() => void) | null {
+  const topic = useCanvasTopicsStore((state) => state.topics.find((item) => item.id === topicId) ?? null);
+  const opener = useTopicBoardOpener(topic ?? EMPTY_TOPIC);
+  return topic ? opener : null;
+}
+
+const EMPTY_TOPIC = { id: '', name: '', repoPath: '', items: [], createdAt: '' } as const as import('@drone/hub-model').CanvasTopic;

@@ -11,6 +11,7 @@ import type { DroneSummary } from '../types';
 import type { TopicDetail, TopicMemberView } from './topics-api';
 import type { TopicChangeRequest } from './use-topic-detail';
 import { useTopicsContext } from './TopicsContext';
+import { useDroneHubRuntimeStore } from '../app/use-drone-hub-runtime-store';
 import { RuntimeIcon } from './TopicsSidebarSection';
 
 export function chatState(drone: DroneSummary, chatName: string, busyChatNodeIds: ReadonlySet<string>, unreadByChatNodeId: Readonly<Record<string, boolean>>) {
@@ -38,13 +39,30 @@ function Section({ title, children, aside }: { title: string; children: React.Re
   );
 }
 
-function MemberRow({ member, request }: { member: TopicMemberView; request: TopicChangeRequest | undefined }) {
+type OverviewColumns = { branch: boolean; request: boolean };
+
+function overviewGrid(columns: OverviewColumns): string {
+  return [
+    'minmax(11rem,1.1fr)',
+    'minmax(8rem,0.7fr)',
+    'minmax(14rem,2.4fr)',
+    ...(columns.branch ? ['minmax(8rem,0.9fr)'] : []),
+    ...(columns.request ? ['minmax(10rem,1.2fr)'] : []),
+  ].join(' ');
+}
+
+/** One member: its state, where it runs, and what it last said; branch and change request when the Topic has any. */
+function MemberRow({ member, request, columns }: { member: TopicMemberView; request: TopicChangeRequest | undefined; columns: OverviewColumns }) {
   const { droneById, openChat, busyChatNodeIds, unreadByChatNodeId } = useTopicsContext();
   const drone = droneById[member.droneId];
   const state = drone ? chatState(drone, member.chatName, busyChatNodeIds, unreadByChatNodeId) : null;
   const branch = drone?.chatWorktrees?.[member.chatName]?.branch ?? null;
+  const snippet = useDroneHubRuntimeStore((store) => (drone ? store.lastAgentSnippetByChatNodeId[createCanvasChatNodeId(drone.id, member.chatName)] : undefined));
   return (
-    <div className={`grid grid-cols-[minmax(10rem,1.4fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_minmax(10rem,1.4fr)] items-center gap-3 rounded-[var(--radius-medium)] px-2 py-1.5 hover:bg-[var(--hover)] ${member.owned ? '' : 'opacity-80'}`}>
+    <div
+      className="grid items-center gap-3 rounded-[var(--radius-medium)] px-2 py-1.5 hover:bg-[var(--hover)]"
+      style={{ gridTemplateColumns: overviewGrid(columns) }}
+    >
       <button
         type="button"
         disabled={!drone}
@@ -62,19 +80,27 @@ function MemberRow({ member, request }: { member: TopicMemberView; request: Topi
       </button>
       <span className="flex min-w-0 items-center gap-1.5 text-12 text-[var(--muted)]">
         <RuntimeBadge drone={drone} />
-        <span className="min-w-0 truncate">{member.droneName || drone?.name || '—'}</span>
+        <span className="min-w-0 truncate">{member.droneName || drone?.name || ''}</span>
       </span>
-      <span className="min-w-0 truncate font-mono text-11 text-[var(--muted)]" title={branch ?? undefined}>{branch ?? '—'}</span>
-      {request ? (
-        <button
-          type="button"
-          onClick={() => request.droneId && requestOpenChangeRequest({ droneId: request.droneId, requestNumber: request.number })}
-          className="min-w-0 truncate text-left text-12 text-[var(--fg-secondary)] hover:text-[var(--accent)]"
-          title={request.title}
-        >
-          #{request.number} {request.title}
-        </button>
-      ) : <span className="text-12 text-[var(--muted-dim)]">—</span>}
+      <span className="min-w-0 truncate text-12 text-[var(--muted)]" title={snippet || undefined}>
+        {state?.state === 'working' ? <span className="text-[var(--yellow)]">Working… </span> : null}
+        {snippet || (state?.state === 'working' ? '' : <span className="text-[var(--muted-dim)]">No messages yet</span>)}
+      </span>
+      {columns.branch ? (
+        <span className="min-w-0 truncate font-mono text-11 text-[var(--muted)]" title={branch ?? undefined}>{branch ?? ''}</span>
+      ) : null}
+      {columns.request ? (
+        request ? (
+          <button
+            type="button"
+            onClick={() => request.droneId && requestOpenChangeRequest({ droneId: request.droneId, requestNumber: request.number })}
+            className="min-w-0 truncate text-left text-12 text-[var(--fg-secondary)] hover:text-[var(--accent)]"
+            title={request.title}
+          >
+            #{request.number} {request.title}
+          </button>
+        ) : <span />
+      ) : null}
     </div>
   );
 }
@@ -109,7 +135,7 @@ function StatusDocument({ link }: { link: string }) {
   return (
     <div className="flex flex-col gap-2 rounded-[var(--radius-large)] border border-[var(--border-subtle)] bg-[var(--panel)] p-4">
       <div className="flex items-center gap-2">
-        <span className="min-w-0 truncate font-mono text-11 text-[var(--muted)]">{link}</span>
+        <span className="min-w-0 truncate text-11 text-[var(--muted)]" title={link}>{link.split('/').filter(Boolean).pop() ?? link}</span>
         <button type="button" onClick={() => openWorkspaceLink(link)} className="ml-auto shrink-0 text-12 text-[var(--accent)] hover:underline">
           Open
         </button>
@@ -127,6 +153,11 @@ export function TopicOverviewTab({ topic, detail, requests }: { topic: CanvasTop
   for (const request of requests) {
     if (request.status === 'open' && request.chatId && !openRequestByChat.has(request.chatId)) openRequestByChat.set(request.chatId, request);
   }
+  // Columns that would be empty for every member are left out.
+  const columns: OverviewColumns = {
+    branch: members.some((member) => Boolean(droneById[member.droneId]?.chatWorktrees?.[member.chatName]?.branch)),
+    request: members.some((member) => openRequestByChat.has(member.chatId)),
+  };
   // Chats of drones on the Topic that are not members.
   const memberIds = new Set(detail.members.map((member) => member.chatId));
   const alsoHere = topic.items.flatMap((item) => {
@@ -147,10 +178,12 @@ export function TopicOverviewTab({ topic, detail, requests }: { topic: CanvasTop
             </p>
           ) : (
             <div className="flex flex-col">
-              <div className="grid grid-cols-[minmax(10rem,1.4fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_minmax(10rem,1.4fr)] gap-3 px-2 pb-1 text-11 text-[var(--muted-dim)]">
-                <span>Chat</span><span>Drone</span><span>Branch</span><span>Open change request</span>
+              <div className="grid gap-3 px-2 pb-1 text-11 text-[var(--muted-dim)]" style={{ gridTemplateColumns: overviewGrid(columns) }}>
+                <span>Chat</span><span>Drone</span><span>Last message</span>
+                {columns.branch ? <span>Branch</span> : null}
+                {columns.request ? <span>Open change request</span> : null}
               </div>
-              {members.map((member) => <MemberRow key={member.chatId} member={member} request={openRequestByChat.get(member.chatId)} />)}
+              {members.map((member) => <MemberRow key={member.chatId} member={member} request={openRequestByChat.get(member.chatId)} columns={columns} />)}
             </div>
           )}
         </Section>

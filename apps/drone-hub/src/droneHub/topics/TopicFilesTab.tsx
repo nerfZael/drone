@@ -74,7 +74,7 @@ export function TopicFilesTab({ topic, detail, onError }: { topic: CanvasTopic; 
           >
             <button type="button" onClick={() => setSelectedId(workspace.id)} className="flex items-center gap-1.5" title={workspace.root}>
               <span className="max-w-[14rem] truncate">{workspace.name}</span>
-              {workspace.owned ? <span className="text-10 uppercase tracking-wide text-[var(--muted-dim)]">{workspace.default ? 'topic' : 'own'}</span> : <span className="text-10 text-[var(--muted-dim)]">linked</span>}
+              <span className="text-10 text-[var(--muted-dim)]">{workspace.owned ? 'belongs' : 'linked'}</span>
             </button>
             {!workspace.owned ? (
               <UiActionMenu

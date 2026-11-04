@@ -17,6 +17,7 @@ import { addChannelMembers } from '../channels/channels-api';
 import { announceTopicChanged } from './topics-api';
 import { useTopicsContext } from './TopicsContext';
 import { RuntimeIcon } from './TopicsSidebarSection';
+import { TopicMenuSelect } from './TopicMenuSelect';
 
 /**
  * Where a new agent starts from: a Topic, optionally one of its channels (it joins that too), or a member chat (it is
@@ -293,15 +294,21 @@ export function TopicNewAgentDialog() {
             <RuntimeIcon runtime="container" /> Container
           </button>
           {where === 'host' ? (
-            <select value={droneId} onChange={(event) => setDroneId(event.target.value)} aria-label="Host drone" className={fieldClass}>
-              {hostDrones.length === 0 ? <option value="">No drones on this computer</option> : null}
-              {hostDrones.map((drone) => <option key={drone.id} value={drone.id}>{drone.name}</option>)}
-            </select>
+            <TopicMenuSelect
+              label="Host drone"
+              value={droneId}
+              onChange={setDroneId}
+              disabled={hostDrones.length === 0}
+              options={hostDrones.length ? hostDrones.map((drone) => ({ value: drone.id, label: drone.name })) : [{ value: '', label: 'No drones on this computer' }]}
+            />
           ) : (
-            <select value={repoPath} onChange={(event) => setRepoPath(event.target.value)} aria-label="Repository" className={fieldClass}>
-              {repos.length === 0 ? <option value="">No repositories</option> : null}
-              {repos.map((repo) => <option key={repo} value={repo}>{repo}</option>)}
-            </select>
+            <TopicMenuSelect
+              label="Repository"
+              value={repoPath}
+              onChange={setRepoPath}
+              disabled={repos.length === 0}
+              options={repos.length ? repos.map((repo) => ({ value: repo, label: repo.split(/[\\/]/).filter(Boolean).pop() ?? repo, hint: repo })) : [{ value: '', label: 'No repositories' }]}
+            />
           )}
           <input
             value={name}

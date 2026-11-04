@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 
-export type TopicPageTab = 'overview' | 'members' | 'channels' | 'files' | 'branches' | 'change-requests' | 'canvas';
+export type TopicPageTab = 'overview' | 'members' | 'channels' | 'files' | 'branches' | 'change-requests';
 
 /**
  * Which Topic page the main area shows, if any. It opens where a drone's workspace opens; opening a chat, a drone, or

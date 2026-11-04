@@ -1,4 +1,5 @@
 import { deletableChatNames as planChatDeletion } from '@drone/hub-model/sidebar';
+import { IconTopic } from '../topics/TopicChip';
 import { isTopicDropTarget } from '../topics/topic-drop';
 import { useTopicSettingsStore } from '../topics/topics-api';
 import { chooseTopicFor } from '../topics/TopicChooser';
@@ -968,12 +969,14 @@ const GroupedSidebarChatRowDnd = React.memo(function GroupedSidebarChatRowDnd({ 
               return topic && chatId ? [{
                 id: 'new-agent-in-topic',
                 label: `New agent in ${topic.name}…`,
+                icon: <IconPlus className="h-3.5 w-3.5 text-[var(--accent)]" />,
                 onSelect: () => startAgentInTopic({ topic, creator: { chatId, droneId: drone.id, chatName } }),
               } satisfies SidebarContextMenuItem] : [];
             })()),
             ...(topicsEnabled ? [{
               id: 'add-to-topic',
               label: selectedChatNames.length > 1 ? `Add ${selectedChatNames.length} chats to a topic…` : 'Add to topic…',
+              icon: <IconTopic className="h-3.5 w-3.5 text-[var(--muted)]" />,
               onSelect: () => {
                 const chatIds = selectedChatNames.flatMap((name) => (drone.chatIds?.[name] ? [drone.chatIds[name]!] : []));
                 if (chatIds.length) chooseTopicFor({ kind: 'chats', chatIds, label: selectedChatNames.length > 1 ? `${chatIds.length} chats` : chatName });

@@ -22,6 +22,7 @@ import { findChatById, useTopicsContext } from './TopicsContext';
 import { renameTopic, deleteTopic } from './topic-actions';
 import { startAgentInTopic } from './TopicNewAgent';
 import { TopicDropTarget } from './TopicDropTarget';
+import { IconTopic } from './TopicChip';
 
 const FOLDED_KEY = 'drone-hub:topics:folded';
 const SECTION_FOLDED_KEY = 'drone-hub:topics:section-folded';
@@ -154,7 +155,7 @@ export function TopicsSidebarSection() {
           <IconChevron open={!sectionFolded} />
           <span className={`${sidebarFolderLabelClass} ${density.folderLabel}`}>Topics</span>
           {sectionFolded && anyWorking ? (
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--yellow)]" role="img" aria-label="Some topic chats are working" title="Some topic chats are working" />
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--yellow)]" role="img" aria-label="Some topic chats are working" title="Some topic chats are working" />
           ) : null}
           {sectionFolded && totalMentions > 0 ? (
             <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--red)] px-1 text-[9px] font-[var(--weight-bold)] tabular-nums text-white">
@@ -245,10 +246,11 @@ export function TopicsSidebarSection() {
                   title={topic.name}
                   aria-label={`Topic ${topic.name}`}
                 >
+                  <IconTopic className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
                   <span className="min-w-0 flex-1 truncate text-[var(--sidebar-fg)]">{topic.name}</span>
                   {working > 0 ? (
                     <span
-                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--yellow)]"
+                      className="h-2 w-2 shrink-0 rounded-full bg-[var(--yellow)]"
                       title={`${working} working`}
                       role="img"
                       aria-label={`${working} working`}
@@ -285,7 +287,7 @@ export function TopicsSidebarSection() {
                         event.stopPropagation();
                         setChatMenu({ x: event.clientX, y: event.clientY, topic, chatId, droneId: drone.id, chatName, owned });
                       }}
-                      className={`relative flex items-center gap-1 rounded border text-left transition-colors ${density.chatRow} ${sidebarChatRowTone({ selected: !openTopicId && selectedChat?.droneId === drone.id && selectedChat.chatName === chatName })} ${owned ? '' : 'opacity-70'}`}
+                      className={`relative flex items-center gap-1 rounded border text-left transition-colors ${density.chatRow} ${sidebarChatRowTone({ selected: !openTopicId && selectedChat?.droneId === drone.id && selectedChat.chatName === chatName })} ${owned ? '' : '[&>span:nth-child(2)]:text-[var(--muted)]'}`}
                       title={`${chatName} · ${drone.name}${owned ? '' : ' · linked'}`}
                       aria-label={`${topic.name} / ${chatName}`}
                     >
