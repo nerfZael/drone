@@ -71,8 +71,6 @@ export const topicsApi = {
   setHome: (chatId: string, topicId: string | null) => afterChange(post('/api/topics/home', { chatId, topicId })),
   move: (kind: 'chats' | 'channels' | 'workspaces', id: string, topicId: string) =>
     afterChange(post('/api/topics/move', { kind, id, topicId })),
-  setStatusDocument: (topicId: string, link: string) =>
-    afterChange(post(`/api/topics/${enc(topicId)}/status-document`, { link })),
   settings: () => requestJson<{ settings?: Partial<TopicSettings> }>('/api/topics/settings').then((result) => parseTopicSettings(result?.settings)),
   updateSettings: (patch: Partial<TopicSettings>) =>
     post<{ settings?: Partial<TopicSettings> }>('/api/topics/settings', patch).then((result) => {

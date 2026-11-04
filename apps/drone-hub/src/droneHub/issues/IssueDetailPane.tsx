@@ -14,6 +14,7 @@ import { relativeChangeRequestTime } from '../changeRequests/change-request-pres
 import { requestOpenChangeRequest } from '../changeRequests/change-request-navigation';
 import { openChannel } from '../channels/channels-ui-store';
 import { ComposerHomeContext, HomeFiles, insertAtCursor, useHomeAttachments } from '../homes/home-attachments';
+import { HomePageSwitch } from '../homes/home-page';
 import { announceIssuesChanged, issueMediaResolver, issuesApi, type IssueDetail, type IssueMention } from './issues-api';
 import { actorValue, PersonSelect, ScopeSelect, StatusSelect, useActorLabel, useScopeLabel } from './issue-pickers';
 
@@ -229,7 +230,7 @@ export function IssueDetailPane({ number, revision, onOpenIssue, onClose }: {
         </header>
         {error ? <button type="button" onClick={() => setError(null)} className="text-left text-12 text-[var(--red)]">{error}</button> : null}
 
-        <Section title="Description" aside={editingDescription ? null : <UiButton size="small" variant="ghost" onClick={() => setEditingDescription(true)}>Edit</UiButton>}>
+        <Section title="Description">
           {editingDescription ? (
             <DescriptionEditor
               detail={detail}
@@ -242,14 +243,23 @@ export function IssueDetailPane({ number, revision, onOpenIssue, onClose }: {
                 reload();
               }}
             />
-          ) : issue.description ? (
-            <div className="dh-markdown min-w-0 text-13" onDoubleClick={() => setEditingDescription(true)}>
-              <MarkdownMessage text={issue.description} resolveImageSrc={resolveImageSrc} />
-            </div>
           ) : (
-            <button type="button" onClick={() => setEditingDescription(true)} className="text-left text-12 text-[var(--muted-dim)] hover:text-[var(--muted)]">
-              No description. Click to write one.
-            </button>
+            // An index.html in the issue's home is its page; the description is a tab beside it.
+            <HomePageSwitch
+              kind="issue"
+              home={detail.home}
+              otherLabel="Description"
+              actions={<UiButton size="small" variant="ghost" onClick={() => setEditingDescription(true)}>Edit</UiButton>}
+              other={issue.description ? (
+                <div className="dh-markdown min-w-0 text-13" onDoubleClick={() => setEditingDescription(true)}>
+                  <MarkdownMessage text={issue.description} resolveImageSrc={resolveImageSrc} />
+                </div>
+              ) : (
+                <button type="button" onClick={() => setEditingDescription(true)} className="text-left text-12 text-[var(--muted-dim)] hover:text-[var(--muted)]">
+                  No description. Click to write one.
+                </button>
+              )}
+            />
           )}
         </Section>
 

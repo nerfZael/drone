@@ -282,7 +282,8 @@ export class TopicViews {
         author: request.chatName,
         branch: request.sourceBranch,
       })),
-      statusDocument: topic.statusDocLink ?? null,
+      // The Topic's page (index.html) and status (status.md) live at this workspace's root.
+      pageWorkspaceId: (detail.workspaces.find((workspace) => workspace.default) ?? detail.workspaces.find((workspace) => workspace.owned))?.browseId ?? null,
     };
   }
 

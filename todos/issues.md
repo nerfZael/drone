@@ -173,3 +173,11 @@ use them for issues.
   add **Won't do**, because an agent that finds an issue already fixed or not needed has no honest status otherwise.
   ✅ ✏️ Yes. Named **Dropped**: short in a list, and it fits all three cases (not needed, already fixed, duplicate).
   Say if you prefer another word.
+
+## Pages (2026-11-04)
+
+✅ An `index.html` at the root of an issue's or change request's home is its **page**: shown in place of the
+description, rendered like the editor's HTML preview, with **Page / Description** tabs. The pick is remembered per kind
+(all issues, all change requests), not per item. The same goes for Topics: the overview shows `index.html` from the
+root of the Topic's workspace, else its `status.md`, with **Page / Status** tabs. With neither file, the overview lists
+members. The old "Status document…" setting on the Files tab is gone. Pages update when an agent edits the file.

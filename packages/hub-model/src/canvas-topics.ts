@@ -50,8 +50,6 @@ export type CanvasTopic = {
   defaultChannelId?: string;
   /** A full Topic's default workspace (a user workspace id). */
   defaultWorkspaceId?: string;
-  /** A markdown file shown on the Topic page: a workspace link (workspace://…). */
-  statusDocLink?: string;
   /** Set while the Topic is in trash. */
   trashedAt?: string;
 };
@@ -238,7 +236,6 @@ export function normalizeCanvasTopic(value: unknown): CanvasTopic | null {
     createdAt: text(raw.createdAt),
     ...(text(raw.defaultChannelId) ? { defaultChannelId: text(raw.defaultChannelId) } : {}),
     ...(text(raw.defaultWorkspaceId) ? { defaultWorkspaceId: text(raw.defaultWorkspaceId) } : {}),
-    ...(text(raw.statusDocLink) ? { statusDocLink: text(raw.statusDocLink) } : {}),
     ...(text(raw.trashedAt) ? { trashedAt: text(raw.trashedAt) } : {}),
   };
 }
@@ -330,12 +327,11 @@ export type CanvasTopicsChange =
   | { type: 'forget'; droneIds?: string[]; chats?: Array<{ droneId: string; chatName: string; chatId?: string | null }> }
   /**
    * The Hub's own changes, made by its Topic service and never accepted from a client as they are: a Topic's default
-   * channel and workspace ('' clears one), what it owns, chats' home Topics, the status document, trash.
+   * channel and workspace ('' clears one), what it owns, chats' home Topics, trash.
    */
   | { type: 'set-defaults'; topicId: string; defaultChannelId?: string; defaultWorkspaceId?: string }
   | { type: 'set-owner'; kind: TopicOwnedKind; id: string; topicId: string | null }
   | { type: 'set-home'; chatId: string; topicId: string | null }
-  | { type: 'set-status-doc'; topicId: string; link: string }
   | { type: 'trash'; topicId: string; at: string }
   | { type: 'restore'; topicId: string };
 
@@ -448,18 +444,6 @@ export function applyCanvasTopicsChange(state: CanvasTopicsState, change: Canvas
       if (change.topicId) homes[chatId] = change.topicId;
       else delete homes[chatId];
       return { ...state, homes };
-    }
-    case 'set-status-doc': {
-      requireTopic(change.topicId);
-      const link = text(change.link);
-      return {
-        ...state,
-        topics: state.topics.map((topic) => {
-          if (topic.id !== change.topicId) return topic;
-          const { statusDocLink: _previous, ...rest } = topic;
-          return link ? { ...rest, statusDocLink: link } : rest;
-        }),
-      };
     }
     case 'trash': {
       requireTopic(change.topicId);

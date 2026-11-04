@@ -2,10 +2,11 @@ import React from 'react';
 import type { CanvasTopic } from '@drone/hub-model';
 import { createCanvasChatNodeId } from '../app/app-config';
 import { SidebarItemStateIndicator, sidebarChatDisplayState, sidebarDroneStateLabel } from '../overview/DroneCard';
-import { requestJson } from '../http';
-import { readDesktopFile } from '../files/read-desktop-file';
+import { formatWorkspaceLink } from '@drone/assistant-chat';
 import { MarkdownMessage } from '../chat/MarkdownMessage';
-import { openWorkspaceLink, resolveWorkspaceLink } from '../workspaces/workspace-links';
+import { openWorkspaceLink } from '../workspaces/workspace-links';
+import type { ThingHome } from '../homes/home-attachments';
+import { HomePageSwitchView, homeMediaResolver, joinRoot, useHomePage, useWorkspaceTextFile } from '../homes/home-page';
 import { requestOpenChangeRequest } from '../changeRequests/change-request-navigation';
 import type { DroneSummary } from '../types';
 import type { TopicDetail, TopicMemberView } from './topics-api';
@@ -79,46 +80,13 @@ function MemberRow({ member, request }: { member: TopicMemberView; request: Topi
   );
 }
 
-function StatusDocument({ link }: { link: string }) {
-  const { droneById } = useTopicsContext();
-  const [text, setText] = React.useState<string | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
-  React.useEffect(() => {
-    let cancelled = false;
-    setText(null);
-    setError(null);
-    void (async () => {
-      const resolved = await resolveWorkspaceLink(link, droneById);
-      if (!resolved.ok) throw new Error(resolved.error);
-      const read = await readDesktopFile(requestJson, resolved.target.workspace.browseId, resolved.target.path);
-      if (read.kind !== 'text') throw new Error('The status document is not a text file.');
-      return String((read as { content?: unknown }).content ?? '');
-    })()
-      .then((content) => {
-        if (!cancelled) setText(content);
-      })
-      .catch((cause: any) => {
-        if (!cancelled) setError(String(cause?.message ?? cause));
-      });
-    return () => {
-      cancelled = true;
-    };
-    // The drones only help find a drone's container; the link decides what is read.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [link]);
-  return (
-    <div className="flex flex-col gap-2 rounded-[var(--radius-large)] border border-[var(--border-subtle)] bg-[var(--panel)] p-4">
-      <div className="flex items-center gap-2">
-        <span className="min-w-0 truncate font-mono text-11 text-[var(--muted)]">{link}</span>
-        <button type="button" onClick={() => openWorkspaceLink(link)} className="ml-auto shrink-0 text-12 text-[var(--accent)] hover:underline">
-          Open
-        </button>
-      </div>
-      {error ? <span className="text-12 text-[var(--muted)]">Not shown here: {error}</span> : null}
-      {text !== null ? <div className="min-w-0 text-13"><MarkdownMessage text={text} /></div> : null}
-    </div>
-  );
+/** Where a Topic's page (index.html) and status (status.md) live: the root of its default workspace, else its first own one. */
+export function topicHome(detail: TopicDetail): ThingHome | null {
+  const workspace = detail.workspaces.find((item) => item.default && !item.missing) ?? detail.workspaces.find((item) => item.owned && !item.missing);
+  return workspace ? { workspaceId: workspace.browseId, root: workspace.root } : null;
 }
+
+export const TOPIC_STATUS_FILE = 'status.md';
 
 export function TopicOverviewTab({ topic, detail, requests }: { topic: CanvasTopic; detail: TopicDetail; requests: TopicChangeRequest[] }) {
   const { droneById, openChat } = useTopicsContext();
@@ -137,23 +105,54 @@ export function TopicOverviewTab({ topic, detail, requests }: { topic: CanvasTop
       .filter((chatName) => !memberIds.has(drone.chatIds?.[chatName] ?? ''))
       .map((chatName) => ({ drone, chatName }));
   });
+  const home = topicHome(detail);
+  const page = useHomePage(home);
+  const status = useWorkspaceTextFile(home?.workspaceId, home ? joinRoot(home.root, TOPIC_STATUS_FILE) : null);
+  const resolveImageSrc = React.useMemo(() => (home ? homeMediaResolver(home) : undefined), [home?.workspaceId, home?.root]);
+  // Still reading either file: show neither the page nor the members yet, so nothing jumps.
+  const reading = Boolean(home) && (page === undefined || status === undefined);
+  const hasPageOrStatus = page != null || status != null;
+  const openStatus = () => home && openWorkspaceLink(formatWorkspaceLink({ workspace: home.workspaceId, path: TOPIC_STATUS_FILE, line: null, column: null }));
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
       <div className="mx-auto flex max-w-5xl flex-col gap-6">
-        <Section title="Members">
-          {members.length === 0 ? (
-            <p className="text-12 text-[var(--muted)]">
-              No chats yet. Add some on the Members tab, or start a new agent here.
-            </p>
-          ) : (
-            <div className="flex flex-col">
-              <div className="grid grid-cols-[minmax(10rem,1.4fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_minmax(10rem,1.4fr)] gap-3 px-2 pb-1 text-11 text-[var(--muted-dim)]">
-                <span>Chat</span><span>Drone</span><span>Branch</span><span>Open change request</span>
+        {reading ? null : hasPageOrStatus ? (
+          // The Topic's page (index.html) and its status (status.md), from its workspace; the Members tab lists members.
+          <HomePageSwitchView
+            kind="topic"
+            home={home}
+            page={page}
+            otherLabel="Status"
+            actions={status != null ? (
+              <button type="button" onClick={openStatus} className="text-11 text-[var(--accent)] hover:underline">Edit status</button>
+            ) : null}
+            other={status != null ? (
+              <div className="dh-markdown min-w-0 text-13"><MarkdownMessage text={status} resolveImageSrc={resolveImageSrc} /></div>
+            ) : (
+              <p className="text-12 text-[var(--muted)]">No {TOPIC_STATUS_FILE} in the Topic&apos;s workspace yet.</p>
+            )}
+          />
+        ) : (
+          <Section title="Members">
+            {members.length === 0 ? (
+              <p className="text-12 text-[var(--muted)]">
+                No chats yet. Add some on the Members tab, or start a new agent here.
+              </p>
+            ) : (
+              <div className="flex flex-col">
+                <div className="grid grid-cols-[minmax(10rem,1.4fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_minmax(10rem,1.4fr)] gap-3 px-2 pb-1 text-11 text-[var(--muted-dim)]">
+                  <span>Chat</span><span>Drone</span><span>Branch</span><span>Open change request</span>
+                </div>
+                {members.map((member) => <MemberRow key={member.chatId} member={member} request={openRequestByChat.get(member.chatId)} />)}
               </div>
-              {members.map((member) => <MemberRow key={member.chatId} member={member} request={openRequestByChat.get(member.chatId)} />)}
-            </div>
-          )}
-        </Section>
+            )}
+            {home ? (
+              <p className="text-11 text-[var(--muted-dim)]">
+                An index.html or {TOPIC_STATUS_FILE} at the root of the Topic&apos;s workspace shows here in place of this list.
+              </p>
+            ) : null}
+          </Section>
+        )}
         {alsoHere.length > 0 ? (
           <Section title="Also on this topic">
             <div className="flex flex-wrap gap-1.5">
@@ -169,11 +168,6 @@ export function TopicOverviewTab({ topic, detail, requests }: { topic: CanvasTop
                 </button>
               ))}
             </div>
-          </Section>
-        ) : null}
-        {topic.statusDocLink ? (
-          <Section title="Status">
-            <StatusDocument link={topic.statusDocLink} />
           </Section>
         ) : null}
       </div>

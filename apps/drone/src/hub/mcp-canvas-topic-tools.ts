@@ -118,7 +118,7 @@ export function registerCanvasTopicTools(
     {
       title: 'Get a Topic',
       description:
-        "One of this chat's Topics, by id or name: its members (chats, owned by the Topic or linked), its channels (the default one marked, and whether you are in each), its workspaces with your access, its change requests and its status document. Read-only.",
+        "One of this chat's Topics, by id or name: its members (chats, owned by the Topic or linked), its channels (the default one marked, and whether you are in each), its workspaces with your access, its change requests, and its page and status: index.html and status.md at the root of its default workspace (pageWorkspaceId), shown on the Topic's overview. Read-only.",
       inputSchema: { topic: z.string().min(1).describe('The Topic id or name.') },
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

@@ -38,6 +38,7 @@ import { ChangeRequestGithubMirrorPanel } from './ChangeRequestGithubMirrorPanel
 import { ChangeRequestLandPanel } from './ChangeRequestLandPanel';
 import { requestOpenChangeRequest } from './change-request-navigation';
 import { ComposerHomeContext, HomeFiles, insertAtCursor, useHomeAttachments, type ThingHome } from '../homes/home-attachments';
+import { HomePageSwitch } from '../homes/home-page';
 import { CommentComposer, CommentThread, RequestDroneContext, useChangeRequestThreads } from './ChangeRequestComments';
 import type { DiffComments, DiffCommentSide } from '../changes/DiffBlock';
 import {
@@ -1054,6 +1055,10 @@ function ChangeRequestOverview({
       labelledBy={`change-request-${request.number}-overview-tab`}
       description={request.description}
       resolveImageSrc={resolveImageSrc}
+      // An index.html in the request's home is its page; the description is a tab beside it.
+      frameDescription={(description) => (
+        <HomePageSwitch kind="change-request" home={home} otherLabel="Description" other={description} />
+      )}
       facts={[
         {
           label: 'Created by',

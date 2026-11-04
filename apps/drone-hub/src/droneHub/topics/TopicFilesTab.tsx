@@ -1,35 +1,12 @@
 import React from 'react';
-import { formatWorkspaceLink } from '@drone/assistant-chat';
 import type { CanvasTopic } from '@drone/hub-model';
 import { UiActionMenu, UiButton } from '../../ui';
 import { FolderWorkspaceFiles } from '../files/FolderWorkspaceFiles';
-import { requestJson } from '../http';
 import { loadUserWorkspaces, type UserWorkspace } from '../workspaces/workspaces-client';
-import type { DroneFsEntry, DroneFsListPayload } from '../types';
 import { topicsApi, type TopicDetail, type TopicWorkspaceView } from './topics-api';
 import { TopicNameInput } from './TopicsSidebarSection';
 
 const errorText = (cause: any) => String(cause?.message ?? cause);
-
-/** Markdown files at the top of a workspace: candidates for the status document. */
-function useMarkdownFiles(workspace: TopicWorkspaceView | null): DroneFsEntry[] {
-  const [entries, setEntries] = React.useState<DroneFsEntry[]>([]);
-  React.useEffect(() => {
-    if (!workspace) return;
-    let cancelled = false;
-    requestJson<Extract<DroneFsListPayload, { ok: true }>>(`/api/drones/${encodeURIComponent(workspace.browseId)}/fs/list?path=`)
-      .then((listing) => {
-        if (!cancelled) setEntries(listing.entries.filter((entry) => entry.kind === 'file' && /\.(md|markdown)$/i.test(entry.name)));
-      })
-      .catch(() => {
-        if (!cancelled) setEntries([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [workspace]);
-  return entries;
-}
 
 /**
  * The Topic's files: its workspaces in a strip (its own first, then linked ones), and the explorer and editor on the
@@ -40,7 +17,6 @@ export function TopicFilesTab({ topic, detail, onError }: { topic: CanvasTopic; 
   const [creating, setCreating] = React.useState(false);
   const [linkable, setLinkable] = React.useState<UserWorkspace[] | null>(null);
   const selected = detail.workspaces.find((workspace) => workspace.id === selectedId) ?? detail.workspaces[0] ?? null;
-  const markdown = useMarkdownFiles(selected);
   const run = (work: Promise<unknown>) => void work.catch((cause) => onError(errorText(cause)));
 
   React.useEffect(() => {
@@ -110,29 +86,6 @@ export function TopicFilesTab({ topic, detail, onError }: { topic: CanvasTopic; 
             : [{ kind: 'label' as const, id: 'none', label: 'Every workspace is here already' }]}
           onSelect={(id) => run(topicsApi.linkWorkspace(topic.id, id))}
         />
-        {selected && markdown.length ? (
-          <div className="ml-auto">
-            <UiActionMenu
-              label="Status document"
-              triggerContent={<span className="px-1 text-12">Status document…</span>}
-              size="small"
-              align="end"
-              entries={[
-                ...markdown.map((entry) => ({
-                  id: entry.name,
-                  label: entry.name,
-                  checked: topic.statusDocLink === formatWorkspaceLink({ workspace: selected.name, path: entry.name, line: null, column: null }),
-                  selectionRole: 'radio' as const,
-                })),
-                ...(topic.statusDocLink ? [{ kind: 'separator' as const, id: 'separator' }, { id: '', label: 'No status document' }] : []),
-              ]}
-              onSelect={(name) => run(topicsApi.setStatusDocument(
-                topic.id,
-                name ? formatWorkspaceLink({ workspace: selected.name, path: name, line: null, column: null }) : '',
-              ))}
-            />
-          </div>
-        ) : null}
       </div>
       {selected ? (
         <FolderWorkspaceFiles key={selected.browseId} workspaceId={selected.browseId} name={selected.name} className="min-h-0 flex-1" />
