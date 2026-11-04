@@ -6,10 +6,31 @@ export type ChangeRequestAgentInput = Pick<ChangeRequestAgentDefinition, 'name' 
 
 const JSON_HEADERS = { 'content-type': 'application/json' };
 
+// The agents defined in Settings, as last read: a request's Agents section shows them at once and reads them again.
+let knownAgents: ChangeRequestAgentDefinition[] | null = null;
+let readingAgents: Promise<ChangeRequestAgentDefinition[]> | null = null;
+
+/** The agents last read, or null before the first read. */
+export function knownChangeRequestAgents(): ChangeRequestAgentDefinition[] | null {
+  return knownAgents;
+}
+
+/** Reads the defined agents; reads already under way are shared. */
 export function listChangeRequestAgents(): Promise<ChangeRequestAgentDefinition[]> {
-  return requestJson<{ ok: true; agents: ChangeRequestAgentDefinition[] }>('/api/change-request-agents').then(
-    (payload) => payload.agents,
-  );
+  readingAgents ??= requestJson<{ ok: true; agents: ChangeRequestAgentDefinition[] }>('/api/change-request-agents')
+    .then((payload) => {
+      knownAgents = payload.agents;
+      return payload.agents;
+    })
+    .finally(() => {
+      readingAgents = null;
+    });
+  return readingAgents;
+}
+
+function forgetKnownAgents<T>(result: T): T {
+  knownAgents = null;
+  return result;
 }
 
 export function createChangeRequestAgent(input: ChangeRequestAgentInput): Promise<ChangeRequestAgentDefinition> {
@@ -17,7 +38,7 @@ export function createChangeRequestAgent(input: ChangeRequestAgentInput): Promis
     method: 'POST',
     headers: JSON_HEADERS,
     body: JSON.stringify(input),
-  }).then((payload) => payload.agent);
+  }).then((payload) => forgetKnownAgents(payload.agent));
 }
 
 export function updateChangeRequestAgent(
@@ -27,11 +48,12 @@ export function updateChangeRequestAgent(
   return requestJson<{ ok: true; agent: ChangeRequestAgentDefinition }>(
     `/api/change-request-agents/${encodeURIComponent(id)}`,
     { method: 'PATCH', headers: JSON_HEADERS, body: JSON.stringify(input) },
-  ).then((payload) => payload.agent);
+  ).then((payload) => forgetKnownAgents(payload.agent));
 }
 
 export async function deleteChangeRequestAgent(id: string): Promise<void> {
   await requestJson(`/api/change-request-agents/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  forgetKnownAgents(undefined);
 }
 
 export function listChangeRequestAgentRuns(requestNumber: number): Promise<ChangeRequestAgentRun[]> {

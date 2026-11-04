@@ -13,7 +13,8 @@ import {
 import { relativeChangeRequestTime } from '../changeRequests/change-request-presentation';
 import { requestOpenChangeRequest } from '../changeRequests/change-request-navigation';
 import { openChannel } from '../channels/channels-ui-store';
-import { ComposerHomeContext, HomeFiles, insertAtCursor, useHomeAttachments } from '../homes/home-attachments';
+import { ComposerHomeContext, insertAtCursor, useHomeAttachments } from '../homes/home-attachments';
+import { HomeExplorer } from '../homes/HomeExplorer';
 import { HomePageSwitch } from '../homes/home-page';
 import { announceIssuesChanged, issueMediaResolver, issuesApi, type IssueDetail, type IssueMention } from './issues-api';
 import { actorValue, PersonSelect, ScopeSelect, StatusSelect, useActorLabel, useScopeLabel } from './issue-pickers';
@@ -265,12 +266,7 @@ export function IssueDetailPane({ number, revision, onOpenIssue, onClose }: {
         )}
 
         <Section title="Files">
-          <HomeFiles
-            home={detail.home}
-            listUrl={`/api/issues/${detail.issue.number}/file?path=`}
-            revision={revision + reloads}
-            emptyText="Nothing yet. Paste or drop files into the description or a comment, or write here from an agent."
-          />
+          <HomeExplorer key={detail.home.workspaceId} home={detail.home} name={`I-${detail.issue.number} home`} />
         </Section>
 
         <Section title={`Comments${detail.threads.length ? ` · ${detail.threads.length}` : ''}`}>

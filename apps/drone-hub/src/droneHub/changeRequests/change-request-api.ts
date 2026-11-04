@@ -49,10 +49,6 @@ export function countOpenChangeRequests(droneId: string): Promise<number> {
   ).then((payload) => payload.count);
 }
 
-export function changeRequestEventsUrl(droneId: string): string {
-  return `/api/change-requests/events?droneId=${encodeURIComponent(droneId)}`;
-}
-
 export function getRepositoryChangeRequestByNumber(
   droneId: string,
   requestNumber: number,

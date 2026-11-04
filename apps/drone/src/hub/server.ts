@@ -6177,6 +6177,12 @@ async function startDroneHubApiServerWithLifecycle(
     now: nowIso,
     onGithubChanged: clearGithubPullRequestListCache,
     deliverEvent: async (event) => {
+      hubChangeEvents.emitChangeRequestChange({
+        requestNumber: event.requestNumber,
+        repoRoot: event.request.repoRoot,
+        droneId: event.request.droneId ?? null,
+        status: event.request.status,
+      });
       await resourceSubscriptionService?.publishChangeRequest(event);
       await changeRequestHomeKeeper.follow({ ...event.request, number: event.requestNumber });
     },

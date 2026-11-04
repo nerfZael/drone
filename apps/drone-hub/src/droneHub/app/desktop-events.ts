@@ -15,6 +15,7 @@ const EVENT_NAMES = [
   'channels_changed',
   'canvas_topics_changed',
   'issues_changed',
+  'change_request_changed',
 ] as const;
 
 export type DesktopEventName = (typeof EVENT_NAMES)[number];

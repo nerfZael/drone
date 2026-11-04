@@ -7,12 +7,16 @@ function source(relativePath: string): string {
 }
 
 describe('change request live updates', () => {
-  test('subscribes to the native change request event stream without a refresh button', () => {
+  test('follows change requests on the shared desktop stream, holding no connection of its own', () => {
     const dock = source('../src/droneHub/changeRequests/DroneChangeRequestsDock.tsx');
+    const desktopRoutes = source('../../drone/src/hub/routes/desktop-event-routes.ts');
 
-    expect(dock).toContain('new window.EventSource(changeRequestEventsUrl(droneId))');
-    expect(dock).toContain("events.addEventListener('change_request_changed', refresh)");
+    expect(dock).toContain('subscribeDesktopEvents({');
+    expect(dock).toContain('change_request_changed: (event) =>');
+    expect(dock).not.toContain('new window.EventSource');
     expect(dock).not.toContain('Refresh change requests');
+    expect(desktopRoutes).toContain("deps.writeSseEvent(res, 'change_request_changed'");
+    expect(source('../src/droneHub/app/desktop-events.ts')).toContain("'change_request_changed'");
   });
 
   test('observes committed change request domain events over SSE', () => {
