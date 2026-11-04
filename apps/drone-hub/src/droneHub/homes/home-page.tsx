@@ -55,6 +55,15 @@ export function useWorkspaceTextFile(workspaceId: string | null | undefined, fil
   return state?.key === key ? state.text : undefined;
 }
 
+/** A link's path as a file path: `my%20shot.png` is `my shot.png`; one that doesn't decode stays as written. */
+export function decodedPath(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 export function joinRoot(root: string, name: string): string {
   return `${root.replace(/[\\/]+$/, '')}/${name}`;
 }
@@ -69,7 +78,7 @@ export function homeMediaResolver(home: ThingHome): (src: string) => string | nu
   return (src) => {
     const value = String(src ?? '').trim();
     if (!value || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(value)) return null;
-    const absolute = joinRoot(home.root, value.replace(/^\.?\//, ''));
+    const absolute = joinRoot(home.root, decodedPath(value.split(/[?#]/)[0] ?? '').replace(/^\.?\//, ''));
     return `/api/drones/${encodeURIComponent(home.workspaceId)}/fs/media?path=${encodeURIComponent(absolute)}`;
   };
 }

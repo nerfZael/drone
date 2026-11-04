@@ -16,3 +16,12 @@ describe('issue references in Markdown', () => {
     expect(issueNumberFromLink('https://example.com')).toBeNull();
   });
 });
+
+test('issue images load from the home by their decoded name', async () => {
+  const { issueMediaResolver } = await import('../src/droneHub/issues/issues-api');
+  const resolve = issueMediaResolver({ workspaceId: 'host:issue-home-3', root: '/data/issue-homes/I-3' });
+  expect(resolve('my%20shot%281%29.png')).toBe(
+    `/api/drones/host%3Aissue-home-3/fs/media?path=${encodeURIComponent('/data/issue-homes/I-3/my shot(1).png')}`,
+  );
+  expect(resolve('https://example.com/a.png')).toBeNull();
+});

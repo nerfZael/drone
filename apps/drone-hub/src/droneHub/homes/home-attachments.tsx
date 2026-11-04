@@ -17,7 +17,8 @@ export const ComposerHomeContext = React.createContext<ThingHome | null>(null);
 export async function uploadToHome(home: ThingHome, file: File): Promise<string> {
   const name = file.name && file.name !== 'image.png'
     ? file.name
-    : `pasted-${new Date().toISOString().replace(/[:.]/g, '-')}.${(file.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`;
+    // Two pasted in the same millisecond still get names of their own.
+    : `pasted-${new Date().toISOString().replace(/[:.]/g, '-')}-${Math.random().toString(36).slice(2, 6)}.${(file.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`;
   const result = await requestJson<{ path?: string }>(
     `/api/drones/${encodeURIComponent(home.workspaceId)}/fs/upload?path=${encodeURIComponent(home.root)}&name=${encodeURIComponent(name)}`,
     { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: file },
@@ -48,7 +49,8 @@ export function useHomeAttachments(home: ThingHome | null | undefined, insert: (
     try {
       for (const file of files) {
         const name = await uploadToHome(home, file);
-        const link = encodeURI(name);
+        // encodeURI leaves parentheses, which would end the Markdown link early.
+        const link = encodeURI(name).replace(/\(/g, '%28').replace(/\)/g, '%29');
         snippets.push(file.type.startsWith('image/') || file.type.startsWith('video/') ? `![${name}](${link})\n` : `[${name}](${link})\n`);
       }
       setNote(null);

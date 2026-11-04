@@ -9,6 +9,7 @@ import type {
   IssueStatus,
 } from '@drone/hub-model';
 import { requestJson } from '../http';
+import { decodedPath } from '../homes/home-page';
 import { subscribeDesktopEvents } from '../app/desktop-events';
 
 /** The Hub's Issues API (apps/drone/src/hub/issues/issue-routes.ts), as the user. */
@@ -75,7 +76,7 @@ export function issueMediaResolver(home: IssueDetail['home']): (src: string) => 
   return (src) => {
     const value = String(src ?? '').trim();
     if (!value || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(value)) return null;
-    const relative = value.replace(/^\.?\//, '');
+    const relative = decodedPath(value.split(/[?#]/)[0] ?? '').replace(/^\.?\//, '');
     const absolute = `${home.root.replace(/\/+$/, '')}/${relative}`;
     return `/api/drones/${encodeURIComponent(home.workspaceId)}/fs/media?path=${encodeURIComponent(absolute)}`;
   };

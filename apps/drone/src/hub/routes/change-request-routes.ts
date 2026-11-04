@@ -157,7 +157,8 @@ export function registerChangeRequestRoutes(
   route.get('/api/change-requests/:requestNumber/home', async ({ params, json }) => {
     const number = Number(params.requestNumber);
     if (!Number.isSafeInteger(number) || number <= 0) throw new ChangeRequestError('A change request number is required.');
-    await service().get(number);
+    // Only that it exists: the full view can mean git work.
+    service().record(number);
     // Made when asked for, so an older request's home can take files too (it is a workspace once it exists).
     const root = await changeRequestHomes().ensure(number);
     json(200, { ok: true, home: { workspaceId: changeRequestHomeTargetId(number), root } });
@@ -165,7 +166,7 @@ export function registerChangeRequestRoutes(
 
   // Reads the request's home: a folder's entries, or a text file. Anyone may read it.
   route.get('/api/change-requests/:requestNumber/home-file', async ({ params, url, json }) => {
-    const request = await service().get(params.requestNumber);
+    const request = service().record(params.requestNumber);
     const result = await changeRequestHomes().read(request.number, String(url.searchParams.get('path') ?? ''), HOME_READ_BYTES);
     if (result.kind === 'outside') throw new ChangeRequestError('That path is outside the change request’s home.', 403);
     if (result.kind === 'missing') throw new ChangeRequestError(`No ${result.path} in change request #${request.number}'s home.`, 404);
