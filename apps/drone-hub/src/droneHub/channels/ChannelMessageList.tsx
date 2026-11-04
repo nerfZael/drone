@@ -302,6 +302,13 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
     link: string | null;
     image: { src: string; name: string } | null;
   } | null>(null);
+  // What a menu action did, when it says so (an image copied, or why it couldn't be).
+  const [menuNotice, setMenuNotice] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!menuNotice) return;
+    const timer = window.setTimeout(() => setMenuNotice(null), 2200);
+    return () => window.clearTimeout(timer);
+  }, [menuNotice]);
   const openMessageMenu = (event: React.MouseEvent<HTMLElement>, message: ChannelMessage) => {
     const row = event.currentTarget;
     // Only right-clicks in the message itself: a dialog opened from it (the image viewer) is elsewhere on screen.
@@ -552,7 +559,15 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
               : []),
             ...(messageMenu.image
               ? [
-                  { id: 'copy-image', label: 'Copy image', onSelect: () => void copyImageToClipboard(messageMenu.image!.src).catch(() => undefined) },
+                  {
+                    id: 'copy-image',
+                    label: 'Copy image',
+                    onSelect: () => {
+                      void copyImageToClipboard(messageMenu.image!.src)
+                        .then(() => setMenuNotice('Image copied'))
+                        .catch((error: unknown) => setMenuNotice(error instanceof Error ? error.message : String(error)));
+                    },
+                  },
                   { id: 'download-image', label: 'Download image', onSelect: () => downloadFile(messageMenu.image!.src, messageMenu.image!.name) },
                 ]
               : []),
@@ -578,6 +593,11 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
               : []),
           ]}
         />
+      ) : null}
+      {menuNotice ? (
+        <div role="status" className="pointer-events-none absolute bottom-12 left-1/2 z-20 -translate-x-1/2 rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--panel-raised)] px-3 py-1.5 text-12 text-[var(--fg-secondary)] shadow-[var(--shadow-menu)]">
+          {menuNotice}
+        </div>
       ) : null}
       {awaySeq !== null ? (
         <button
