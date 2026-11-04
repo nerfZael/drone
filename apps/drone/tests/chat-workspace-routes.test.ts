@@ -28,6 +28,14 @@ describe('agent chat workspace routes', () => {
         },
         home: async (chat) =>
           chat.chatName === 'none' ? null : { id: 'host:chat-home-x', path: '/homes/x', access: { read: true, write: true, execute: false } },
+        readWorkspaceFile: async (_chat, file, maxBytes) => {
+          const name = String(file.path).split('/').pop()!;
+          if (file.path.includes('missing')) throw new Error(`${name} does not exist.`);
+          const bytes = Buffer.from(`# ${name}\n`);
+          const workspaceId = file.path.includes('/shared/') ? 'host:shared' : 'host:private';
+          return { workspaceId, workspaceName: workspaceId.slice(5), path: file.path, name, size: bytes.length, bytes: bytes.length > maxBytes ? null : bytes };
+        },
+        readableWorkspaces: async () => new Set(['host:shared']),
         readFile: async (chat, file) => {
           if (file.path === 'notes.md') return { name: 'notes.md', bytes: Buffer.from('# Notes\n') };
           throw new Error(`This chat cannot read ${file.path}.`);
@@ -133,5 +141,18 @@ describe('agent chat workspace routes', () => {
     const refused = await post('/a/chats/default/workspaces/attachments', { files: ['notes.md', 'secret.md'] });
     expect(refused.status).toBe(400);
     expect((await refused.json()).error).toContain('cannot read secret.md');
+  });
+
+  test('send_message: linked files the recipient cannot open go as copies, within what is left of the limits', async () => {
+    const text = 'see workspace://host:shared/shared/a.md, workspace://host:private/b.md and workspace://host:private/missing.md';
+    const checked = await (await post('/a/chats/default/workspaces/link-copies', { to: { drone: 'a', chat: 'other' }, text })).json();
+    expect(checked.attachments.map((item: any) => item.name)).toEqual(['b.md']);
+    expect(checked.notes).toEqual([
+      'other cannot open b.md live (no access to private): a copy of it as it is now is attached. To let it open the live file, grant_workspace_access (Read).',
+      expect.stringContaining('missing.md could not be read as you'),
+    ]);
+    const full = await (await post('/a/chats/default/workspaces/link-copies', { to: { drone: 'a', chat: 'other' }, text, budget: { count: 0 } })).json();
+    expect(full.attachments).toEqual([]);
+    expect(full.notes[0]).toContain('no copy fits in the message');
   });
 });

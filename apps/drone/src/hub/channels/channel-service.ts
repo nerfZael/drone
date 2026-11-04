@@ -39,7 +39,6 @@ import {
   channelAttachmentKind,
   channelAttachmentsRoot,
   channelAttachmentsUsage,
-  describeFileBytes,
   forgetChannelAttachmentBytes,
   takeChannelAttachmentsFolder,
   discardChannelAttachments,
@@ -50,6 +49,7 @@ import {
 import { extractWorkspaceLinks, sha256Hex, snapshotLinks, MESSAGE_LINK_COPY_MAX_BYTES } from '../message-files/message-links';
 import type { WorkspaceFileRead } from '../message-files/workspace-file-read';
 import { readAgentAttachments } from '../message-files/agent-attachments';
+import { findLinkIndex, LinkReadError, readLinkForReader } from '../message-files/message-link-store';
 
 export class ChannelError extends Error {
   constructor(
@@ -1123,62 +1123,22 @@ export class ChannelService {
       throw new ChannelError(404, names.length ? `no file ${wanted} on that message; it has: ${names.join(', ')}` : 'that message has no files');
     }
     const link = message.links[index]!;
-    const copy = async (why: string): Promise<ChannelMessageFile> => {
-      const kept = link.copy ? await readChannelAttachment(channel.id, [link.copy], link.copy.fileName, this.deps.attachmentsRoot) : null;
-      if (!kept) {
-        throw new ChannelError(404, `${link.link} cannot be read: ${why}, and no copy was kept when it was sent${link.size && link.size > MESSAGE_LINK_COPY_MAX_BYTES ? ' (too large)' : ''}.`);
-      }
-      return {
-        source: 'copy',
-        name: link.name,
-        mime: kept.attachment.mime,
-        kind: channelAttachmentKind(kept.attachment),
-        size: kept.bytes.length,
-        bytes: kept.bytes,
-        link: link.link,
-        workspaceId: link.workspaceId,
-        note: `The copy from when it was sent (${message.createdAt}): ${why}.`,
-      };
-    };
-    if (link.folder) {
-      throw new ChannelError(400, `${link.link} is a folder: list it with list_files (it takes the link as its path).`);
-    }
-    const readLinked = this.deps.readLinkedFile;
-    if (!readLinked || !link.workspaceId) return copy(link.unavailable ? `its sender could not read it (${link.unavailable})` : 'linked files cannot be opened here');
-    const readableByReader = reader.kind === 'chat' ? await this.deps.readableWorkspaces?.(reader).catch(() => null) : null;
-    if (reader.kind === 'chat' && !readableByReader?.has(link.workspaceId)) {
-      return copy(`you have no access to ${link.workspaceName ?? link.workspaceId}`);
-    }
-    let live: WorkspaceFileRead;
     try {
-      live = await readLinked(reader, link.link, maxBytes);
+      return await readLinkForReader({
+        link,
+        sentAt: message.createdAt,
+        reader,
+        readLinked: this.deps.readLinkedFile,
+        readableWorkspaces: this.deps.readableWorkspaces,
+        readCopy: async () => {
+          const kept = link.copy ? await readChannelAttachment(channel.id, [link.copy], link.copy.fileName, this.deps.attachmentsRoot) : null;
+          return kept ? { bytes: kept.bytes, mime: kept.attachment.mime, kind: channelAttachmentKind(kept.attachment) } : null;
+        },
+      });
     } catch (error) {
-      return copy(`the live file cannot be read (${error instanceof Error ? error.message : String(error)})`);
+      if (error instanceof LinkReadError) throw new ChannelError(error.status, error.message);
+      throw error;
     }
-    if (!live.bytes) {
-      return {
-        source: 'live',
-        name: live.name,
-        mime: 'application/octet-stream',
-        kind: 'file',
-        size: live.size,
-        bytes: null,
-        link: link.link,
-        workspaceId: live.workspaceId,
-        note: `${live.size} bytes: too large to read here. Read it in parts with read_file (it takes the link as its path).`,
-      };
-    }
-    const described = describeFileBytes(live.name, live.bytes);
-    return {
-      source: 'live',
-      name: live.name,
-      ...described,
-      size: live.bytes.length,
-      bytes: live.bytes,
-      link: link.link,
-      workspaceId: live.workspaceId,
-      ...(link.sha256 ? { changedSinceSent: sha256Hex(live.bytes) !== link.sha256 } : {}),
-    };
   }
 
   /**
@@ -1730,18 +1690,6 @@ function linkViews(channelId: string, message: ChannelMessageRecord): ChannelLin
   }));
 }
 
-/** A link in a message: the link as written, its workspace and path, or its file name. */
-function findLinkIndex(links: readonly ChannelMessageLink[], wanted: string): number {
-  const exact = links.findIndex((link) => link.link === wanted);
-  if (exact >= 0) return exact;
-  const bare = wanted.replace(/#.*$/, '');
-  const byLink = links.findIndex((link) => link.link.replace(/#.*$/, '') === bare);
-  if (byLink >= 0) return byLink;
-  const byPath = links.findIndex((link) => link.path === wanted);
-  if (byPath >= 0) return byPath;
-  const byName = links.filter((link) => link.name === wanted);
-  return byName.length === 1 ? links.indexOf(byName[0]!) : -1;
-}
 
 /** What the sender should know about its links, in words: who gets the copy instead, and links it could not read. */
 function linkNotes(links: readonly ChannelMessageLink[], access: readonly ChannelLinkAccess[], agent: boolean): string[] {

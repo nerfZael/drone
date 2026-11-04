@@ -1,3 +1,4 @@
+import { LinkedFiles } from '../channels/MessageFiles';
 import React from 'react';
 import { ThingRelated } from '../topics/ThingRelated';
 import { useTopicSettingsStore } from '../topics/topics-api';
@@ -1107,6 +1108,7 @@ function ChangeRequestOverview({
       id={`change-request-${request.number}-overview-panel`}
       labelledBy={`change-request-${request.number}-overview-tab`}
       description={request.description}
+      descriptionFiles={<LinkedFiles source={{ kind: 'change-request', number: request.number }} messageId="description" text={request.description} />}
       resolveImageSrc={resolveImageSrc}
       facts={[
         {

@@ -58,12 +58,15 @@ export function registerChannelMcpTools(
     {
       title: 'Read a file of a message',
       description:
-        'Read a file a channel or direct message carries: an attachment (by its fileName, as the message lists it) or a workspace file its text links to (by the link). ' +
+        'Read a file a message carries: a channel or direct message (channel + messageId), or an issue or change request comment or description (issue or changeRequest + messageId: the comment id, or "description"). ' +
+        'The file is an attachment (by its fileName, as the message lists it; channels only — comments show theirs as files in the home, read_issue_file / read_change_request_home_file) or a workspace file its text links to (by the link). ' +
         'A linked file comes live when you may read its workspace, saying whether it changed since it was sent; otherwise you get the copy kept when it was sent. ' +
         'Images come back as images, text as text (startLine/endLine for part of a long file); other files are named only.',
       inputSchema: {
-        channel: channelSchema,
-        messageId: z.string().min(1).max(200).describe('The id of the message.'),
+        channel: channelSchema.optional(),
+        issue: z.union([z.number().int().positive(), z.string().min(1).max(20)]).optional().describe('An issue: I-12, or 12.'),
+        changeRequest: z.number().int().positive().optional().describe("A change request's number."),
+        messageId: z.string().min(1).max(200).describe('The message id; for an issue or change request, the comment id or "description".'),
         file: z.string().min(1).max(4000).describe("An attachment's fileName, or a workspace:// link from the message's links."),
         startLine: z.number().int().min(1).optional().describe('First line of a text file to read (1-based).'),
         endLine: z.number().int().min(1).optional().describe('Last line of a text file to read.'),
@@ -74,10 +77,13 @@ export function registerChannelMcpTools(
       const query = new URLSearchParams({ file: args.file });
       if (args.startLine) query.set('startLine', String(args.startLine));
       if (args.endLine) query.set('endLine', String(args.endLine));
-      const result = await requestJson(
-        `${channelPath(args.channel)}/messages/${encodeURIComponent(args.messageId)}/file?${query}&${actorQuery()}`,
-        { method: 'GET' },
-      );
+      const issueNumber = args.issue !== undefined ? Number(String(args.issue).replace(/^I-/i, '')) : null;
+      const where = [args.channel !== undefined, issueNumber !== null, args.changeRequest !== undefined].filter(Boolean).length;
+      if (where !== 1) throw new Error('Name where the message is: one of channel, issue or changeRequest.');
+      const path = args.channel !== undefined
+        ? `${channelPath(args.channel)}/messages/${encodeURIComponent(args.messageId)}/file`
+        : `/api/message-links/${issueNumber !== null ? `issue/${issueNumber}` : `change-request/${args.changeRequest}`}/${encodeURIComponent(args.messageId)}/file`;
+      const result = await requestJson(`${path}?${query}&${actorQuery()}`, { method: 'GET' });
       const file = result?.file ?? {};
       const source =
         file.source === 'live'

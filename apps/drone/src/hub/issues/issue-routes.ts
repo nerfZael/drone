@@ -4,6 +4,7 @@ import { IssueError, type IssueService } from './issue-service';
 import { actorKey } from './issue-repository';
 import type { IssueHomes } from './issue-homes';
 import { withFiles } from '../message-files/home-files';
+import { recordMessageLinks } from '../message-files/message-link-hooks';
 
 const MAX_READ_BYTES = 512 * 1024;
 
@@ -73,12 +74,20 @@ export function registerIssueRoutes(
     });
   }));
 
+  // Workspace files a description or comment links are recorded with a copy each, as channel messages' are.
+  const links = async (issueNumber: number, messageId: string, text: unknown, actor: IssueActor) => {
+    const notes = await recordMessageLinks(`issue:${issueNumber}`, messageId, actor.kind === 'chat' ? actor.id : null, String(text ?? ''));
+    return notes.length ? { notes } : {};
+  };
+
   router.post('/api/issues', handle(async ({ body, actor }) => {
-    const issue = await service.create({ title: body?.title, description: body?.description, scope: body?.scope, assignee: body?.assignee }, actor);
-    if (!Array.isArray(body?.attachments) || !body.attachments.length) return { issue };
-    // The files go into the new issue's home, then into its description.
-    const description = await attached(issue.number, body?.description, body.attachments, actor);
-    return { issue: await service.update(issue.number, { description }, actor) };
+    let issue = await service.create({ title: body?.title, description: body?.description, scope: body?.scope, assignee: body?.assignee }, actor);
+    if (Array.isArray(body?.attachments) && body.attachments.length) {
+      // The files go into the new issue's home, then into its description.
+      const description = await attached(issue.number, body?.description, body.attachments, actor);
+      issue = await service.update(issue.number, { description }, actor);
+    }
+    return { issue, ...(await links(issue.number, 'description', issue.description, actor)) };
   }));
 
   router.post('/api/issues/bulk', handle(async ({ body, actor }) => {
@@ -100,17 +109,18 @@ export function registerIssueRoutes(
   router.post('/api/issues/:number', handle(async ({ params, body, actor }) => {
     const patch: Record<string, unknown> = {};
     for (const field of ['title', 'description', 'status', 'scope', 'assignee'] as const) if (body?.[field] !== undefined) patch[field] = body[field];
-    return { issue: await service.update(number(params.number), patch, actor) };
+    const issue = await service.update(number(params.number), patch, actor);
+    return { issue, ...(body?.description !== undefined ? await links(issue.number, 'description', issue.description, actor) : {}) };
   }));
 
-  router.post('/api/issues/:number/comments', handle(async ({ params, body, actor }) =>
-    await service.comment(
-      number(params.number),
-      { body: await attached(number(params.number), body?.body, body?.attachments, actor), replyTo: body?.replyTo ?? null },
-      actor,
-    )));
+  router.post('/api/issues/:number/comments', handle(async ({ params, body, actor }) => {
+    const text = await attached(number(params.number), body?.body, body?.attachments, actor);
+    const result = await service.comment(number(params.number), { body: text, replyTo: body?.replyTo ?? null }, actor);
+    return { ...result, ...(await links(number(params.number), result.commentId, text, actor)) };
+  }));
   router.post('/api/issues/:number/comments/:commentId', handle(async ({ params, body, actor }) => {
     await service.editComment(number(params.number), String(params.commentId), body?.body, actor);
+    await links(number(params.number), String(params.commentId), body?.body, actor);
   }));
   router.post('/api/issues/:number/comments/:commentId/delete', handle(async ({ params, actor }) => {
     await service.deleteComment(number(params.number), String(params.commentId), actor);

@@ -1,6 +1,7 @@
 import React from 'react';
 import { ComposerHomeContext, uploadToHome, type ThingHome } from '../homes/home-attachments';
 import { ChatInput, type ChatSendPayload } from '../chat/ChatInput';
+import { LinkedFiles, type LinkedFilesSource } from '../channels/MessageFiles';
 import type {
   ChangeRequestActor,
   ChangeRequestComment,
@@ -288,6 +289,8 @@ export type CommentThreadAdapter = {
   versions: (commentId: string) => Promise<ChangeRequestCommentVersion[]>;
   /** Where relative images in comments load from. */
   resolveImageSrc: (src: string) => string | null;
+  /** Where its comments' linked workspace files are kept: their chips show under each comment. */
+  linkSource?: LinkedFilesSource;
 };
 
 /** A comment as the thread view shows it: a change request's, or a discussion's. */
@@ -387,6 +390,9 @@ function CommentItem({
               resolveImageSrc={resolveImageSrc}
             />
           )}
+          {!editing && !comment.deleted && adapter.linkSource ? (
+            <LinkedFiles source={adapter.linkSource} messageId={comment.id} text={comment.body} />
+          ) : null}
         </div>
         {showVersions && !comment.deleted ? (
           <CommentVersions
@@ -483,6 +489,7 @@ export function changeRequestThreadAdapter(requestNumber: number, revision: numb
     resolve: (threadId, resolved) => resolveChangeRequestThread(requestNumber, threadId, resolved),
     versions: (commentId) => loadChangeRequestCommentVersions(requestNumber, commentId),
     resolveImageSrc: changeRequestImageResolver(requestNumber, revision),
+    linkSource: { kind: 'change-request', number: requestNumber },
   };
 }
 

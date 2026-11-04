@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import { ChangeRequestError } from '../change-requests/change-request-error';
 import { changeRequestHomes, changeRequestHomeTargetId } from '../change-requests/change-request-homes';
 import { withFiles } from '../message-files/home-files';
+import { recordMessageLinks } from '../message-files/message-link-hooks';
 import { guessImageMimeType, guessVideoMimeType } from '../filesystem-media';
 import type { ChangeRequestGithubMirrorService } from '../change-requests/change-request-github-mirror-service';
 import type { ChangeRequestService } from '../change-requests/change-request-service';
@@ -130,6 +131,8 @@ export function registerChangeRequestRoutes(
       actor: requestActor(body.actor),
     });
     await deps.grantAuthorHome?.(request);
+    const actor = requestActor(body.actor);
+    const notes = await recordMessageLinks(`change-request:${request.number}`, 'description', actor.kind === 'chat' ? actor.id : null, request.description ?? '');
     // Made from the Hub UI for one of a drone's chats: that chat hears about comments, as if it had made it.
     let subscriptionWarning: string | undefined;
     if (body.subscribeChat === true && deps.subscribeAuthorChat) {
@@ -139,7 +142,7 @@ export function registerChangeRequestRoutes(
         }`;
       });
     }
-    json(201, { ok: true, request, ...(subscriptionWarning ? { subscriptionWarning } : {}) });
+    json(201, { ok: true, request, ...(subscriptionWarning ? { subscriptionWarning } : {}), ...(notes.length ? { notes } : {}) });
   });
 
   route.get('/api/change-requests/:requestNumber', async ({ params, url, json }) => {
@@ -235,7 +238,11 @@ export function registerChangeRequestRoutes(
       refreshSnapshot: typeof body.refreshSnapshot === 'boolean' ? body.refreshSnapshot : undefined,
       actor: requestActor(body.actor),
     });
-    json(200, { ok: true, request });
+    const actor = requestActor(body.actor);
+    const notes = body.description !== undefined
+      ? await recordMessageLinks(`change-request:${request.number}`, 'description', actor.kind === 'chat' ? actor.id : null, request.description ?? '')
+      : [];
+    json(200, { ok: true, request, ...(notes.length ? { notes } : {}) });
   });
 
   route.post('/api/change-requests/:requestNumber/close', async ({ params, readJson, json }) => {
@@ -373,7 +380,10 @@ export function registerChangeRequestRoutes(
       },
       actor,
     );
-    json(201, { ok: true, ...result });
+    // Workspace files the comment links are recorded with a copy each, as channel messages' are.
+    const comment = [...(result.thread?.comments ?? [])].reverse().find((item: { author?: { id?: string | null } }) => (item.author?.id ?? null) === actor.id);
+    const notes = comment ? await recordMessageLinks(`change-request:${result.thread.requestNumber ?? Number(params.requestNumber)}`, comment.id, actor.kind === 'chat' ? actor.id : null, text) : [];
+    json(201, { ok: true, ...result, ...(notes.length ? { notes } : {}) });
   });
 
   route.patch(
@@ -391,6 +401,8 @@ export function registerChangeRequestRoutes(
           // Change request agents: once someone answered, a new finding goes in a reply, where the thread keeps it.
           { refuseAfterReplies: body.refuseAfterReplies === true },
         );
+        const actor = requestActor(body.actor);
+        await recordMessageLinks(`change-request:${Number(params.requestNumber)}`, String(params.commentId), actor.kind === 'chat' ? actor.id : null, String(body.body ?? ''));
       }
       json(200, { ok: true });
     },

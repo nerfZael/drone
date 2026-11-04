@@ -107,7 +107,48 @@ export function MessageFiles({ channelId, message, droneById }: {
   return (
     <div className="mt-1.5 flex flex-col gap-1.5" data-channel-files="">
       {attachments.length ? <Attachments attachments={attachments} onOpen={open} onSave={setSaving} /> : null}
-      {links.length ? <Links channelId={channelId} messageId={message.id} links={links} onOpenCopy={open} onSave={setSaving} /> : null}
+      {links.length ? <ChannelLinks channelId={channelId} messageId={message.id} links={links} onOpenCopy={open} onSave={setSaving} /> : null}
+      {viewing ? <AttachmentViewerDialog attachment={viewing} onClose={() => setViewing(null)} /> : null}
+      {saving ? <SaveToWorkspaceDialog file={saving} droneById={droneById ?? {}} onClose={() => setSaving(null)} /> : null}
+    </div>
+  );
+}
+
+/** Where a comment or description is: an issue's or a change request's. */
+export type LinkedFilesSource = { kind: 'issue' | 'change-request'; number: number };
+
+/**
+ * The workspace files a comment or description links to, as channel messages show theirs. Only asks the Hub when the
+ * text has a workspace link.
+ */
+export function LinkedFiles({ source, messageId, text, droneById }: {
+  source: LinkedFilesSource;
+  messageId: string;
+  text: string;
+  droneById?: Readonly<Record<string, DroneSummary>>;
+}) {
+  const [viewing, setViewing] = React.useState<ViewedAttachment | null>(null);
+  const [saving, setSaving] = React.useState<MessageFile | null>(null);
+  const linked = text.includes('workspace://');
+  const found = useQuery({
+    queryKey: ['message-links', source.kind, source.number, messageId, text],
+    queryFn: ({ signal }) =>
+      requestJson<{ links: ChannelLink[]; states?: ChannelLinkState[] }>(
+        `/api/message-links/${source.kind}/${source.number}/${encodeURIComponent(messageId)}?states=1`,
+        { signal },
+      ),
+    enabled: linked,
+    staleTime: 30_000,
+  });
+  if (!linked || !found.data?.links.length) return null;
+  const open = (file: MessageFile) => {
+    const view = viewed(file);
+    if (view) setViewing(view);
+    else window.open(file.url, '_blank', 'noopener,noreferrer');
+  };
+  return (
+    <div className="mt-1.5 flex flex-col gap-1.5" data-linked-files="">
+      <Links links={found.data.links} states={found.data.states} onOpenCopy={open} onSave={setSaving} />
       {viewing ? <AttachmentViewerDialog attachment={viewing} onClose={() => setViewing(null)} /> : null}
       {saving ? <SaveToWorkspaceDialog file={saving} droneById={droneById ?? {}} onClose={() => setSaving(null)} /> : null}
     </div>
@@ -181,7 +222,8 @@ function useLinkStates(channelId: string, messageId: string) {
   });
 }
 
-function Links({ channelId, messageId, links, onOpenCopy, onSave }: {
+/** A channel message's links, with who in the channel cannot open each and a way to give them Read. */
+function ChannelLinks({ channelId, messageId, links, onOpenCopy, onSave }: {
   channelId: string;
   messageId: string;
   links: readonly ChannelLink[];
@@ -190,27 +232,46 @@ function Links({ channelId, messageId, links, onOpenCopy, onSave }: {
 }) {
   const states = useLinkStates(channelId, messageId);
   const queryClient = useQueryClient();
+  const give = async (link: ChannelLink, state: ChannelLinkState) => {
+    try {
+      for (const member of state.cannotOpen) await grantLinkAccess(channelId, messageId, link.index, member.chatId);
+    } finally {
+      await queryClient.invalidateQueries({ queryKey: ['channel-link-states', channelId, messageId] });
+    }
+  };
+  return <Links links={links} states={states.data} onGive={give} onOpenCopy={onOpenCopy} onSave={onSave} />;
+}
+
+/**
+ * The workspace files a message's text links to: open live, "changed" since it was sent, "copy only" once gone, the
+ * copy kept when it was sent, and (where the place has members) who cannot open it, with a way to give them Read.
+ */
+function Links({ links, states, onGive, onOpenCopy, onSave }: {
+  links: readonly ChannelLink[];
+  states: readonly ChannelLinkState[] | undefined;
+  onGive?: (link: ChannelLink, state: ChannelLinkState) => Promise<void>;
+  onOpenCopy: (file: MessageFile) => void;
+  onSave: (file: MessageFile) => void;
+}) {
   const [granting, setGranting] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const give = async (link: ChannelLink, state: ChannelLinkState) => {
+    if (!onGive) return;
     setError(null);
-    for (const member of state.cannotOpen) {
-      setGranting(`${link.index}:${member.chatId}`);
-      try {
-        await grantLinkAccess(channelId, messageId, link.index, member.chatId);
-      } catch (cause) {
-        setError(cause instanceof Error ? cause.message : String(cause));
-        break;
-      }
+    setGranting(String(link.index));
+    try {
+      await onGive(link, state);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setGranting(null);
     }
-    setGranting(null);
-    await queryClient.invalidateQueries({ queryKey: ['channel-link-states', channelId, messageId] });
   };
   return (
     <div className="flex flex-col gap-1" data-channel-links="">
       <div className="flex flex-wrap gap-1.5">
         {links.map((link) => {
-          const state = states.data?.find((item) => item.index === link.index);
+          const state = states?.find((item) => item.index === link.index);
           const gone = Boolean(link.unavailable) || state?.live === 'missing';
           const copy: MessageFile | null = link.copyUrl ? { name: link.name, label: `${link.name} (as sent)`, url: link.copyUrl, kind: link.copyKind ?? 'file' } : null;
           const where = link.workspaceName ? `${link.workspaceName}${link.path ? ` / ${link.path}` : ''}` : link.link;

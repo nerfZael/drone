@@ -4,6 +4,7 @@ import { ISSUE_STATUS_LABELS, issueScopeKey, type IssueEvent, type IssueStatus }
 import { UiButton, UiPaneState } from '../../ui';
 import { useAppConfirmDialog } from '../../ui/AppConfirmDialog';
 import { MarkdownMessage } from '../chat/MarkdownMessage';
+import { LinkedFiles } from '../channels/MessageFiles';
 import {
   AgentColorsProvider,
   CommentComposer,
@@ -126,6 +127,7 @@ export function IssueDetailPane({ number, revision, onOpenIssue, onClose }: {
     resolve: (threadId, resolved) => issuesApi.resolveThread(number, threadId, resolved),
     versions: (commentId) => issuesApi.commentVersions(number, commentId),
     resolveImageSrc,
+    linkSource: { kind: 'issue', number },
   }), [number, resolveImageSrc]);
 
   if (error && !detail) return <UiPaneState kind="error" title="This issue failed to load" description={error} />;
@@ -233,6 +235,7 @@ export function IssueDetailPane({ number, revision, onOpenIssue, onClose }: {
             other={issue.description ? (
               <div className="dh-markdown min-w-0 text-13" onDoubleClick={() => setEditingDescription(true)}>
                 <MarkdownMessage text={issue.description} resolveImageSrc={resolveImageSrc} />
+                <LinkedFiles source={{ kind: 'issue', number: issue.number }} messageId="description" text={issue.description} />
               </div>
             ) : (
               <button type="button" onClick={() => setEditingDescription(true)} className="text-left text-12 text-[var(--muted-dim)] hover:text-[var(--muted)]">

@@ -411,6 +411,9 @@ import { ResourceSubscriptionService } from './subscriptions/resource-subscripti
 import { ChannelRepository } from './channels/channel-repository';
 import { channelMessagePreviewText } from './channels/channel-model';
 import { UserWorkspaceFiles } from './message-files/user-workspace-files';
+import { MessageLinkService, MessageLinkStore } from './message-files/message-link-store';
+import { setMessageLinkRecorder } from './message-files/message-link-hooks';
+import { registerMessageLinkRoutes } from './message-files/message-link-routes';
 import { readAgentAttachments } from './message-files/agent-attachments';
 import { saveFilesIntoHome } from './message-files/home-files';
 import { ChannelService } from './channels/channel-service';
@@ -6457,6 +6460,23 @@ async function startDroneHubApiServerWithLifecycle(
     channelService,
     (chatId) => resourceSubscriptionRepository?.resolveChatResource(chatId) ?? null,
   );
+  // Workspace files linked from issue and change request comments and descriptions: kept with a copy each.
+  if (resourceSubscriptionDatabase) {
+    const messageLinks = new MessageLinkService({
+      store: new MessageLinkStore(resourceSubscriptionDatabase),
+      readLinkedFile: (reader, link, maxBytes) =>
+        reader.kind === 'chat'
+          ? agentChatWorkspaces.readWorkspaceFile(reader, { path: link }, maxBytes)
+          : userWorkspaceFiles.readLinked(link, maxBytes),
+      readableWorkspaces: (chat) => agentChatWorkspaces.readableWorkspaces(chat),
+    });
+    const chatById = (chatId: string) => resourceSubscriptionRepository?.resolveChatResource(chatId) ?? null;
+    setMessageLinkRecorder(async (source, messageId, authorChatId, text) => {
+      const chat = authorChatId ? chatById(authorChatId) : null;
+      return messageLinks.record(source, messageId, chat ? { kind: 'chat', droneId: chat.droneId, chatName: chat.chatName } : { kind: 'user' }, text);
+    });
+    registerMessageLinkRoutes(apiRouter, { service: messageLinks, resolveChat: chatById });
+  }
   const issueService = setUpIssues({
     router: apiRouter,
     database: resourceSubscriptionDatabase ?? null,
