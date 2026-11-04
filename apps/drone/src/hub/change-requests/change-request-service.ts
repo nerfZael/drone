@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
-import { reportIssueMentions } from '../issues/issue-hooks';
 import path from 'node:path';
 
 import { guessImageMimeType, guessVideoMimeType } from '../filesystem-media';
+import { reportIssueMentions } from '../issues/issue-hooks';
 
 import {
   ChangeRequestAgentCheckouts,
@@ -499,6 +499,14 @@ export class ChangeRequestService {
         : {}),
     };
     if (Object.keys(changes).length === 0) return;
+    if (changes.title || changes.description) {
+      reportIssueMentions(`${after.title}\n${after.description}`, {
+        sourceKind: 'change-request',
+        sourceId: after.id,
+        sourceLabel: `#${after.number} ${after.title}`,
+        source: { number: after.number, droneId: after.droneId },
+      });
+    }
     await this.deps.repository.insertActivity(after.id, {
       id: crypto.randomUUID(),
       requestNumber: after.number,

@@ -4502,6 +4502,10 @@ const CHANGE_REQUEST_AGENT_REFUSED_TOOLS = new Set<string>([
   'clone_chat',
   'create_drone',
   'clone_drone',
+  // Issues are written by chats doing the work; a review agent reports in its comments.
+  'create_issue',
+  'update_issue',
+  'comment_on_issue',
 ]);
 
 function authorizeChangeRequestAgentTool(name: string, requestNumber: number, tool: string, args: any): void {

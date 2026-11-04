@@ -174,6 +174,11 @@ export class IssueService {
     return moved;
   }
 
+  /** Topic scopes that issues have, for finding Topics deleted while the Hub was down. */
+  topicScopeKeys(): string[] {
+    return this.deps.repository.scopeKeys('topic');
+  }
+
   /** An issue while it exists (not deleted), or null. */
   find(number: number): IssueRecord | null {
     return this.deps.repository.get(number);
@@ -355,7 +360,7 @@ export class IssueService {
 
   // ------------------------------------------------------------------------------------------------ homes
 
-  /** The issue's creator and assignee write to its home (agents get it through their Workspaces selection). */
+  /** Tells subscriptions what happened; a failure is logged, never the caller's. */
   private async publish(event: IssueDomainEvent): Promise<void> {
     if (!this.deps.publish) return;
     try {
@@ -365,6 +370,7 @@ export class IssueService {
     }
   }
 
+  /** The issue's creator and assignee write to its home (agents get it through their Workspaces selection). */
   private async grantHome(number: number, actors: IssueActor[]): Promise<void> {
     const chats = actors.flatMap((actor) => (actor.kind === 'chat' ? [actor.id] : []));
     if (chats.length === 0 || !this.deps.access) return;

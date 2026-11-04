@@ -161,21 +161,6 @@ export class DiscussionStore {
     });
   }
 
-  /** How many comments the subject's threads hold, and how many threads are open. */
-  counts(subject: DiscussionSubject): { comments: number; openThreads: number } {
-    return this.database.read((connection) => {
-      const row = connection
-        .prepare(
-          `SELECT
-             (SELECT COUNT(*) FROM discussion_comments c JOIN discussion_threads t ON t.id = c.thread_id
-              WHERE t.subject_kind = ? AND t.subject_id = ? AND c.deleted = 0) AS comments,
-             (SELECT COUNT(*) FROM discussion_threads WHERE subject_kind = ? AND subject_id = ? AND resolved = 0) AS open_threads`,
-        )
-        .get(subject.kind, subject.id, subject.kind, subject.id) as { comments: number; open_threads: number };
-      return { comments: row.comments, openThreads: row.open_threads };
-    });
-  }
-
   /** A new thread, or (`replyTo`: a thread or comment id) a reply in one. */
   async add(subject: DiscussionSubject, input: { body: unknown; replyTo?: string | null }, author: IssueActor): Promise<{ threadId: string; commentId: string }> {
     const body = cleanBody(input.body);
@@ -194,7 +179,7 @@ export class DiscussionStore {
           throw new DiscussionError(`No thread or comment “${target}” here.`, 404);
         }
         threadId = thread.id;
-        replyTo = target === thread.id ? thread.id : target;
+        replyTo = target;
         connection.prepare('UPDATE discussion_threads SET updated_at = ? WHERE id = ?').run(now, threadId);
       } else {
         connection
@@ -254,19 +239,12 @@ export class DiscussionStore {
     return this.database.read((connection) => {
       const comment = this.commentOf(connection, subject, commentId);
       const edits = connection
-        .prepare('SELECT body, written_at, replaced_at FROM discussion_comment_edits WHERE comment_id = ? ORDER BY replaced_at')
+        .prepare('SELECT body, written_at, replaced_at FROM discussion_comment_edits WHERE comment_id = ? ORDER BY replaced_at, rowid')
         .all(comment.id) as Array<{ body: string; written_at: string; replaced_at: string }>;
       return [
         ...edits.map((edit) => ({ body: edit.body, writtenAt: edit.written_at, replacedAt: edit.replaced_at })),
         { body: comment.body, writtenAt: comment.edited_at ?? comment.created_at, replacedAt: null },
       ];
-    });
-  }
-
-  /** Every thread of a subject goes (its subject is deleted for good). */
-  async removeSubject(subject: DiscussionSubject): Promise<void> {
-    await this.database.writeTransaction('delete discussion subject', (connection) => {
-      connection.prepare('DELETE FROM discussion_threads WHERE subject_kind = ? AND subject_id = ?').run(subject.kind, subject.id);
     });
   }
 

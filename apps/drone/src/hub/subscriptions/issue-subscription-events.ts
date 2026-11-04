@@ -27,7 +27,8 @@ export function normalizeIssuesScopeSubscriptionId(raw: unknown): string {
 export function issueResourceEvents(event: IssueDomainEvent): ResourceEvent[] {
   const { issue, actor } = event;
   const reference = issueReference(issue.number);
-  const who = actor.kind === 'user' ? 'You' : actor.label || 'An agent';
+  // Agents read these: "you" would be them.
+  const who = actor.kind === 'user' ? 'The user' : actor.label || 'An agent chat';
   const content: Record<string, unknown> = {
     number: issue.number,
     reference,

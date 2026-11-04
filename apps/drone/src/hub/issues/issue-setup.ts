@@ -30,18 +30,15 @@ export function setUpIssues(input: {
   let service: IssueService | null = null;
   const loadTopics = () => {
     void canvasTopics().state().then(async (state) => {
-      const before = topics;
       topics = state;
-      // A Topic deleted for good leaves its issues in the profile.
-      if (before && service) {
-        const now = new Set(state.topics.map((topic) => topic.id));
-        for (const gone of before.topics.filter((topic) => !now.has(topic.id))) {
-          await service.moveScope(`topic:${gone.id}`, { kind: 'profile' }).catch(() => undefined);
-        }
+      // A Topic deleted for good leaves its issues in the profile, also one deleted while the Hub was down.
+      if (!service) return;
+      const now = new Set(state.topics.map((topic) => `topic:${topic.id}`));
+      for (const key of service.topicScopeKeys().filter((item) => !now.has(item))) {
+        await service.moveScope(key, { kind: 'profile' }).catch(() => undefined);
       }
     }).catch(() => undefined);
   };
-  loadTopics();
   hubChangeEvents.onCanvasTopicsChange(loadTopics);
   const homes = issueHomes();
   service = new IssueService({
@@ -75,6 +72,7 @@ export function setUpIssues(input: {
     hiddenScopes: () => (topics?.topics ?? []).filter((topic) => topic.trashedAt).map((topic) => `topic:${topic.id}`),
     log: input.log,
   });
+  loadTopics();
   registerIssueRoutes(input.router, { service, homes });
   setIssueMentionHook((text, source) => service.recordMentions(text, source));
   return service;

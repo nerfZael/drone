@@ -1,10 +1,14 @@
 import React from 'react';
+import { create } from 'zustand';
 import { formatWorkspaceLink } from '@drone/assistant-chat';
 import { requestJson } from '../http';
 import { openWorkspaceLink } from '../workspaces/workspace-links';
 
 /** A thing's home folder (an issue's, a change request's): its workspace and where it is on the host. */
 export type ThingHome = { workspaceId: string; root: string };
+
+/** Bumped when this window saves files into a home, so lists of its files read again. */
+const useHomeUploads = create<{ uploads: number }>()(() => ({ uploads: 0 }));
 
 /** The home composers in a view save pasted and dropped files into (a change request's, an issue's). */
 export const ComposerHomeContext = React.createContext<ThingHome | null>(null);
@@ -40,15 +44,21 @@ export function useHomeAttachments(home: ThingHome | null | undefined, insert: (
   const addFiles = async (files: File[]) => {
     if (!home || files.length === 0) return;
     setNote(`Saving ${files.length} file${files.length === 1 ? '' : 's'} to ${what}…`);
+    const snippets: string[] = [];
     try {
       for (const file of files) {
         const name = await uploadToHome(home, file);
         const link = encodeURI(name);
-        insert(file.type.startsWith('image/') || file.type.startsWith('video/') ? `![${name}](${link})\n` : `[${name}](${link})\n`);
+        snippets.push(file.type.startsWith('image/') || file.type.startsWith('video/') ? `![${name}](${link})\n` : `[${name}](${link})\n`);
       }
       setNote(null);
     } catch (cause: any) {
       setNote(String(cause?.message ?? cause));
+    }
+    // The ones saved, in order, where the cursor was.
+    if (snippets.length) {
+      insert(snippets.join(''));
+      useHomeUploads.setState((state) => ({ uploads: state.uploads + 1 }));
     }
   };
   const take = (files: FileList, event: React.SyntheticEvent) => {
@@ -72,6 +82,7 @@ export function HomeFiles({ home, listUrl, revision, emptyText }: {
   emptyText: string;
 }) {
   const [entries, setEntries] = React.useState<Array<{ name: string; directory: boolean }> | null>(null);
+  const uploads = useHomeUploads((state) => state.uploads);
   React.useEffect(() => {
     let cancelled = false;
     requestJson<{ entries?: Array<{ name: string; directory: boolean }> }>(listUrl)
@@ -84,7 +95,7 @@ export function HomeFiles({ home, listUrl, revision, emptyText }: {
     return () => {
       cancelled = true;
     };
-  }, [listUrl, revision]);
+  }, [listUrl, revision, uploads]);
   const open = (name: string) => openWorkspaceLink(formatWorkspaceLink({ workspace: home.workspaceId, path: name, line: null, column: null }));
   if (!entries) return null;
   return (

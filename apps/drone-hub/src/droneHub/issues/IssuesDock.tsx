@@ -49,6 +49,7 @@ export function IssuesDock({ fixedScope = null }: { fixedScope?: IssueScope | nu
   const [selected, setSelected] = React.useState<Set<number>>(new Set());
   const [anchor, setAnchor] = React.useState<number | null>(null);
   const [creating, setCreating] = React.useState(false);
+  const creatingBusy = React.useRef(false);
   const openNumber = stored.openNumber;
   const actorLabel = useActorLabel();
   const scopeLabel = useScopeLabel();
@@ -140,6 +141,16 @@ export function IssuesDock({ fixedScope = null }: { fixedScope?: IssueScope | nu
     }));
   };
   const createIssue = async (title: string) => {
+    // Enter pressed twice makes one issue.
+    if (creatingBusy.current) return;
+    creatingBusy.current = true;
+    try {
+      await createIssueNow(title);
+    } finally {
+      creatingBusy.current = false;
+    }
+  };
+  const createIssueNow = async (title: string) => {
     const scope = fixedScope ?? (filters.scopes.length === 1 ? scopeOptions.find((option) => option.key === filters.scopes[0])?.scope : undefined);
     const issue = await issuesApi.create({ title, ...(scope ? { scope } : {}) });
     setCreating(false);

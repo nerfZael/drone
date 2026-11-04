@@ -27,6 +27,13 @@ test('change request homes: folders, workspace ids, reads that stay inside the h
     assert.equal((await homes.read(7, 'notes.md', 2)).kind === 'file' && (await homes.read(7, 'notes.md', 2) as any).truncated, true);
     assert.deepEqual(await homes.read(7, '../CR-8/x', 1000), { kind: 'outside' });
     assert.deepEqual(await homes.read(7, 'nope.png', 1000), { kind: 'missing', path: 'nope.png' });
+    // A link inside the home that points out of it reads nothing.
+    const secret = path.join(path.dirname(homes.root(7)), 'secret.txt');
+    fs.writeFileSync(secret, 'keys');
+    fs.symlinkSync(secret, path.join(root, 'leak.txt'));
+    assert.deepEqual(await homes.read(7, 'leak.txt', 1000), { kind: 'outside' });
+    assert.equal(await homes.resolveInside(7, 'leak.txt'), null);
+    assert.equal(await homes.resolveInside(7, 'notes.md'), fs.realpathSync(path.join(root, 'notes.md')));
   } finally {
     done();
   }

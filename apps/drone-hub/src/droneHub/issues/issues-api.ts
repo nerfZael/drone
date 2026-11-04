@@ -1,4 +1,3 @@
-import { uploadToHome } from '../homes/home-attachments';
 import React from 'react';
 import { create } from 'zustand';
 import type {
@@ -69,8 +68,6 @@ export const issuesApi = {
   commentVersions: (number: number, commentId: string) =>
     requestJson<{ versions: DiscussionCommentVersion[] }>(`/api/issues/${number}/comments/${encodeURIComponent(commentId)}/versions`)
       .then((result) => result.versions),
-  /** Saves a file into the issue's home and answers its name there. */
-  upload: (home: IssueDetail['home'], file: File) => uploadToHome(home, file),
 };
 
 /** Where an issue's relative images and files load from: its home. */

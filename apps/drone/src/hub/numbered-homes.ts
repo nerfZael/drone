@@ -83,6 +83,22 @@ export class NumberedHomes {
   }
 
   /**
+   * Where a path inside a home really is, following links; null when that is outside the home (a link out of it, or
+   * `..`) or nothing is there.
+   */
+  async resolveInside(number: number, relativeRaw: string): Promise<string | null> {
+    const root = this.root(number);
+    const target = path.resolve(root, String(relativeRaw ?? '').replace(/^\/+/, ''));
+    if (target !== root && !target.startsWith(`${root}${path.sep}`)) return null;
+    try {
+      const [realRoot, realTarget] = await Promise.all([fs.realpath(root), fs.realpath(target)]);
+      return realTarget === realRoot || realTarget.startsWith(`${realRoot}${path.sep}`) ? realTarget : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * A file's text or a folder's entries inside a home, for agents that may read it without a grant. Paths outside
    * the home are refused; big files answer their size only.
    */
@@ -106,11 +122,14 @@ export class NumberedHomes {
     } catch {
       return relative ? { kind: 'missing', path: relative } : { kind: 'directory', path: '', entries: [] };
     }
+    // A link inside the home must not reach out of it.
+    const real = await this.resolveInside(number, relative);
+    if (!real) return { kind: 'outside' };
     if (stat.isDirectory()) {
-      const entries = await fs.readdir(target, { withFileTypes: true });
+      const entries = await fs.readdir(real, { withFileTypes: true });
       return { kind: 'directory', path: relative, entries: entries.map((entry) => ({ name: entry.name, directory: entry.isDirectory() })) };
     }
     if (stat.size > maxBytes) return { kind: 'file', path: relative, size: stat.size, content: null, truncated: true };
-    return { kind: 'file', path: relative, size: stat.size, content: await fs.readFile(target, 'utf8') };
+    return { kind: 'file', path: relative, size: stat.size, content: await fs.readFile(real, 'utf8') };
   }
 }

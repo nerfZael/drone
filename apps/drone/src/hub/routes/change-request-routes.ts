@@ -1,7 +1,6 @@
 import type { ServerResponse } from 'node:http';
 
 import fs from 'node:fs/promises';
-import path from 'node:path';
 import { ChangeRequestError } from '../change-requests/change-request-error';
 import { changeRequestHomes, changeRequestHomeTargetId } from '../change-requests/change-request-homes';
 import { guessImageMimeType, guessVideoMimeType } from '../filesystem-media';
@@ -158,7 +157,10 @@ export function registerChangeRequestRoutes(
   route.get('/api/change-requests/:requestNumber/home', async ({ params, json }) => {
     const number = Number(params.requestNumber);
     if (!Number.isSafeInteger(number) || number <= 0) throw new ChangeRequestError('A change request number is required.');
-    json(200, { ok: true, home: { workspaceId: changeRequestHomeTargetId(number), root: changeRequestHomes().root(number) } });
+    await service().get(number);
+    // Made when asked for, so an older request's home can take files too (it is a workspace once it exists).
+    const root = await changeRequestHomes().ensure(number);
+    json(200, { ok: true, home: { workspaceId: changeRequestHomeTargetId(number), root } });
   });
 
   // Reads the request's home: a folder's entries, or a text file. Anyone may read it.
@@ -558,10 +560,11 @@ const HOME_MEDIA_BYTES = 200 * 1024 * 1024;
 /** An image or video from a change request's home, or null. */
 async function homeMedia(requestNumber: number, relativeRaw: string): Promise<{ bytes: Buffer; contentType: string } | null> {
   if (!Number.isSafeInteger(requestNumber) || requestNumber <= 0) return null;
-  const root = changeRequestHomes().root(requestNumber);
   const relative = relativeRaw.trim().replace(/^\.\//, '').replace(/^\/+/, '');
-  const target = path.resolve(root, relative);
-  if (!relative || !target.startsWith(`${root}${path.sep}`)) return null;
+  if (!relative) return null;
+  // Inside the home, links followed: a link out of it serves nothing.
+  const target = await changeRequestHomes().resolveInside(requestNumber, relative);
+  if (!target) return null;
   const image = guessImageMimeType(target);
   const contentType = image.startsWith('image/') ? image : guessVideoMimeType(target);
   if (!contentType.startsWith('image/') && !contentType.startsWith('video/')) return null;

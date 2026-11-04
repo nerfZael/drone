@@ -299,6 +299,14 @@ export class IssueRepository {
       })));
   }
 
+  /** The scope keys issues (not deleted) have, of one kind. */
+  scopeKeys(kind: IssueScope['kind']): string[] {
+    return this.database.read((connection) =>
+      (connection
+        .prepare('SELECT DISTINCT scope_key FROM issues WHERE deleted_at IS NULL AND scope_kind = ?')
+        .all(kind) as Array<{ scope_key: string }>).map((row) => row.scope_key));
+  }
+
   /** Issues that exist (not deleted), of the numbers given. */
   existing(numbers: number[]): Set<number> {
     if (numbers.length === 0) return new Set();

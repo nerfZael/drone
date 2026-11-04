@@ -3,7 +3,6 @@ import { useTopicsContext } from '../topics/TopicsContext';
 import { ISSUE_STATUS_LABELS, issueScopeKey, type IssueEvent, type IssueStatus } from '@drone/hub-model';
 import { UiButton, UiPaneState } from '../../ui';
 import { useAppConfirmDialog } from '../../ui/AppConfirmDialog';
-import { requestJson } from '../http';
 import { MarkdownMessage } from '../chat/MarkdownMessage';
 import {
   AgentColorsProvider,
@@ -14,7 +13,7 @@ import {
 import { relativeChangeRequestTime } from '../changeRequests/change-request-presentation';
 import { requestOpenChangeRequest } from '../changeRequests/change-request-navigation';
 import { openChannel } from '../channels/channels-ui-store';
-import { HomeFiles, insertAtCursor, useHomeAttachments } from '../homes/home-attachments';
+import { ComposerHomeContext, HomeFiles, insertAtCursor, useHomeAttachments } from '../homes/home-attachments';
 import { announceIssuesChanged, issueMediaResolver, issuesApi, type IssueDetail, type IssueMention } from './issues-api';
 import { actorValue, PersonSelect, ScopeSelect, StatusSelect, useActorLabel, useScopeLabel } from './issue-pickers';
 
@@ -108,6 +107,7 @@ export function IssueDetailPane({ number, revision, onOpenIssue, onClose }: {
   const [editingTitle, setEditingTitle] = React.useState(false);
   const [editingDescription, setEditingDescription] = React.useState(false);
   const [reloads, setReloads] = React.useState(0);
+  const titleCancelled = React.useRef(false);
   const actorLabel = useActorLabel();
   const scopeLabel = useScopeLabel();
   const confirm = useAppConfirmDialog();
@@ -163,6 +163,8 @@ export function IssueDetailPane({ number, revision, onOpenIssue, onClose }: {
     }
   };
   return (
+    // Every comment box here (new, reply, edit) saves pasted files into the issue's home.
+    <ComposerHomeContext.Provider value={detail.home}>
     <div className="min-h-0 flex-1 overflow-y-auto" data-issue-detail={issue.number}>
       <div className="mx-auto flex max-w-3xl flex-col gap-5 px-5 py-4">
         <header className="flex flex-col gap-3">
@@ -174,17 +176,19 @@ export function IssueDetailPane({ number, revision, onOpenIssue, onClose }: {
                 defaultValue={issue.title}
                 aria-label="Title"
                 onKeyDown={(event) => {
-                  if (event.key === 'Escape') setEditingTitle(false);
-                  if (event.key === 'Enter') {
-                    const title = event.currentTarget.value.trim();
-                    setEditingTitle(false);
-                    if (title && title !== issue.title) run(issuesApi.update(issue.number, { title }));
+                  // Leaving the field saves; Escape leaves it without saving.
+                  if (event.key === 'Escape') {
+                    titleCancelled.current = true;
+                    event.currentTarget.blur();
                   }
+                  if (event.key === 'Enter') event.currentTarget.blur();
                 }}
                 onBlur={(event) => {
                   const title = event.currentTarget.value.trim();
+                  const cancelled = titleCancelled.current;
+                  titleCancelled.current = false;
                   setEditingTitle(false);
-                  if (title && title !== issue.title) run(issuesApi.update(issue.number, { title }));
+                  if (!cancelled && title && title !== issue.title) run(issuesApi.update(issue.number, { title }));
                 }}
                 className="min-w-0 flex-1 rounded-[var(--radius-medium)] border border-[var(--accent-border)] bg-[var(--panel)] px-2 py-1 text-[16px] font-[var(--weight-semibold)] text-[var(--fg-strong)] outline-none"
               />
@@ -276,7 +280,6 @@ export function IssueDetailPane({ number, revision, onOpenIssue, onClose }: {
                 />
               ))}
               <CommentComposer
-                home={detail.home}
                 placeholder="Comment"
                 onSubmit={async (body) => {
                   await issuesApi.comment(issue.number, body);
@@ -319,5 +322,6 @@ export function IssueDetailPane({ number, revision, onOpenIssue, onClose }: {
         </Section>
       </div>
     </div>
+    </ComposerHomeContext.Provider>
   );
 }

@@ -2,8 +2,8 @@ import type { AgentChatWorkspaces } from '../assistant/chat-agent-workspaces';
 import { changeRequestHomeTargetId, type ChangeRequestHomes } from './change-request-homes';
 
 /**
- * A change request's own chat writes in the request's home while the request is open: given when the request is
- * made, or the first time the Hub hears of it after this was built (older requests). Other chats read it through
+ * A change request's own chat writes in the request's home: given when the request is made, or for an older open
+ * request the first time the Hub hears of it. It keeps it after the request lands. Other chats read the home through
  * read_change_request_home_file; the user reads and writes it in the explorer.
  */
 export function createChangeRequestHomeAccess(deps: {
