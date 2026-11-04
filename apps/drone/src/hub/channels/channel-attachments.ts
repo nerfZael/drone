@@ -192,6 +192,59 @@ export function forgetChannelAttachmentBytes(root: string, bytes: number): void 
   adjustUsage(root, -bytes);
 }
 
+/**
+ * Cleans up channel files: folders of channels that no longer exist, and files in a channel's store that no message
+ * keeps (a message refused after its files were written), once they are an hour old. Answers what was freed.
+ */
+export async function sweepChannelAttachments(
+  kept: ReadonlyMap<string, ReadonlySet<string>>,
+  root = channelAttachmentsRoot(),
+): Promise<{ channels: number; files: number; bytes: number }> {
+  let channels = 0;
+  let files = 0;
+  let bytes = 0;
+  let entries: string[] = [];
+  try {
+    entries = await fs.readdir(root);
+  } catch {
+    return { channels, files, bytes };
+  }
+  const cutoff = Date.now() - 60 * 60_000;
+  for (const channelId of entries) {
+    if (!SAFE_SEGMENT.test(channelId)) continue;
+    const blobsKept = kept.get(channelId);
+    if (!blobsKept) {
+      // A channel made after the list was read has a fresh folder: left for the next sweep.
+      const folderStat = await fs.stat(path.join(root, channelId)).catch(() => null);
+      if (!folderStat || folderStat.mtimeMs > cutoff) continue;
+      const folderBytesGone = await folderBytes(path.join(root, channelId));
+      await fs.rm(path.join(root, channelId), { recursive: true, force: true }).catch(() => undefined);
+      adjustUsage(root, -folderBytesGone);
+      channels += 1;
+      bytes += folderBytesGone;
+      continue;
+    }
+    const blobs = path.join(root, channelId, 'blobs');
+    let names: string[] = [];
+    try {
+      names = await fs.readdir(blobs);
+    } catch {
+      continue;
+    }
+    for (const name of names) {
+      if (blobsKept.has(name)) continue;
+      const file = path.join(blobs, name);
+      const stat = await fs.stat(file).catch(() => null);
+      if (!stat?.isFile() || stat.mtimeMs > cutoff) continue;
+      await fs.rm(file, { force: true });
+      adjustUsage(root, -stat.size);
+      files += 1;
+      bytes += stat.size;
+    }
+  }
+  return { channels, files, bytes };
+}
+
 /** The stored bytes of one attachment of a message, found by its file name. */
 export async function readChannelAttachment(
   channelId: string,

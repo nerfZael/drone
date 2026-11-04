@@ -50,7 +50,7 @@ Both use one reference, one chip, one reader and one tool parameter.
 - Agent eval: not run (no real agents in test hubs without asking).
 - Archived channels have no browser in the UI and no MCP tool yet.
 - Bare `workspace://` text (not in a Markdown link or code) is not clickable in the text; its chip is.
-- The send-time check covers channels and DMs; `send_message` and issue/CR comments do not check links in their text yet.
+- The send-time check covers channels and DMs, and `send_message` (copies of files the recipient cannot open go with it); issue and change request comments have no fixed readers to check.
 - Built differently from the decisions:
   - `@`-picking a file became a "Link a workspace file" picker, because `@` already mentions members.
   - The link/copy switch on composer chips became Alt+drop.

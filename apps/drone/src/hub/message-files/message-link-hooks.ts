@@ -19,3 +19,15 @@ export async function recordMessageLinks(source: string, messageId: string, auth
     return [];
   }
 }
+
+type Forgetter = (source: string) => Promise<void>;
+let forgetter: Forgetter | null = null;
+
+export function setMessageLinkForgetter(next: Forgetter | null): void {
+  forgetter = next;
+}
+
+/** A source is gone (a deleted issue): its messages' links and copies go with it. */
+export async function forgetMessageLinks(source: string): Promise<void> {
+  await forgetter?.(source).catch(() => undefined);
+}

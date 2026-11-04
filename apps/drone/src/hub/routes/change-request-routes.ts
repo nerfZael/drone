@@ -403,6 +403,8 @@ export function registerChangeRequestRoutes(
       const body = await readJson<Record<string, unknown>>();
       if (body.deleted === true) {
         await service().deleteComment(params.requestNumber, params.commentId, requestActor(body.actor));
+        // Nothing links from it any more.
+        await recordMessageLinks(`change-request:${service().record(params.requestNumber).number}`, String(params.commentId), null, '');
       } else {
         const editor = requestActor(body.actor);
         body.body = await prepareChatMentions(

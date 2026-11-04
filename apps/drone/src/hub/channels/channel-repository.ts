@@ -472,6 +472,28 @@ export class ChannelRepository {
     });
   }
 
+  /** The files each channel's messages keep (attachments and link copies), by content id, for the files sweep. */
+  keptFileBlobs(): Map<string, Set<string>> {
+    return this.database.read((connection) => {
+      const out = new Map<string, Set<string>>();
+      for (const row of connection.prepare('SELECT id FROM channels').all() as Array<{ id: string }>) out.set(row.id, new Set());
+      const rows = connection
+        .prepare(`SELECT channel_id, attachments_json, links_json FROM channel_messages WHERE attachments_json != '[]' OR links_json != '[]'`)
+        .all() as Array<{ channel_id: string; attachments_json: string; links_json: string }>;
+      for (const row of rows) {
+        const kept = out.get(row.channel_id) ?? new Set<string>();
+        out.set(row.channel_id, kept);
+        try {
+          for (const attachment of JSON.parse(row.attachments_json) as ChannelMessageAttachment[]) if (attachment?.blob) kept.add(attachment.blob);
+          for (const link of JSON.parse(row.links_json) as ChannelMessageLink[]) if (link?.copy?.blob) kept.add(link.copy.blob);
+        } catch {
+          // A broken row keeps nothing.
+        }
+      }
+      return out;
+    });
+  }
+
   readSettings(): ChannelSettings {
     return this.database.read((connection) => {
       const rows = connection.prepare('SELECT key, value_json FROM channel_settings').all() as Array<{

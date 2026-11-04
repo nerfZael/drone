@@ -296,6 +296,28 @@ test('issues: workspace files linked from comments and descriptions keep a copy,
       assert.equal(live.body.file.changedSinceSent, true);
       assert.equal(live.body.text, '# Plan v2\n');
 
+      // A chat's own messages: the newest that links the file, read by that chat only.
+      await links.record('chat:b', 'p1', { kind: 'user' }, 'look at workspace://host:workspace-guides/plan.md');
+      files.set('plan.md', Buffer.from('# Plan v3\n'));
+      const own = await call('GET', `/api/message-links/chat/b/latest/file?file=plan.md&actorChatId=b`);
+      assert.equal(own.body.file.source, 'copy');
+      assert.equal(own.body.text, '# Plan v2\n');
+      assert.equal((await call('GET', `/api/message-links/chat/b/latest/file?file=plan.md&actorChatId=a`)).status, 404);
+
+      // A deleted chat's messages and a deleted comment's links go; then their copies, once an hour old.
+      const linkStore = (links as any).deps.store;
+      const blobsDir = path.join(process.env.DRONE_DATA_DIR!, 'message-links', 'blobs');
+      const blobCount = () => fs.readdirSync(blobsDir).flatMap((shard) => fs.readdirSync(path.join(blobsDir, shard))).length;
+      const before = blobCount();
+      await call('POST', `/api/issues/${number}/comments/${comment.body.commentId}/delete`, { actor: { chatId: 'a' } });
+      const aged = new Date(Date.now() - 2 * 60 * 60_000);
+      for (const shard of fs.readdirSync(blobsDir)) for (const name of fs.readdirSync(path.join(blobsDir, shard))) fs.utimesSync(path.join(blobsDir, shard, name), aged, aged);
+      const swept = await linkStore.sweep((source: string) => source === 'chat:b');
+      assert.equal(swept.rows, 1);
+      // plan v1 is still the description's copy; v2 was only the chat's.
+      assert.equal(blobCount(), before - 1);
+      assert.equal((await call('GET', `/api/message-links/chat/b/latest/file?file=plan.md&actorChatId=b`)).status, 404);
+
       // An edit records its links again.
       await call('POST', `/api/issues/${number}`, { description: 'No links now.', actor: { chatId: 'a' } });
       assert.deepEqual((await call('GET', `/api/message-links/issue/${number}/description`)).body.links, []);

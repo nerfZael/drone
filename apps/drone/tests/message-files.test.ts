@@ -115,3 +115,29 @@ describe('mentions in comments', () => {
     }
   });
 });
+
+describe('the channel files sweep', () => {
+  test('removes files no message keeps and folders of channels that are gone, once they are an hour old', async () => {
+    const { sweepChannelAttachments } = await import('../src/hub/channels/channel-attachments');
+    const root = tempDir();
+    const old = new Date(Date.now() - 2 * 60 * 60_000);
+    const blob = (char: string) => char.repeat(64);
+    const put = (channel: string, name: string, aged: boolean) => {
+      fs.mkdirSync(path.join(root, channel, 'blobs'), { recursive: true });
+      const file = path.join(root, channel, 'blobs', name);
+      fs.writeFileSync(file, 'x');
+      if (aged) fs.utimesSync(file, old, old);
+    };
+    put('chan-a', blob('a'), true); // kept by a message
+    put('chan-a', blob('b'), true); // nobody's, old: goes
+    put('chan-a', blob('c'), false); // nobody's, just written: stays
+    put('chan-gone', blob('d'), true);
+    fs.utimesSync(path.join(root, 'chan-gone'), old, old);
+    put('chan-new', blob('e'), false); // a channel made after the list was read
+    const freed = await sweepChannelAttachments(new Map([['chan-a', new Set([blob('a')])]]), root);
+    expect(freed).toEqual({ channels: 1, files: 1, bytes: 2 });
+    expect(fs.readdirSync(path.join(root, 'chan-a', 'blobs')).sort()).toEqual([blob('a'), blob('c')]);
+    expect(fs.existsSync(path.join(root, 'chan-gone'))).toBe(false);
+    expect(fs.existsSync(path.join(root, 'chan-new'))).toBe(true);
+  });
+});

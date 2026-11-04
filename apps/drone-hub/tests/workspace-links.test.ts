@@ -114,3 +114,15 @@ describe('resolving workspace links', () => {
     }
   });
 });
+
+describe('bare workspace links', () => {
+  test('are clickable in prose, not in code or inside links, without the sentence punctuation', () => {
+    const html = render('See workspace://host:workspace-a/notes.md. Also `workspace://host:workspace-a/code.md` and [x](workspace://host:workspace-a/x.md)');
+    expect(html).toContain('href="workspace://host:workspace-a/notes.md"');
+    expect(html).toContain('aria-label="Open file host:workspace-a/notes.md"');
+    expect(html).toContain('notes.md</a>.');
+    // Inline code keeps opening as a file, as before; the link stays one link.
+    expect(html.match(/href="workspace:\/\/host:workspace-a\/x\.md"/g)).toHaveLength(1);
+    expect(html).not.toContain('&lt;workspace');
+  });
+});

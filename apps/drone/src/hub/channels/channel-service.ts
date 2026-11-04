@@ -41,6 +41,7 @@ import {
   channelAttachmentsUsage,
   forgetChannelAttachmentBytes,
   takeChannelAttachmentsFolder,
+  sweepChannelAttachments,
   discardChannelAttachments,
   readChannelAttachment,
   removeChannelAttachments,
@@ -338,6 +339,11 @@ export class ChannelService {
 
   readSettings(): ChannelSettings {
     return this.repository.readSettings();
+  }
+
+  /** Cleans up files no channel message keeps (see sweepChannelAttachments). */
+  async sweepFiles() {
+    return sweepChannelAttachments(this.repository.keptFileBlobs(), this.deps.attachmentsRoot);
   }
 
   /** What channel files take now against their limit, for Settings. */

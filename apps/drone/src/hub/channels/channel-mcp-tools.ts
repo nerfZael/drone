@@ -66,7 +66,8 @@ export function registerChannelMcpTools(
         channel: channelSchema.optional(),
         issue: z.union([z.number().int().positive(), z.string().min(1).max(20)]).optional().describe('An issue: I-12, or 12.'),
         changeRequest: z.number().int().positive().optional().describe("A change request's number."),
-        messageId: z.string().min(1).max(200).describe('The message id; for an issue or change request, the comment id or "description".'),
+        ownMessages: z.boolean().optional().describe('A file linked in a message sent to you (by the user or another chat): the copy kept when it was sent, or the live file if you can open it. Name the link as file; messageId is not needed.'),
+        messageId: z.string().min(1).max(200).optional().describe('The message id; for an issue or change request, the comment id or "description".'),
         file: z.string().min(1).max(4000).describe("An attachment's fileName, or a workspace:// link from the message's links."),
         startLine: z.number().int().min(1).optional().describe('First line of a text file to read (1-based).'),
         endLine: z.number().int().min(1).optional().describe('Last line of a text file to read.'),
@@ -78,11 +79,14 @@ export function registerChannelMcpTools(
       if (args.startLine) query.set('startLine', String(args.startLine));
       if (args.endLine) query.set('endLine', String(args.endLine));
       const issueNumber = args.issue !== undefined ? Number(String(args.issue).replace(/^I-/i, '')) : null;
-      const where = [args.channel !== undefined, issueNumber !== null, args.changeRequest !== undefined].filter(Boolean).length;
-      if (where !== 1) throw new Error('Name where the message is: one of channel, issue or changeRequest.');
-      const path = args.channel !== undefined
-        ? `${channelPath(args.channel)}/messages/${encodeURIComponent(args.messageId)}/file`
-        : `/api/message-links/${issueNumber !== null ? `issue/${issueNumber}` : `change-request/${args.changeRequest}`}/${encodeURIComponent(args.messageId)}/file`;
+      const where = [args.channel !== undefined, issueNumber !== null, args.changeRequest !== undefined, args.ownMessages === true].filter(Boolean).length;
+      if (where !== 1) throw new Error('Name where the message is: one of channel, issue, changeRequest or ownMessages.');
+      if (!args.ownMessages && !args.messageId) throw new Error('Name the message by its messageId.');
+      const path = args.ownMessages
+        ? `/api/message-links/chat/${encodeURIComponent(input.chat().chatId)}/latest/file`
+        : args.channel !== undefined
+          ? `${channelPath(args.channel)}/messages/${encodeURIComponent(args.messageId!)}/file`
+          : `/api/message-links/${issueNumber !== null ? `issue/${issueNumber}` : `change-request/${args.changeRequest}`}/${encodeURIComponent(args.messageId!)}/file`;
       const result = await requestJson(`${path}?${query}&${actorQuery()}`, { method: 'GET' });
       const file = result?.file ?? {};
       const source =

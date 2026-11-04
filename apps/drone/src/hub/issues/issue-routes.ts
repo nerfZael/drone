@@ -4,7 +4,7 @@ import { IssueError, type IssueService } from './issue-service';
 import { actorKey } from './issue-repository';
 import type { IssueHomes } from './issue-homes';
 import { withFiles } from '../message-files/home-files';
-import { recordMessageLinks } from '../message-files/message-link-hooks';
+import { forgetMessageLinks, recordMessageLinks } from '../message-files/message-link-hooks';
 import { prepareChatMentions } from '../mentions/chat-mention-hooks';
 
 const MAX_READ_BYTES = 512 * 1024;
@@ -101,7 +101,12 @@ export function registerIssueRoutes(
     return await service.updateMany(numbers(body?.numbers), patch, actor);
   }));
 
-  router.post('/api/issues/delete', handle(async ({ body, actor }) => ({ deleted: await service.remove(numbers(body?.numbers), actor) })));
+  router.post('/api/issues/delete', handle(async ({ body, actor }) => {
+    const deleted = await service.remove(numbers(body?.numbers), actor);
+    // Their comments' linked files go with them.
+    for (const removed of deleted) await forgetMessageLinks(`issue:${removed}`);
+    return { deleted };
+  }));
 
   router.get('/api/issues/:number', handle(async ({ params }) => {
     const detail = service.detail(number(params.number));
@@ -137,6 +142,8 @@ export function registerIssueRoutes(
   }));
   router.post('/api/issues/:number/comments/:commentId/delete', handle(async ({ params, actor }) => {
     await service.deleteComment(number(params.number), String(params.commentId), actor);
+    // Nothing links from it any more.
+    await recordMessageLinks(`issue:${number(params.number)}`, String(params.commentId), null, '');
   }));
   router.get('/api/issues/:number/comments/:commentId/versions', handle(({ params }) => ({
     versions: service.commentVersions(number(params.number), String(params.commentId)),

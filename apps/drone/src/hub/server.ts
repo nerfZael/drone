@@ -412,7 +412,7 @@ import { ChannelRepository } from './channels/channel-repository';
 import { channelMessagePreviewText } from './channels/channel-model';
 import { UserWorkspaceFiles } from './message-files/user-workspace-files';
 import { MessageLinkService, MessageLinkStore } from './message-files/message-link-store';
-import { setMessageLinkRecorder } from './message-files/message-link-hooks';
+import { setMessageLinkForgetter, setMessageLinkRecorder } from './message-files/message-link-hooks';
 import { setChatMentionHooks } from './mentions/chat-mention-hooks';
 import { registerMessageLinkRoutes } from './message-files/message-link-routes';
 import { readAgentAttachments } from './message-files/agent-attachments';
@@ -6463,8 +6463,9 @@ async function startDroneHubApiServerWithLifecycle(
   );
   // Workspace files linked from issue and change request comments and descriptions: kept with a copy each.
   if (resourceSubscriptionDatabase) {
+    const messageLinkStore = new MessageLinkStore(resourceSubscriptionDatabase);
     const messageLinks = new MessageLinkService({
-      store: new MessageLinkStore(resourceSubscriptionDatabase),
+      store: messageLinkStore,
       readLinkedFile: (reader, link, maxBytes) =>
         reader.kind === 'chat'
           ? agentChatWorkspaces.readWorkspaceFile(reader, { path: link }, maxBytes)
@@ -6477,6 +6478,26 @@ async function startDroneHubApiServerWithLifecycle(
       return messageLinks.record(source, messageId, chat ? { kind: 'chat', droneId: chat.droneId, chatName: chat.chatName } : { kind: 'user' }, text);
     });
     registerMessageLinkRoutes(apiRouter, { service: messageLinks, resolveChat: chatById });
+    setMessageLinkForgetter((source) => messageLinkStore.forgetSource(source));
+    // Copies no message keeps any more (deleted chats' and comments', edited away) and channel files no message keeps
+    // (a message refused after its files were written) are removed: soon after start, then every six hours.
+    const sweepMessageFiles = () => {
+      void (async () => {
+        const links = await messageLinkStore.sweep((source) => source.startsWith('chat:') && !chatById(source.slice('chat:'.length)));
+        const channelFiles = channelService ? await channelService.sweepFiles() : { channels: 0, files: 0, bytes: 0 };
+        if (links.files || links.rows || channelFiles.files || channelFiles.channels) {
+          hubLog('info', 'swept message files', { links, channelFiles });
+        }
+      })().catch((error: unknown) => hubLog('warn', 'message files sweep failed', { error: error instanceof Error ? error.message : String(error) }));
+    };
+    const messageFilesSweepStart = setTimeout(sweepMessageFiles, 10 * 60_000);
+    messageFilesSweepStart.unref?.();
+    const messageFilesSweep = setInterval(sweepMessageFiles, 6 * 60 * 60_000);
+    messageFilesSweep.unref?.();
+    registerBackgroundResource('message files sweep', async () => {
+      clearTimeout(messageFilesSweepStart);
+      clearInterval(messageFilesSweep);
+    });
   }
   // Mentions of chats in issue and change request comments: `@drone/chat` becomes a link to the chat, and a mentioned
   // chat hears about mentions there (subscribed to them unless it already follows that issue or request).

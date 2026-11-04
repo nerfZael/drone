@@ -269,6 +269,86 @@ export class MessageLinkStore {
     });
   }
 
+  /** The newest message of a source that links `ref` (a chat's own prompts, when it does not know their ids). */
+  latestLinking(source: string, ref: string): { messageId: string; sentAt: string; links: StoredLink[] } | null {
+    const rows = this.database.read((connection) =>
+      connection
+        .prepare('SELECT message_id, sent_at, links_json FROM message_links WHERE source = ? ORDER BY sent_at DESC LIMIT 200')
+        .all(source) as Array<{ message_id: string; sent_at: string; links_json: string }>,
+    );
+    for (const row of rows) {
+      try {
+        const links = JSON.parse(row.links_json);
+        if (Array.isArray(links) && findLinkIndex(links, ref) >= 0) return { messageId: row.message_id, sentAt: row.sent_at, links };
+      } catch {
+        // A broken row is skipped.
+      }
+    }
+    return null;
+  }
+
+  /** Forgets every message of a source (a deleted issue's comments and description). */
+  async forgetSource(source: string): Promise<void> {
+    await this.database.writeTransaction('forget message links', (connection) => {
+      connection.prepare('DELETE FROM message_links WHERE source = ?').run(source);
+    });
+  }
+
+  /**
+   * Cleans up: rows of sources that are gone (`sourceGone`), then copies no row names any more that are older than an
+   * hour (a message being sent may have kept one a moment ago). Answers what was freed.
+   */
+  async sweep(sourceGone: (source: string) => boolean): Promise<{ rows: number; files: number; bytes: number }> {
+    const rows = this.database.read((connection) =>
+      connection.prepare('SELECT source, message_id, links_json FROM message_links').all() as Array<{ source: string; message_id: string; links_json: string }>,
+    );
+    const goneSources = [...new Set(rows.map((row) => row.source))].filter((source) => sourceGone(source));
+    if (goneSources.length) {
+      await this.database.writeTransaction('forget message links of gone sources', (connection) => {
+        const remove = connection.prepare('DELETE FROM message_links WHERE source = ?');
+        for (const source of goneSources) remove.run(source);
+      });
+    }
+    const kept = new Set<string>();
+    for (const row of rows) {
+      if (goneSources.includes(row.source)) continue;
+      try {
+        for (const link of JSON.parse(row.links_json) as StoredLink[]) if (link?.copy?.blob) kept.add(link.copy.blob);
+      } catch {
+        // A broken row keeps nothing.
+      }
+    }
+    let files = 0;
+    let bytes = 0;
+    const cutoff = Date.now() - 60 * 60_000;
+    const blobsRoot = path.join(this.root, 'blobs');
+    let shards: string[] = [];
+    try {
+      shards = await fs.readdir(blobsRoot);
+    } catch {
+      return { rows: goneSources.length, files, bytes };
+    }
+    for (const shard of shards) {
+      let names: string[] = [];
+      try {
+        names = await fs.readdir(path.join(blobsRoot, shard));
+      } catch {
+        continue;
+      }
+      for (const name of names) {
+        if (kept.has(name)) continue;
+        const file = path.join(blobsRoot, shard, name);
+        const stat = await fs.stat(file).catch(() => null);
+        if (!stat?.isFile() || stat.mtimeMs > cutoff) continue;
+        await fs.rm(file, { force: true });
+        files += 1;
+        bytes += stat.size;
+      }
+    }
+    if (bytes) this.usage = this.usage?.then((used) => Math.max(0, used - bytes)) ?? null;
+    return { rows: goneSources.length, files, bytes };
+  }
+
   get(source: string, messageId: string): { sentAt: string; links: StoredLink[] } | null {
     return this.database.read((connection) => {
       const row = connection
@@ -365,7 +445,8 @@ export class MessageLinkService {
 
   /** One linked file of a message for a reader (read_message_file). */
   async read(reader: LinkReader, source: string, messageId: string, ref: string): Promise<LinkedFileForReader> {
-    const stored = this.deps.store.get(source, messageId);
+    // `latest`: the newest message of the source that links the file (a chat's own prompts, by link).
+    const stored = messageId === 'latest' ? this.deps.store.latestLinking(source, String(ref ?? '').trim()) : this.deps.store.get(source, messageId);
     if (!stored?.links.length) throw new LinkReadError(404, 'that message links no workspace files');
     const index = findLinkIndex(stored.links, String(ref ?? '').trim());
     if (index < 0) {
