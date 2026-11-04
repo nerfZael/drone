@@ -12,10 +12,10 @@ import { openWorkspaceLink } from '../workspaces/workspace-links';
 import { fetchLinkStates, grantLinkAccess, type ChannelAttachment, type ChannelLink, type ChannelLinkState, type ChannelMessage } from './channels-api';
 
 /** A file of a message that can be looked at or kept: an attachment, or the copy of a linked file. */
-type MessageFile = { name: string; url: string; kind: 'image' | 'text' | 'file' };
+type MessageFile = { name: string; url: string; kind: 'image' | 'text' | 'file'; /** Shown in the viewer, when not its name. */ label?: string };
 
 const chip =
-  'inline-flex h-8 max-w-[20rem] items-center gap-2 rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--panel-alt)] px-2.5 text-12 text-[var(--fg-secondary)]';
+  'inline-flex h-8 max-w-[26rem] items-center gap-2 rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--panel-alt)] px-2.5 text-12 text-[var(--fg-secondary)]';
 const iconButton =
   'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[var(--radius-small)] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg)]';
 const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.3, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
@@ -40,9 +40,11 @@ function LinkIcon() {
 }
 
 function SaveIcon() {
+  // A folder taking a file in: kept in a workspace, not downloaded.
   return (
     <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true" {...stroke}>
-      <path d="M8 2.5v7.5M5 7l3 3 3-3M3 12.75h10" />
+      <path d="M1.75 4.25v8h12.5v-6.5H8L6.5 4.25z" />
+      <path d="M8 7v3.75M6.25 9.25 8 11l1.75-1.75" />
     </svg>
   );
 }
@@ -67,11 +69,11 @@ function WarningIcon() {
 }
 
 function viewed(file: MessageFile): ViewedAttachment | null {
-  if (file.kind === 'image') return { kind: 'image', name: file.name, src: file.url };
+  if (file.kind === 'image') return { kind: 'image', name: file.label ?? file.name, src: file.url };
   if (file.kind === 'text') {
     return {
       kind: 'text',
-      name: file.name,
+      name: file.label ?? file.name,
       loadText: async () => {
         const response = await fetch(file.url);
         if (!response.ok) throw new Error(`${file.name} could not be loaded (${response.status}).`);
@@ -210,7 +212,7 @@ function Links({ channelId, messageId, links, onOpenCopy, onSave }: {
         {links.map((link) => {
           const state = states.data?.find((item) => item.index === link.index);
           const gone = Boolean(link.unavailable) || state?.live === 'missing';
-          const copy: MessageFile | null = link.copyUrl ? { name: link.name, url: link.copyUrl, kind: link.copyKind ?? 'file' } : null;
+          const copy: MessageFile | null = link.copyUrl ? { name: link.name, label: `${link.name} (as sent)`, url: link.copyUrl, kind: link.copyKind ?? 'file' } : null;
           const where = link.workspaceName ? `${link.workspaceName}${link.path ? ` / ${link.path}` : ''}` : link.link;
           const cannotOpen = state?.cannotOpen ?? [];
           return (
@@ -227,8 +229,9 @@ function Links({ channelId, messageId, links, onOpenCopy, onSave }: {
                 className="inline-flex min-w-0 items-center gap-2 hover:text-[var(--fg)] disabled:cursor-default disabled:opacity-60"
               >
                 <LinkIcon />
-                <span className={`min-w-0 truncate ${gone ? 'line-through decoration-[var(--muted-dim)]' : ''}`}>{link.name}</span>
-                {link.workspaceName ? <span className="min-w-0 max-w-[8rem] shrink truncate text-11 text-[var(--muted-dim)]">{link.workspaceName}</span> : null}
+                {/* The file's name keeps its room; its workspace gives way first. */}
+                <span className={`min-w-0 max-w-[14rem] shrink-0 truncate ${gone ? 'line-through decoration-[var(--muted-dim)]' : ''}`}>{link.name}</span>
+                {link.workspaceName ? <span className="min-w-0 shrink truncate text-11 text-[var(--muted-dim)]">{link.workspaceName}</span> : null}
                 {state?.live === 'changed' ? <span className="shrink-0 text-11 text-[var(--accent)]">changed</span> : null}
                 {gone ? <span className="shrink-0 text-11 text-[var(--muted)]">{copy ? 'copy only' : 'unavailable'}</span> : null}
               </button>

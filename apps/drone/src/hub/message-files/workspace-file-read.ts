@@ -24,7 +24,12 @@ export async function readSourceFile(
   path: string,
   maxBytes: number,
 ): Promise<{ size: number; bytes: Buffer | null }> {
-  const info = await source.stat(path);
+  const info = await source.stat(path).catch((error) => {
+    // Said plainly: the workspace's own wording ("transfer source was not found") means nothing to a reader.
+    if (/not found|ENOENT|no such file/i.test(String((error as Error)?.message ?? error))) return null;
+    throw error;
+  });
+  if (!info) throw new Error(`${path} does not exist.`);
   if (info?.type === 'directory') throw Object.assign(new Error(`${path} is a folder.`), { code: 'IS_DIRECTORY' });
   if (info?.type !== 'file') throw new Error(`${path} is not a file.`);
   const size = Number(info.size) || 0;

@@ -2,7 +2,10 @@ import { parseWorkspaceLink, resolveWorkspaceRef, type ChatWorkspaceAccess, type
 import type { HubAssistantService } from '../assistant';
 import { localWorkspaceOptions } from '../assistant/chat-workspace-access';
 import { CompanionWorkspaceService } from '../companion/companion-workspaces';
-import { fileNameOf, readSourceFile, type WorkspaceFileRead } from './workspace-file-read';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { browsableWorkspaces } from '../routes/user-workspace-routes';
+import { fileNameOf, readSourceFile, type WorkspaceFileRead, type WorkspaceFileSource } from './workspace-file-read';
 
 type Assistant = Pick<HubAssistantService, 'workspaceInventory' | 'executeAuthorizedWorkspaceTool'>;
 type Mesh = ConstructorParameters<typeof CompanionWorkspaceService>[1];
@@ -45,12 +48,54 @@ export class UserWorkspaceFiles {
     const parsed = parseWorkspaceLink(link);
     if (!parsed) throw new Error(`Not a workspace link: ${link}`);
     if (!parsed.path) throw new Error('the link names a workspace, not a file');
-    const access = await this.everyLocalWorkspace();
-    const target = resolveWorkspaceRef(parsed.workspace, access.targets);
-    if (!target) throw new Error(`No workspace "${parsed.workspace}" on this device.`);
-    const source = await this.service.fileSource('user:message-files', 'user', target.id);
-    if (!source) throw new Error(`${target.name} cannot be read right now.`);
-    const read = await readSourceFile(source, parsed.path, maxBytes);
-    return { workspaceId: target.id, workspaceName: target.name, path: parsed.path, name: fileNameOf(parsed.path), ...read };
+    // The workspaces the user browses: the same list the File Explorer and the link picker show.
+    const browsable = await browsableWorkspaces(() => this.assistant.workspaceInventory());
+    const workspace = resolveWorkspaceRef(parsed.workspace, browsable);
+    if (!workspace) throw new Error(`No workspace "${parsed.workspace}" on this device.`);
+    let source: WorkspaceFileSource | undefined;
+    const filePath = parsed.path;
+    if (workspace.kind === 'folder' && workspace.path) {
+      // A folder on this device: read in place.
+      source = localFolderSource(workspace.path);
+    } else {
+      source = await this.service.fileSource('user:message-files', 'user', workspace.id);
+    }
+    if (!source) throw new Error(`${workspace.name} cannot be read right now.`);
+    const read = await readSourceFile(source, filePath, maxBytes);
+    return { workspaceId: workspace.id, workspaceName: workspace.name, path: filePath, name: fileNameOf(filePath), ...read };
   }
+}
+
+/** Reads files inside one folder on this device; a path that leads out of it (also through a link) is refused. */
+export function localFolderSource(root: string): WorkspaceFileSource {
+  const inside = async (relative: string): Promise<string> => {
+    const base = await fs.realpath(root);
+    // A link's path is relative to the folder, or absolute (still inside it).
+    const wanted = relative.startsWith('/') ? relative : path.resolve(base, relative);
+    let real: string;
+    try {
+      real = await fs.realpath(wanted);
+    } catch (error: any) {
+      if (error?.code === 'ENOENT') throw new Error(`${relative} does not exist.`);
+      throw error;
+    }
+    if (real !== base && !real.startsWith(`${base}${path.sep}`)) throw new Error(`${relative} is outside the workspace.`);
+    return real;
+  };
+  return {
+    async stat(relative) {
+      const stat = await fs.stat(await inside(relative));
+      return { type: stat.isDirectory() ? 'directory' : stat.isFile() ? 'file' : 'other', size: stat.size };
+    },
+    async readChunk(relative, offset, length) {
+      const handle = await fs.open(await inside(relative), 'r');
+      try {
+        const buffer = Buffer.alloc(length);
+        const { bytesRead } = await handle.read(buffer, 0, length, offset);
+        return { dataBase64: buffer.subarray(0, bytesRead).toString('base64') };
+      } finally {
+        await handle.close();
+      }
+    },
+  };
 }

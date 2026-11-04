@@ -154,7 +154,7 @@ export function ArchiveSettingsTab() {
     <>
       <SettingsSection
         title="Storage"
-        description="Chats and drones deleted for good, directly or from the trash, are kept here read-only so you and your agent chats (through the Drone Hub MCP tools) can still read and search them. They cannot be restored."
+        description="Chats, drones and channels deleted for good, directly or from the trash, are kept here read-only so you and your agent chats (through the Drone Hub MCP tools) can still read and search them. They cannot be restored."
       >
         {error ? <p role="alert" className="text-sm text-[var(--red)]">{error}</p> : null}
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">

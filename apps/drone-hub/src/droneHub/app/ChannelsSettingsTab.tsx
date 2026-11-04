@@ -97,7 +97,9 @@ function ChannelFilesSection() {
           }}
         >
           <label className="text-sm text-[var(--muted)]" htmlFor="channel-files-limit">Limit (GB)</label>
-          <UiInput id="channel-files-limit" value={limit} onChange={(event) => setLimit(event.target.value)} className="w-24 tabular-nums" inputMode="decimal" />
+          <div className="w-24">
+            <UiInput id="channel-files-limit" value={limit} onChange={(event) => setLimit(event.target.value)} className="tabular-nums" inputMode="decimal" />
+          </div>
           <UiButton size="small" type="submit" disabled={saving || !storage.data} loading={saving}>Save</UiButton>
         </form>
         <p className="text-sm text-[var(--muted)]">Past the limit, new files are refused; links still go, without a copy.</p>

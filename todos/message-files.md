@@ -25,15 +25,29 @@ Both use one reference, one chip, one reader and one tool parameter.
 
 ## Build order and status
 
-1. ⏳ Open links in channel and direct messages.
-2. ⏳ Id-based links; "Files in messages" agent instructions.
-3. ⏳ Link snapshots and the send-time access check.
-4. ⏳ Attachments on every surface, uploads, `read_message_file`, Save to workspace.
-5. ⏳ Composer and display.
-6. ⏳ Grant ledger and its display.
-7. ⏳ Archive and quotas.
+1. ✅ Open links in channel and direct messages (only `workspace://` links open there; plain paths stay text).
+2. ✅ Id-based links; "Files in messages" agent instructions.
+3. ✅ Link snapshots and the send-time access check.
+4. ✅ Attachments on every surface, uploads, `read_message_file`, `save_message_file`, Save to workspace.
+5. ✅ Composer and display.
+6. ✅ Grant ledger and its display.
+7. ✅ Archive and quotas.
 8. ⏳ Agent eval (copy vs link). Needs the user's go-ahead to run real agents.
 
 ## Notes while building
 
-(filled in as the work goes)
+- Every message surface: channels and DMs (attachments and links), `send_message` (attachments become prompt attachments), `create_issue` / `comment_on_issue` / `comment_on_change_request` (attachments are copied into the home and shown in the text). Agents name files as a path, a workspace link, or `{ path, workspace, name }`; one they cannot read refuses the whole send.
+- Links: up to 8 per message are looked up as the sender can read them (the user: every workspace the File Explorer browses; an agent: its own). Each keeps its version (sha256) and a copy up to 6 MB. A linked folder is a folder, not a failure. A link the sender cannot read stays a plain link and the sender is told.
+- Send-time access check: the answer to the sender carries `linkAccess` and `notes` (not stored). Agents are pointed at `grant_workspace_access`; the user gets the warning chip, which gives Read only.
+- Reading: `read_message_file` gives an attachment, or a link live when the reader may read its workspace (with "changed since it was sent"), else the copy; line ranges; text cut at 200k characters; contents labelled as data. `read_channel_attachment` is gone.
+- Copies are kept once per content per channel (`blobs/<sha256>`); older per-message folders still read. Default limit 5 GB for all channel files (Settings → Channels shows use); past it, new files are refused and links go without a copy.
+- A deleted channel's messages, members and files go to the archive (`archived_channels`, `archive/channel-files/<id>`); Settings → Archive counts them and can delete their files. Not yet browsable in the UI or by agents (API only: `/api/archive/channels[/:id]`).
+- Grant log: Hub settings `chatWorkspaces.grantLog` (last 2000), recorded for chat-to-chat grants, the user's Give access, Topics, issue and change request homes. Shown in the Workspaces picker ("given by …") and the Topic member table's `+` tooltip.
+- Composer: drag from a File Explorer inserts links (Alt+drop attaches copies); a "Link a workspace file" picker beside the attach button (expanded composer only).
+
+## Not done / gaps
+
+- Agent eval: not run (no real agents in test hubs without asking).
+- Archived channels have no browser in the UI and no MCP tool yet.
+- Bare `workspace://` text (not in a Markdown link or code) is not clickable in the text; its chip is.
+- The send-time check covers channels and DMs; `send_message` and issue/CR comments do not check links in their text yet.
