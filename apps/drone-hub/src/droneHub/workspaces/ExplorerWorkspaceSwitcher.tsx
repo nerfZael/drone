@@ -1,4 +1,8 @@
 import React from 'react';
+import { ThingRelated } from '../topics/ThingRelated';
+import { useTopicsEnabled } from '../topics/topics-api';
+import { chooseTopicFor } from '../topics/TopicChooser';
+import { subscribeCanvasTopics, useCanvasTopicsStore } from '../canvas/canvas-topics-store';
 import { Popover } from 'radix-ui';
 import type { ChatWorkspaceCatalog } from '@drone/assistant-chat';
 import { requestJson } from '../http';
@@ -107,6 +111,9 @@ export function ExplorerWorkspaceSwitcher({
   const [open, setOpen] = React.useState(false);
   const [expanded, setExpanded] = React.useState<ReadonlySet<string>>(new Set());
   const [query, setQuery] = React.useState('');
+  const topicsEnabled = useTopicsEnabled();
+  React.useEffect(() => (topicsEnabled ? subscribeCanvasTopics() : undefined), [topicsEnabled]);
+  const canvasTopics = useCanvasTopicsStore((state) => state.topics);
   const [workspaces, setWorkspaces] = React.useState<BrowsableWorkspace[] | null>(lastWorkspaces);
   const [chatIds, setChatIds] = React.useState<string[]>([]);
   const [error, setError] = React.useState('');
@@ -178,6 +185,16 @@ export function ExplorerWorkspaceSwitcher({
     const items = capped ? all.filter((workspace, index) => index < DRONE_CAP || workspace.id === current?.id) : all;
     return { category, items, hidden: all.length - items.length };
   }).filter((group) => group.items.length > 0);
+  // Each Topic's workspaces (its own and linked ones) together, under the Topic's name.
+  const topicGroups = topicsEnabled
+    ? canvasTopics
+      .filter((topic) => !topic.trashedAt)
+      .map((topic) => {
+        const browseIds = new Set(topic.items.flatMap((item) => (item.kind === 'workspace' ? [item.browseId] : [])));
+        return { topic, items: list.filter((workspace) => browseIds.has(workspace.browseId) && matches(workspace)) };
+      })
+      .filter((group) => group.items.length > 0)
+    : [];
   // With other workspaces as roots, each root names itself; the title names them all.
   const label = current ? current.name : roots && roots.shownIds.size > 0 ? 'Workspaces' : droneName;
 
@@ -190,6 +207,12 @@ export function ExplorerWorkspaceSwitcher({
         role="option"
         aria-selected={selected}
         onClick={() => choose(workspace)}
+        onContextMenu={topicsEnabled && workspace ? (event) => {
+          event.preventDefault();
+          setOpen(false);
+          chooseTopicFor({ kind: 'items', items: [{ kind: 'workspace', browseId: workspace.browseId, name: workspace.name }], label: workspace.name });
+        } : undefined}
+        title={topicsEnabled && workspace ? 'Right-click to add it to a topic' : undefined}
         className={`flex w-full min-w-0 items-center gap-2 rounded-[var(--radius-medium)] px-2 py-1.5 text-left text-xs transition-colors hover:bg-[var(--hover)] ${
           selected ? 'bg-[var(--accent-subtle)] text-[var(--fg)]' : 'text-[var(--fg-secondary)]'
         }`}
@@ -275,6 +298,12 @@ export function ExplorerWorkspaceSwitcher({
                   {chatWorkspaces.map((workspace) => row(`chat:${workspace.id}`, workspace, workspace.name, workspace.path))}
                 </>
               ) : null}
+              {topicGroups.map((group) => (
+                <React.Fragment key={`topic:${group.topic.id}`}>
+                  {heading(group.topic.name)}
+                  {group.items.map((workspace) => row(`topic:${group.topic.id}:${workspace.id}`, workspace, workspace.name, workspace.path ?? workspace.status))}
+                </React.Fragment>
+              ))}
               {groups.map((group) => (
                 <React.Fragment key={group.category}>
                   {heading(group.category)}
@@ -309,6 +338,13 @@ export function ExplorerWorkspaceSwitcher({
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
+      {current && !inTab && current.browseId.startsWith('host:') ? (
+        <ThingRelated
+          kind="workspace"
+          id={current.browseId}
+          className="inline-flex h-6 shrink-0 items-center rounded-[var(--radius-medium)] px-1.5 text-11 text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg)]"
+        />
+      ) : null}
       {current ? (
         <button
           type="button"

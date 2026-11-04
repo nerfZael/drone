@@ -1,4 +1,6 @@
 import { DetachedChatIndicator, detachChatMenuItems } from '../app/DetachedChatIndicator';
+import { useTopicSettingsStore } from '../topics/topics-api';
+import { chooseTopicFor } from '../topics/TopicChooser';
 import { detachableDroneChat } from '../app/detached-chat-store';
 import React from 'react';
 import { timeAgo } from '../../domain';
@@ -748,6 +750,7 @@ export const DroneCard = React.memo(function DroneCard({
       setInlineRenamePending(false);
     }
   };
+  const topicsEnabled = useTopicSettingsStore((state) => state.settings.enabled);
   const actionMenuItems: SidebarContextMenuItem[] = [];
   const detachableChat = detachableDroneChat(drone);
   if (canTogglePinned) {
@@ -828,6 +831,13 @@ export const DroneCard = React.memo(function DroneCard({
       icon: <IconFolder className="h-3.5 w-3.5 text-[var(--accent)]" />,
       disabled: Boolean(addToGroupDisabled),
       onSelect: () => onAddToGroup?.(),
+    });
+  }
+  if (topicsEnabled && drone?.id) {
+    actionMenuItems.push({
+      id: 'add-to-topic',
+      label: 'Add to topic…',
+      onSelect: () => chooseTopicFor({ kind: 'items', items: [{ kind: 'drone', droneId: drone.id, withChats: true }], label: drone.name }),
     });
   }
   if (canCreateGroup) {

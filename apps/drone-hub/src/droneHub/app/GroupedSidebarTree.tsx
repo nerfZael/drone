@@ -1,4 +1,10 @@
 import { deletableChatNames as planChatDeletion } from '@drone/hub-model/sidebar';
+import { IconTopic } from '../topics/TopicChip';
+import { isTopicDropTarget } from '../topics/topic-drop';
+import { useTopicSettingsStore } from '../topics/topics-api';
+import { chooseTopicFor } from '../topics/TopicChooser';
+import { topicForNewAgentFrom } from '../topics/member-chat-actions';
+import { startAgentInTopic } from '../topics/TopicNewAgent';
 import { useChatDeleting, useChatDeletionStore } from './chat-deletion-store';
 import { DetachedChatIndicator, detachChatMenuItems } from './DetachedChatIndicator';
 import React from 'react';
@@ -661,6 +667,7 @@ const GroupedSidebarChatRowDnd = React.memo(function GroupedSidebarChatRowDnd({ 
     actionsEnabled = true,
   } = useGroupedSidebarTreeContext();
   const densityClasses = sidebarDensityClasses(sidebarDensityMode);
+  const topicsEnabled = useTopicSettingsStore((state) => state.settings.enabled);
   const chatRenameErrorId = React.useId();
   const [contextMenuPosition, setContextMenuPosition] = React.useState<{
     x: number;
@@ -956,6 +963,25 @@ const GroupedSidebarChatRowDnd = React.memo(function GroupedSidebarChatRowDnd({ 
               onSelect: () =>
                 openChatWorkspaces({ droneId: drone.id, chatName, droneLabel: uiDroneName(drone.name) }),
             },
+            ...((() => {
+              const chatId = drone.chatIds?.[chatName];
+              const topic = selectedChatNames.length <= 1 ? topicForNewAgentFrom(chatId) : null;
+              return topic && chatId ? [{
+                id: 'new-agent-in-topic',
+                label: `New agent in ${topic.name}…`,
+                icon: <IconPlus className="h-3.5 w-3.5 text-[var(--accent)]" />,
+                onSelect: () => startAgentInTopic({ topic, creator: { chatId, droneId: drone.id, chatName } }),
+              } satisfies SidebarContextMenuItem] : [];
+            })()),
+            ...(topicsEnabled ? [{
+              id: 'add-to-topic',
+              label: selectedChatNames.length > 1 ? `Add ${selectedChatNames.length} chats to a topic…` : 'Add to topic…',
+              icon: <IconTopic className="h-3.5 w-3.5 text-[var(--muted)]" />,
+              onSelect: () => {
+                const chatIds = selectedChatNames.flatMap((name) => (drone.chatIds?.[name] ? [drone.chatIds[name]!] : []));
+                if (chatIds.length) chooseTopicFor({ kind: 'chats', chatIds, label: selectedChatNames.length > 1 ? `${chatIds.length} chats` : chatName });
+              },
+            } satisfies SidebarContextMenuItem] : []),
             {
               id: 'rename-chat',
               label: 'Rename chat',
@@ -3146,6 +3172,11 @@ export function GroupedSidebarTree(props: GroupedSidebarTreeProps) {
 
   const updateTreeDragState = React.useCallback(
     (event: DragMoveEvent | DragOverEvent) => {
+      // Over a Topic in the sidebar: the Topic takes the drop (topics/TopicDropTarget.tsx); the tree shows no target.
+      if (isTopicDropTarget(event.over?.id)) {
+        clearDragState();
+        return;
+      }
       const chatTreeDrop = resolveChatTreeDrop(event);
       if (chatTreeDrop) {
         setDragOverTreeTarget(null);
@@ -3177,6 +3208,10 @@ export function GroupedSidebarTree(props: GroupedSidebarTreeProps) {
             },
             onDragEnd: (event: DragEndEvent) => {
               suppressClicksUntilRef.current = Date.now() + 180;
+              if (isTopicDropTarget(event.over?.id)) {
+                clearDragState();
+                return;
+              }
               const chatTreeDrop = resolveChatTreeDrop(event);
               if (chatTreeDrop) {
                 void applySidebarMove(chatTreeDrop.intent);

@@ -1,4 +1,7 @@
 import React from 'react';
+import { TopicFilterSelect } from '../topics/TopicFilterSelect';
+import { useCurrentTopic } from '../topics/topic-context-store';
+import { useTopicChangeRequests } from '../topics/use-topic-detail';
 import type {
   ChangeRequestAgentRun,
   ChangeRequestView,
@@ -66,6 +69,15 @@ export function DroneChangeRequestsDock({
   const [bulkResult, setBulkResult] = React.useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
   const [query, setQuery] = React.useState('');
   const [statusFilter, setStatusFilter] = React.useState<ChangeRequestFilter>('open');
+  // In a Topic, the window starts on the Topic's change requests; the menu switches to all or another Topic.
+  const currentTopicId = useCurrentTopic()?.id ?? '';
+  const [topicFilter, setTopicFilter] = React.useState(currentTopicId);
+  React.useEffect(() => setTopicFilter(currentTopicId), [currentTopicId]);
+  const topicRequests = useTopicChangeRequests(topicFilter || null);
+  const topicNumbers = React.useMemo(
+    () => (topicFilter && topicRequests.data ? new Set(topicRequests.data.map((request) => request.number)) : null),
+    [topicFilter, topicRequests.data],
+  );
   const [createTitle, setCreateTitle] = React.useState('');
   const [createDescription, setCreateDescription] = React.useState('');
   const [createDestination, setCreateDestination] = React.useState('');
@@ -114,6 +126,7 @@ export function DroneChangeRequestsDock({
     const normalizedQuery = query.trim().toLowerCase();
     return requests.filter((request) => {
       if (statusFilter !== 'all' && request.status !== statusFilter) return false;
+      if (topicNumbers && !topicNumbers.has(request.number)) return false;
       if (!normalizedQuery) return true;
       return [
         request.title,
@@ -122,7 +135,7 @@ export function DroneChangeRequestsDock({
         `#${request.number}`,
       ].some((value) => String(value).toLowerCase().includes(normalizedQuery));
     });
-  }, [query, requests, statusFilter]);
+  }, [query, requests, statusFilter, topicNumbers]);
   // Said once by the window, not on every row: the drone when all requests share one, and where most land.
   const showDroneNames = React.useMemo(() => new Set(requests.map((request) => request.droneName)).size > 1, [requests]);
   const usualDestination = React.useMemo(() => {
@@ -448,6 +461,8 @@ export function DroneChangeRequestsDock({
           onQueryChange={setQuery}
           queryPlaceholder="Search change requests"
           toolbarTrailing={
+            <>
+            <TopicFilterSelect value={topicFilter} onChange={setTopicFilter} label="Show change requests of a topic" />
             <UiButton
               size="small"
               variant="primary"
@@ -459,6 +474,7 @@ export function DroneChangeRequestsDock({
             >
               New
             </UiButton>
+            </>
           }
           emptyTitle={requests.length === 0 ? 'No change requests yet' : undefined}
           emptyDescription={

@@ -7,7 +7,7 @@
  * every topic. Those are kept by the group's key (`canvasGroupKey`).
  */
 
-export type CanvasTopicItem =
+export type CanvasTopicItem = (
   /** `withChats`: every chat of the drone shows as a card, now and later. Otherwise they are squares on its card. */
   | { kind: 'drone'; droneId: string; withChats: boolean }
   /** Known by name on the canvas; the ID follows the chat through renames made anywhere. */
@@ -24,7 +24,16 @@ export type CanvasTopicItem =
   /** A file or folder in a workspace, by the workspace's browse id and its absolute path there. */
   | { kind: 'file'; browseId: string; path: string; directory: boolean }
   /** A worktree of a drone's repository. */
-  | { kind: 'worktree'; droneId: string; path: string; branch: string | null };
+  | { kind: 'worktree'; droneId: string; path: string; branch: string | null }
+  /**
+   * A change request, by its id, with the drone it was opened from (where it opens); `number` and `title` are as they
+   * were when it was added, for showing it.
+   */
+  | { kind: 'change-request'; requestId: string; droneId: string; number: number | null; title: string })
+  & {
+    /** Who added it: 'user', or the id of the agent chat that did. Unset on items added before Topics. */
+    addedBy?: string;
+  };
 
 export type CanvasTopicItemKind = CanvasTopicItem['kind'];
 
@@ -37,18 +46,46 @@ export type CanvasTopic = {
   chatDroneId?: string;
   items: CanvasTopicItem[];
   createdAt: string;
+  /** A full Topic's default channel: every member is in it. A Topic owning no channel or workspace is plain. */
+  defaultChannelId?: string;
+  /** A full Topic's default workspace (a user workspace id). */
+  defaultWorkspaceId?: string;
+  /** A markdown file shown on the Topic page: a workspace link (workspace://…). */
+  statusDocLink?: string;
+  /** Set while the Topic is in trash. */
+  trashedAt?: string;
 };
+
+/** Things a Topic owns, by their id: each has at most one owner. Owned things go to trash with their Topic. */
+export type TopicOwners = {
+  /** Agent chats by chat id. */
+  chats: Record<string, string>;
+  /** Channels by channel id. */
+  channels: Record<string, string>;
+  /** User workspaces by workspace id. */
+  workspaces: Record<string, string>;
+};
+
+export type TopicOwnedKind = keyof TopicOwners;
 
 export type CanvasTopicsState = {
   topics: CanvasTopic[];
   /** Items added inside a group, by the group's key. */
   groupItems: Record<string, CanvasTopicItem[]>;
+  /** What each Topic owns. */
+  owners: TopicOwners;
+  /** Each chat's home Topic, for chats no Topic owns (an owned chat's home is its owner). */
+  homes: Record<string, string>;
 };
+
+export function emptyTopicOwners(): TopicOwners {
+  return { chats: {}, channels: {}, workspaces: {} };
+}
 
 /** Where items are added: a topic, or a group entered from one. */
 export type CanvasItemContainer = { topicId: string } | { groupKey: string };
 
-const ITEM_KINDS: readonly CanvasTopicItemKind[] = ['drone', 'chat', 'drone-group', 'chat-group', 'workspace', 'file', 'worktree'];
+const ITEM_KINDS: readonly CanvasTopicItemKind[] = ['drone', 'chat', 'drone-group', 'chat-group', 'workspace', 'file', 'worktree', 'change-request'];
 const MAX_NAME_LENGTH = 120;
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '');
@@ -63,6 +100,13 @@ export function isCanvasTopicItemKind(value: unknown): value is CanvasTopicItemK
 
 /** The item in its canonical shape, or null when it does not name anything. */
 export function normalizeCanvasTopicItem(value: unknown): CanvasTopicItem | null {
+  const item = normalizeItemShape(value);
+  if (!item) return null;
+  const addedBy = text((value as Record<string, unknown>).addedBy);
+  return addedBy ? { ...item, addedBy } : item;
+}
+
+function normalizeItemShape(value: unknown): CanvasTopicItem | null {
   if (!value || typeof value !== 'object') return null;
   const raw = value as Record<string, unknown>;
   switch (raw.kind) {
@@ -105,6 +149,11 @@ export function normalizeCanvasTopicItem(value: unknown): CanvasTopicItem | null
       const path = text(raw.path);
       return droneId && path ? { kind: 'worktree', droneId, path, branch: text(raw.branch) || null } : null;
     }
+    case 'change-request': {
+      const requestId = text(raw.requestId);
+      const number = typeof raw.number === 'number' && Number.isInteger(raw.number) && raw.number > 0 ? raw.number : null;
+      return requestId ? { kind: 'change-request', requestId, droneId: text(raw.droneId), number, title: text(raw.title) } : null;
+    }
     default:
       return null;
   }
@@ -130,6 +179,8 @@ export function canvasTopicItemKey(item: CanvasTopicItem): string {
       return `file\0${item.browseId}\0${item.path}`;
     case 'worktree':
       return `worktree\0${item.droneId}\0${item.path}`;
+    case 'change-request':
+      return `change-request\0${item.requestId}`;
   }
 }
 
@@ -153,7 +204,9 @@ export function normalizeCanvasTopicItems(value: unknown): CanvasTopicItem[] {
       indexByKey.set(key, out.length);
       out.push(item);
     } else {
-      out[index] = item;
+      // Added again: updated in place, still credited to whoever added it first.
+      const addedBy = out[index]!.addedBy;
+      out[index] = addedBy ? { ...item, addedBy } : item;
     }
   }
   // A chat kept by name (added before its ID was known) and the same chat by ID are one chat: the ID wins.
@@ -183,7 +236,41 @@ export function normalizeCanvasTopic(value: unknown): CanvasTopic | null {
     ...(text(raw.chatDroneId) ? { chatDroneId: text(raw.chatDroneId) } : {}),
     items: normalizeCanvasTopicItems([...legacyDrones, ...(Array.isArray(raw.items) ? raw.items : [])]),
     createdAt: text(raw.createdAt),
+    ...(text(raw.defaultChannelId) ? { defaultChannelId: text(raw.defaultChannelId) } : {}),
+    ...(text(raw.defaultWorkspaceId) ? { defaultWorkspaceId: text(raw.defaultWorkspaceId) } : {}),
+    ...(text(raw.statusDocLink) ? { statusDocLink: text(raw.statusDocLink) } : {}),
+    ...(text(raw.trashedAt) ? { trashedAt: text(raw.trashedAt) } : {}),
   };
+}
+
+function normalizeIdMap(value: unknown, topicIds: ReadonlySet<string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
+  for (const [key, topicId] of Object.entries(value as Record<string, unknown>)) {
+    const id = text(topicId);
+    if (key && id && topicIds.has(id)) out[key] = id;
+  }
+  return out;
+}
+
+/** True when the Topic owns a channel or workspace: its members get the Topic's channels and workspace access. */
+export function isFullTopic(topic: Pick<CanvasTopic, 'defaultChannelId' | 'defaultWorkspaceId'>): boolean {
+  return Boolean(topic.defaultChannelId || topic.defaultWorkspaceId);
+}
+
+/** The ids of what a Topic owns, of one kind, in no particular order. */
+export function ownedBy(owners: TopicOwners, kind: TopicOwnedKind, topicId: string): string[] {
+  return Object.entries(owners[kind]).flatMap(([id, owner]) => (owner === topicId ? [id] : []));
+}
+
+/** A chat's home Topic: the Topic owning it, else the one it chose. */
+export function homeTopicId(state: Pick<CanvasTopicsState, 'owners' | 'homes'>, chatId: string): string | null {
+  return state.owners.chats[chatId] ?? state.homes[chatId] ?? null;
+}
+
+/** A Topic's members: its chat items that have a chat id. */
+export function topicMemberChatIds(topic: Pick<CanvasTopic, 'items'>): string[] {
+  return topic.items.flatMap((item) => (item.kind === 'chat' && item.chatId ? [item.chatId] : []));
 }
 
 export function normalizeCanvasTopicsState(value: unknown): CanvasTopicsState {
@@ -200,7 +287,14 @@ export function normalizeCanvasTopicsState(value: unknown): CanvasTopicsState {
       if (key && normalized.length > 0) groupItems[key] = normalized;
     }
   }
-  return { topics, groupItems };
+  const topicIds = new Set(topics.map((topic) => topic.id));
+  const rawOwners = raw.owners && typeof raw.owners === 'object' ? (raw.owners as Record<string, unknown>) : {};
+  const owners: TopicOwners = {
+    chats: normalizeIdMap(rawOwners.chats, topicIds),
+    channels: normalizeIdMap(rawOwners.channels, topicIds),
+    workspaces: normalizeIdMap(rawOwners.workspaces, topicIds),
+  };
+  return { topics, groupItems, owners, homes: normalizeIdMap(raw.homes, topicIds) };
 }
 
 /** "Topic 3" for the third, skipping names already taken. */
@@ -233,7 +327,17 @@ export type CanvasTopicsChange =
   | { type: 'add-items'; container: CanvasItemContainer; items: CanvasTopicItem[] }
   | { type: 'remove-items'; container: CanvasItemContainer; keys: string[] }
   /** A drone or chat deleted from the Hub: no topic or group refers to it any more. */
-  | { type: 'forget'; droneIds?: string[]; chats?: Array<{ droneId: string; chatName: string; chatId?: string | null }> };
+  | { type: 'forget'; droneIds?: string[]; chats?: Array<{ droneId: string; chatName: string; chatId?: string | null }> }
+  /**
+   * The Hub's own changes, made by its Topic service and never accepted from a client as they are: a Topic's default
+   * channel and workspace ('' clears one), what it owns, chats' home Topics, the status document, trash.
+   */
+  | { type: 'set-defaults'; topicId: string; defaultChannelId?: string; defaultWorkspaceId?: string }
+  | { type: 'set-owner'; kind: TopicOwnedKind; id: string; topicId: string | null }
+  | { type: 'set-home'; chatId: string; topicId: string | null }
+  | { type: 'set-status-doc'; topicId: string; link: string }
+  | { type: 'trash'; topicId: string; at: string }
+  | { type: 'restore'; topicId: string };
 
 function updateContainer(
   state: CanvasTopicsState,
@@ -298,7 +402,79 @@ export function applyCanvasTopicsChange(state: CanvasTopicsState, change: Canvas
     }
     case 'delete': {
       if (!state.topics.some((topic) => topic.id === change.topicId)) return state;
-      return { ...state, topics: state.topics.filter((topic) => topic.id !== change.topicId) };
+      const keep = (map: Record<string, string>) =>
+        Object.fromEntries(Object.entries(map).filter(([, topicId]) => topicId !== change.topicId));
+      return {
+        ...state,
+        topics: state.topics.filter((topic) => topic.id !== change.topicId),
+        owners: { chats: keep(state.owners.chats), channels: keep(state.owners.channels), workspaces: keep(state.owners.workspaces) },
+        homes: keep(state.homes),
+      };
+    }
+    case 'set-defaults': {
+      requireTopic(change.topicId);
+      return {
+        ...state,
+        topics: state.topics.map((topic) => {
+          if (topic.id !== change.topicId) return topic;
+          let next: CanvasTopic = topic;
+          for (const field of ['defaultChannelId', 'defaultWorkspaceId'] as const) {
+            if (change[field] === undefined) continue;
+            const value = text(change[field]);
+            const { [field]: _previous, ...rest } = next;
+            next = value ? { ...rest, [field]: value } : rest;
+          }
+          return next;
+        }),
+      };
+    }
+    case 'set-owner': {
+      const id = text(change.id);
+      if (!id) return state;
+      if (change.topicId) requireTopic(change.topicId);
+      const current = state.owners[change.kind][id] ?? null;
+      if (current === (change.topicId || null)) return state;
+      const map = { ...state.owners[change.kind] };
+      if (change.topicId) map[id] = change.topicId;
+      else delete map[id];
+      return { ...state, owners: { ...state.owners, [change.kind]: map } };
+    }
+    case 'set-home': {
+      const chatId = text(change.chatId);
+      if (!chatId) return state;
+      if (change.topicId) requireTopic(change.topicId);
+      if ((state.homes[chatId] ?? null) === (change.topicId || null)) return state;
+      const homes = { ...state.homes };
+      if (change.topicId) homes[chatId] = change.topicId;
+      else delete homes[chatId];
+      return { ...state, homes };
+    }
+    case 'set-status-doc': {
+      requireTopic(change.topicId);
+      const link = text(change.link);
+      return {
+        ...state,
+        topics: state.topics.map((topic) => {
+          if (topic.id !== change.topicId) return topic;
+          const { statusDocLink: _previous, ...rest } = topic;
+          return link ? { ...rest, statusDocLink: link } : rest;
+        }),
+      };
+    }
+    case 'trash': {
+      requireTopic(change.topicId);
+      return { ...state, topics: state.topics.map((topic) => (topic.id === change.topicId ? { ...topic, trashedAt: change.at } : topic)) };
+    }
+    case 'restore': {
+      requireTopic(change.topicId);
+      return {
+        ...state,
+        topics: state.topics.map((topic) => {
+          if (topic.id !== change.topicId) return topic;
+          const { trashedAt: _trashed, ...rest } = topic;
+          return rest;
+        }),
+      };
     }
     case 'set-repo': {
       requireTopic(change.topicId);
@@ -355,7 +531,19 @@ export function applyCanvasTopicsChange(state: CanvasTopicsState, change: Canvas
         if (pruned !== items) changed = true;
         if (pruned.length > 0) groupItems[key] = pruned;
       }
-      return changed ? { topics, groupItems } : state;
+      // A deleted chat is owned by no Topic and has no home: named, or on a deleted drone.
+      const chatIds = new Set(chats.flatMap((chat) => (chat.chatId ? [chat.chatId] : [])));
+      for (const topic of state.topics) {
+        for (const item of topic.items) if (item.kind === 'chat' && item.chatId && forgotten(item)) chatIds.add(item.chatId);
+      }
+      const without = (map: Record<string, string>) => {
+        if (!Object.keys(map).some((id) => chatIds.has(id))) return map;
+        changed = true;
+        return Object.fromEntries(Object.entries(map).filter(([id]) => !chatIds.has(id)));
+      };
+      const owners = { ...state.owners, chats: without(state.owners.chats) };
+      const homes = without(state.homes);
+      return changed ? { topics, groupItems, owners, homes } : state;
     }
   }
 }

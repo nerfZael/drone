@@ -1,4 +1,4 @@
-export type SettingsTabId = 'notifications' | 'custom-events' | 'usage' | 'general' | 'next-actions' | 'asks' | 'companion' | 'workspaces' | 'change-requests' | 'channels' | 'recordings' | 'devices' | 'sync' | 'backups' | 'profiles' | 'trash' | 'archive' | 'shortcuts' | 'skills' | 'mcp' | 'agents' | 'components' | 'system';
+export type SettingsTabId = 'notifications' | 'custom-events' | 'usage' | 'general' | 'next-actions' | 'asks' | 'companion' | 'workspaces' | 'change-requests' | 'channels' | 'topics' | 'recordings' | 'devices' | 'sync' | 'backups' | 'profiles' | 'trash' | 'archive' | 'shortcuts' | 'skills' | 'mcp' | 'agents' | 'components' | 'system';
 
 export const SETTINGS_TABS: Array<{
   id: SettingsTabId;
@@ -49,6 +49,12 @@ export const SETTINGS_TABS: Array<{
     label: 'Channels',
     title: 'Channels',
     description: 'Choose whether agents in a channel can message each other directly.',
+  },
+  {
+    id: 'topics',
+    label: 'Topics',
+    title: 'Topics',
+    description: 'Turn topics on, and choose what access chats get to a topic’s workspaces when they join.',
   },
   {
     id: 'recordings',

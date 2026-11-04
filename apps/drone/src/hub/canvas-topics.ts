@@ -3,6 +3,7 @@ import {
   applyCanvasTopicsChange,
   normalizeCanvasTopicItems,
   normalizeCanvasTopicsState,
+  type CanvasTopicItem,
   type CanvasTopicsChange,
   type CanvasTopicsState,
 } from '@drone/hub-model';
@@ -11,6 +12,18 @@ import { hubChangeEvents } from './hub-change-events';
 
 const SETTING_KEY = 'canvas.topics';
 const MAX_TOPICS = 500;
+
+/** Who made a change: the user (any app, or the canvas) or an agent chat. */
+export type CanvasTopicsActor = { kind: 'user' } | { kind: 'chat'; chatId: string; droneId: string; chatName: string };
+
+/**
+ * The Topic service's part in every change: `validate` may refuse it before it is saved (throw), and `afterCommit` acts
+ * on what changed (channel membership, workspace access) once it is.
+ */
+export type CanvasTopicsHooks = {
+  validate?(input: { before: CanvasTopicsState; after: CanvasTopicsState; changes: readonly CanvasTopicsChange[]; actor: CanvasTopicsActor }): void;
+  afterCommit?(input: { before: CanvasTopicsState; after: CanvasTopicsState; changes: readonly CanvasTopicsChange[]; actor: CanvasTopicsActor }): void;
+};
 
 export type CanvasTopicsStorage = {
   read(): Promise<CanvasTopicsState>;
@@ -36,34 +49,68 @@ function badRequest(message: string, status = 400) {
  */
 export class CanvasTopics {
   private writes: Promise<unknown> = Promise.resolve();
+  private hooks: CanvasTopicsHooks = {};
 
   constructor(private readonly storage: CanvasTopicsStorage = settingsStorage) {}
+
+  setHooks(hooks: CanvasTopicsHooks): void {
+    this.hooks = hooks;
+  }
 
   state(): Promise<CanvasTopicsState> {
     return this.storage.read();
   }
 
-  /** Applies the changes in order, all or none, and returns the state after them. */
-  apply(changes: readonly unknown[]): Promise<CanvasTopicsState> {
+  /**
+   * Applies changes sent by a client, in order, all or none, and returns the state after them. Only the changes a
+   * client may make are accepted; items added are credited to the actor.
+   */
+  apply(changes: readonly unknown[], actor: CanvasTopicsActor = { kind: 'user' }): Promise<CanvasTopicsState> {
+    let parsed: CanvasTopicsChange[];
+    try {
+      parsed = changes.map((change) => withAddedBy(parseChange(change), actor));
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return this.applyChanges(parsed, actor);
+  }
+
+  /** The Topic service's own changes, any type, made as the given actor. */
+  applyInternal(changes: readonly CanvasTopicsChange[], actor: CanvasTopicsActor = { kind: 'user' }): Promise<CanvasTopicsState> {
+    return this.applyChanges(changes, actor);
+  }
+
+  private applyChanges(changes: readonly CanvasTopicsChange[], actor: CanvasTopicsActor): Promise<CanvasTopicsState> {
     const run = this.writes
       .catch(() => {})
       .then(async () => {
         const current = await this.storage.read();
         let next = current;
-        for (const change of changes) next = applyCanvasTopicsChange(next, parseChange(change));
+        for (const change of changes) next = applyCanvasTopicsChange(next, change);
         if (next.topics.length > MAX_TOPICS && next.topics.length > current.topics.length) {
           throw badRequest(`You can have at most ${MAX_TOPICS} topics.`);
         }
         if (next !== current) {
+          this.hooks.validate?.({ before: current, after: next, changes, actor });
           await this.storage.write(next);
           // Every open canvas, on any device, reads them again.
           hubChangeEvents.emitCanvasTopicsChange();
+          this.hooks.afterCommit?.({ before: current, after: next, changes, actor });
         }
         return next;
       });
     this.writes = run;
     return run;
   }
+}
+
+/** Items added by a client are credited to whoever sent them, unless already credited. */
+function withAddedBy(change: CanvasTopicsChange, actor: CanvasTopicsActor): CanvasTopicsChange {
+  const by = actor.kind === 'chat' ? actor.chatId : 'user';
+  const credit = (items: CanvasTopicItem[]) => items.map((item) => (item.addedBy ? item : { ...item, addedBy: by }));
+  if (change.type === 'add-items') return { ...change, items: credit(change.items) };
+  if (change.type === 'create' && change.items) return { ...change, items: credit(change.items) };
+  return change;
 }
 
 function parseChange(value: unknown): CanvasTopicsChange {

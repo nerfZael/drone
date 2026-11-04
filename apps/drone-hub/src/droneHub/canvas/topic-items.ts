@@ -21,6 +21,7 @@ const NODE_PREFIX = {
   workspace: 'ws:',
   file: 'file:',
   worktree: 'wt:',
+  'change-request': 'cr:',
 } as const;
 
 const enc = encodeURIComponent;
@@ -84,6 +85,8 @@ export function topicItemNodeId(item: CanvasTopicItem, droneById?: Record<string
       return `${NODE_PREFIX.file}${enc(item.browseId)}${SEP}${enc(item.path)}`;
     case 'worktree':
       return `${NODE_PREFIX.worktree}${enc(item.droneId)}${SEP}${enc(item.path)}`;
+    case 'change-request':
+      return `${NODE_PREFIX['change-request']}${enc(item.requestId)}`;
   }
 }
 
@@ -100,13 +103,17 @@ export function parseTopicItemNodeId(nodeIdRaw: string): CanvasTopicItem | null 
   for (const [kind, prefix] of Object.entries(NODE_PREFIX) as Array<[keyof typeof NODE_PREFIX, string]>) {
     if (!nodeId.startsWith(prefix)) continue;
     const body = nodeId.slice(prefix.length);
-    if (kind === 'workspace') {
+    if (kind === 'workspace' || kind === 'change-request') {
+      let id: string;
       try {
-        const browseId = decodeURIComponent(body);
-        return browseId ? { kind, browseId, name: browseId } : null;
+        id = decodeURIComponent(body);
       } catch {
         return null;
       }
+      if (!id) return null;
+      return kind === 'workspace'
+        ? { kind, browseId: id, name: id }
+        : { kind, requestId: id, droneId: '', number: null, title: '' };
     }
     const parts = decodeParts(body, 2);
     if (!parts) return null;
@@ -117,6 +124,12 @@ export function parseTopicItemNodeId(nodeIdRaw: string): CanvasTopicItem | null 
     return a && b ? { kind, droneId: a, path: b, branch: null } : null;
   }
   return null;
+}
+
+/** A change request's name on a card: its number and title. */
+export function changeRequestItemLabel(item: Extract<CanvasTopicItem, { kind: 'change-request' }>): string {
+  const number = item.number ? `#${item.number}` : 'Change request';
+  return item.title ? `${number} ${item.title}` : number;
 }
 
 export { canvasGroupKey, canvasTopicItemKey };

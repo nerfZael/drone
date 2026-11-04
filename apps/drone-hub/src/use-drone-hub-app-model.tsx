@@ -277,6 +277,7 @@ import {
   revealInExplorerRoot,
   setExplorerRootOpen,
   useExplorerRoots,
+  topicExplorerKey,
 } from './droneHub/workspaces/explorer-roots';
 import type { ExplorerRootsEditor } from './droneHub/files/ExplorerRootsColumn';
 import type { EditorWorkspaceInfo } from './droneHub/app/DroneEditorDock';
@@ -296,6 +297,10 @@ import type {
   GlobalDictationTargetResult,
 } from './droneHub/dictation/global-dictation-types';
 import type { GlobalDictationOverlayProps } from './droneHub/dictation/GlobalDictationOverlay';
+import type { TopicsContextValue } from './droneHub/topics/TopicsContext';
+import { closeTopicPage } from './droneHub/topics/topic-page-store';
+import { closeChannelSlot, useCurrentTopic, useCurrentTopicWorkspaceIds } from './droneHub/topics/topic-context-store';
+import { goToCanvasPlace } from './droneHub/canvas/canvas-history';
 
 const EMPTY_VISIBLE_TOOL_TABS: RightPanelTab[] = [];
 const NO_HIDDEN_SIDEBAR_GROUPS: string[] = [];
@@ -330,6 +335,7 @@ const OPTIMISTIC_DRONE_RENAME_TIMEOUT_MS = 15_000;
 const UNTITLED_CHAT_CLAIM_TTL_MS = 60_000;
 
 export type DroneHubAppModel = {
+  topicsContext: TopicsContextValue;
   quickActionDialogProps: import('./droneHub/app/QuickActionDialog').QuickActionDialogProps;
   sidebarProps: DroneSidebarProps;
   overlaysProps: DroneHubOverlaysProps;
@@ -1981,6 +1987,9 @@ export function useDroneHubAppModel(): DroneHubAppModel {
   );
   const selectDroneChat = React.useCallback(
     (droneIdRaw: string, chatNameRaw: string) => {
+      // A chat opens where the Topic page (or a channel opened in the chat's place) was.
+      closeTopicPage();
+      closeChannelSlot();
       selectDroneChatBase(droneIdRaw, chatNameRaw);
       setChatOpenRequestRevision((revision) => revision + 1);
     },
@@ -2103,20 +2112,27 @@ export function useDroneHubAppModel(): DroneHubAppModel {
   const currentDroneId = currentDrone?.id ?? '';
   // The selected drone's File Explorer shows the workspaces added to it as roots below its own files, whichever of its
   // chats is open. Their files open in the drone's editor, beside its own.
+  // In a Topic, the explorer's roots are the Topic's (starting with its workspaces), whichever drone of it is open.
+  // By id: the Topic object changes with every Topic edit, the explorer's owner does not.
+  const currentTopicId = useCurrentTopic()?.id ?? null;
+  const currentTopicWorkspaceIds = useCurrentTopicWorkspaceIds();
+  const explorerKey = currentTopicId ? topicExplorerKey(currentTopicId) : currentDroneId;
   const { roots: explorerRoots, ownOpen: explorerOwnOpen, workspaces: explorerWorkspaces } = useExplorerRoots({
     drone: currentDrone,
     droneById,
+    key: explorerKey,
+    seed: currentTopicWorkspaceIds,
   });
   const explorerRootsRef = React.useRef(explorerRoots);
   explorerRootsRef.current = explorerRoots;
   const showOwnDroneFiles = React.useCallback(() => {
-    if (currentDroneId) setExplorerRootOpen(currentDroneId, OWN_EXPLORER_ROOT, true);
-  }, [currentDroneId]);
+    if (explorerKey) setExplorerRootOpen(explorerKey, OWN_EXPLORER_ROOT, true);
+  }, [explorerKey]);
   /** Shows a file of another workspace under its root, when the explorer has one for it (by file route id). */
   const revealInRootOf = React.useCallback((routeId: string, path: string) => {
     const root = explorerRootsRef.current.find((item) => item.drone.id === routeId);
-    if (root && currentDroneId) revealInExplorerRoot(currentDroneId, root.workspace.id, path);
-  }, [currentDroneId]);
+    if (root && explorerKey) revealInExplorerRoot(explorerKey, root.workspace.id, path);
+  }, [explorerKey]);
   const editorWorkspaceOf = React.useCallback((routeId: string): EditorWorkspaceInfo | null => {
     const root = explorerRoots.find((item) => item.drone.id === routeId);
     if (root) return { name: root.workspace.name, homePath: droneHomePath(root.drone) };
@@ -3990,12 +4006,12 @@ export function useDroneHubAppModel(): DroneHubAppModel {
       pathNavigationVersion.current += 1;
       setPendingFileOpen(null);
       const name = String(target.name ?? '').trim() || target.path.split('/').filter(Boolean).pop() || target.path;
-      if (rootId) revealInExplorerRoot(currentDroneId, rootId, target.path);
+      if (rootId) revealInExplorerRoot(explorerKey, rootId, target.path);
       else revealInRootOf(target.droneId, target.path);
       openEditorFile({ path: target.path, name, line: target.line, column: target.column, droneId: target.droneId });
       focusEditorPane();
     },
-    [currentDroneId, focusEditorPane, openEditorFile, revealInRootOf],
+    [currentDroneId, explorerKey, focusEditorPane, openEditorFile, revealInRootOf],
   );
   const explorerRootsEditor = React.useMemo<ExplorerRootsEditor>(() => ({
     activeFile: openedEditorFile && !openedEditorFile.untitled ? { droneId: openedEditorFile.droneId, path: openedEditorFile.path } : null,
@@ -4118,12 +4134,12 @@ export function useDroneHubAppModel(): DroneHubAppModel {
         return;
       }
       setFsPathForDrone(targetDrone, droneHomePath(targetDrone));
-      setExplorerRootOpen(droneId, OWN_EXPLORER_ROOT, true);
+      setExplorerRootOpen(currentTopicId ? topicExplorerKey(currentTopicId) : droneId, OWN_EXPLORER_ROOT, true);
       showDroneWorkspace(droneId);
       openEditorLocation({ droneId, path, name });
       requestRightPanelTab('editor');
     },
-    [currentDroneId, openEditorLocation, openRootFileInEditor, openedEditorFileTabs, requestRightPanelTab, setFsPathForDrone, showDroneWorkspace],
+    [currentDroneId, currentTopicId, openEditorLocation, openRootFileInEditor, openedEditorFileTabs, requestRightPanelTab, setFsPathForDrone, showDroneWorkspace],
   );
   const openFileInPanelFromFilesPane = React.useCallback(
     (next: {
@@ -4297,9 +4313,9 @@ export function useDroneHubAppModel(): DroneHubAppModel {
             }
             return;
           }
-          if (!explorerRootsRef.current.some((item) => item.workspace.id === workspace.id)) addExplorerRoot(drone.id, workspace);
+          if (!explorerRootsRef.current.some((item) => item.workspace.id === workspace.id)) addExplorerRoot(explorerKey, workspace);
           if (root) {
-            setExplorerRootOpen(drone.id, workspace.id, true);
+            setExplorerRootOpen(explorerKey, workspace.id, true);
             requestRightPanelTab('editor');
             return;
           }
@@ -4310,7 +4326,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
             requestJson(`/api/drones/${encodeURIComponent(routeId)}/fs/list?path=${encodeURIComponent(parent)}`),
           ).catch(() => false);
           if (directory) {
-            revealInExplorerRoot(drone.id, workspace.id, path, 'directory');
+            revealInExplorerRoot(explorerKey, workspace.id, path, 'directory');
             requestRightPanelTab('editor');
             return;
           }
@@ -4322,7 +4338,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     };
     window.addEventListener(OPEN_WORKSPACE_LINK_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_WORKSPACE_LINK_EVENT, onOpen);
-  }, [currentDrone, openFileInFilesPane, openRootFileInEditor, requestRightPanelTab, showOwnDroneFiles, showShortcutToast]);
+  }, [currentDrone, explorerKey, openFileInFilesPane, openRootFileInEditor, requestRightPanelTab, showOwnDroneFiles, showShortcutToast]);
   const resolveDroneRepoFilePath = React.useCallback(
     (drone: DroneSummary | null, repoRelativePathRaw: string, repoRoot?: string): string | null => {
       const relativePath = String(repoRelativePathRaw ?? '')
@@ -6285,7 +6301,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
             if (!containerPath) return;
             const slash = containerPath.lastIndexOf('/');
             setFsPathForDrone(drone, slash > 0 ? containerPath.slice(0, slash) : '/');
-            setExplorerRootOpen(drone.id, OWN_EXPLORER_ROOT, true);
+            setExplorerRootOpen(currentTopicId ? topicExplorerKey(currentTopicId) : drone.id, OWN_EXPLORER_ROOT, true);
             showDroneWorkspace(drone.id);
             requestRightPanelTab('editor');
           }}
@@ -6314,15 +6330,15 @@ export function useDroneHubAppModel(): DroneHubAppModel {
               roots={{
                 shownIds: new Set(explorerRoots.map((root) => root.workspace.id)),
                 onPick: (workspace) => {
-                  if (!workspace) setExplorerRootOpen(drone.id, OWN_EXPLORER_ROOT, true);
-                  else if (explorerRoots.some((root) => root.workspace.id === workspace.id)) setExplorerRootOpen(drone.id, workspace.id, true);
-                  else addExplorerRoot(drone.id, workspace);
+                  if (!workspace) setExplorerRootOpen(explorerKey, OWN_EXPLORER_ROOT, true);
+                  else if (explorerRoots.some((root) => root.workspace.id === workspace.id)) setExplorerRootOpen(explorerKey, workspace.id, true);
+                  else addExplorerRoot(explorerKey, workspace);
                 },
               }}
             />
           ) : undefined}
           explorerRoots={isSelectedDrone ? {
-            droneId: drone.id,
+            droneId: explorerKey,
             ownName: uiDroneName(drone.name),
             ownOpen: explorerOwnOpen,
             roots: explorerRoots,
@@ -6333,6 +6349,8 @@ export function useDroneHubAppModel(): DroneHubAppModel {
       );
     },
     [
+      explorerKey,
+      currentTopicId,
       explorerRoots,
       explorerOwnOpen,
       explorerRootsEditor,
@@ -6513,6 +6531,25 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     for (const id of operationIds) next[id] ??= 'delete';
     return next;
   }, [droneDeleteOperationModeById, droneOperations]);
+
+  const topicsContext = React.useMemo<TopicsContextValue>(() => ({
+    drones,
+    droneById: Object.fromEntries(drones.map((drone) => [drone.id, drone])),
+    openChat: selectDroneChat,
+    openCanvas: (droneId: string, chatName: string, topicId: string) => {
+      selectDroneChat(droneId, chatName);
+      goToCanvasPlace({ scope: 'topic', topicId, groupKeys: [] });
+      // The drone's workspace takes the request once it shows.
+      window.setTimeout(() => requestRightPanelTab('canvas'), 0);
+    },
+    busyChatNodeIds: busyChatNodeIdSet,
+    unreadByChatNodeId: unreadAgentMessageByChatNodeId,
+    selectedChat: selectedDrone ? { droneId: String(selectedDrone), chatName: String(selectedChat ?? '').trim() || 'default' } : null,
+    agentEntries: spawnAgentMenuEntries,
+    resolveAgentKey: resolveAgentKeyToConfig,
+    spawnAgentKey: String(spawnAgentKey ?? '').trim() || 'builtin:cursor',
+    spawnModel: String(spawnModel ?? '').trim(),
+  }), [busyChatNodeIdSet, drones, requestRightPanelTab, resolveAgentKeyToConfig, selectDroneChat, selectedChat, selectedDrone, spawnAgentKey, spawnAgentMenuEntries, spawnModel, unreadAgentMessageByChatNodeId]);
 
   const sidebarProps: DroneSidebarProps = useDroneHubSidebarProps({
     dronesError,
@@ -6873,6 +6910,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
   });
 
   return {
+    topicsContext,
     quickActionDialogProps,
     sidebarProps,
     overlaysProps,

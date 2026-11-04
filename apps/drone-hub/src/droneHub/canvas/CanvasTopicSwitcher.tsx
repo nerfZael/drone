@@ -105,7 +105,9 @@ export function CanvasTopicSwitcher({ defaultRepoPath, onOpened, droneNameById, 
   /** Adds a search result to the open topic (or the group entered from it). */
   onAddItem?: (item: CanvasTopicItem) => void;
 }) {
-  const topics = useCanvasTopicsStore((s) => s.topics);
+  const allTopics = useCanvasTopicsStore((s) => s.topics);
+  // Topics in trash are not offered; they come back from Settings → Topics.
+  const topics = React.useMemo(() => allTopics.filter((topic) => !topic.trashedAt), [allTopics]);
   const { activeTopicId, scope } = useDroneCanvasStore(
     useShallow((s) => ({ activeTopicId: s.activeTopicId, scope: s.scope })),
   );

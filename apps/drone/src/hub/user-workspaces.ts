@@ -17,6 +17,11 @@ export type StoredUserWorkspace = {
   id: string;
   name: string;
   createdAt: string;
+  /**
+   * Set while the workspace is in trash with its Topic: where its folder is meanwhile. A trashed workspace is offered
+   * nowhere; restoring moves the folder back.
+   */
+  trashedPath?: string;
 } & ({ kind: 'created'; folder: string } | { kind: 'linked'; path: string });
 
 export type UserWorkspace = StoredUserWorkspace & {
@@ -68,6 +73,11 @@ function parseStored(value: unknown): Stored {
   const former = Array.isArray(raw.formerCompanionHomes)
     ? raw.formerCompanionHomes.filter((item): item is string => typeof item === 'string' && path.isAbsolute(item))
     : [];
+  for (const workspace of workspaces) {
+    if (workspace.trashedPath !== undefined && !(typeof workspace.trashedPath === 'string' && path.isAbsolute(workspace.trashedPath))) {
+      delete workspace.trashedPath;
+    }
+  }
   return { directory, workspaces, ...(raw.prepared === true ? { prepared: true as const } : {}), ...(former.length ? { formerCompanionHomes: former } : {}) };
 }
 
@@ -164,6 +174,8 @@ async function exists(target: string): Promise<boolean> {
 }
 
 async function moveFolder(from: string, to: string): Promise<void> {
+  // A Topic's workspaces sit in folders of their own inside the directory.
+  await fs.mkdir(path.dirname(to), { recursive: true });
   try {
     await fs.rename(from, to);
   } catch (error: any) {
@@ -268,7 +280,7 @@ export class UserWorkspaces {
 
   private async resolve(stored: Stored): Promise<UserWorkspace[]> {
     return await Promise.all(
-      stored.workspaces.map(async (workspace) => {
+      stored.workspaces.filter((workspace) => !workspace.trashedPath).map(async (workspace) => {
         const root = this.rootOf(stored, workspace);
         return { ...workspace, root, missing: !(await isDirectory(root)) };
       }),
@@ -309,10 +321,19 @@ export class UserWorkspaces {
   }
 
   create(nameRaw: unknown): Promise<UserWorkspace> {
+    return this.createIn(nameRaw, null);
+  }
+
+  /**
+   * A created workspace in a folder of the workspaces directory (`parentFolders`, e.g. ['topics', 'Timeline Editor'] for
+   * a Topic's workspaces), or at its top with null. The folder is made if it is not there.
+   */
+  createIn(nameRaw: unknown, parentFolders: string[] | null): Promise<UserWorkspace> {
     return this.change(async (stored) => {
       const name = cleanName(nameRaw);
       if (stored.workspaces.length >= MAX_WORKSPACES) throw badRequest(`You can have at most ${MAX_WORKSPACES} workspaces.`);
-      const folder = folderNameFor(name);
+      const parents = (parentFolders ?? []).map((part) => folderNameFor(part));
+      const folder = [...parents, folderNameFor(name)].join('/');
       if (folder.toLowerCase() === COMPANION_HOME_FOLDER)
         throw badRequest(`“${folder}” is the folder of Companion home. Choose another name.`, 409);
       const directory = this.directoryOf(stored);
@@ -354,6 +375,51 @@ export class UserWorkspaces {
         createdAt: new Date().toISOString(),
       };
       return { stored: { ...stored, workspaces: [...stored.workspaces, workspace] }, result: { ...workspace, root, missing: false } };
+    });
+  }
+
+  /** Moves a workspace's folder into `trashDirectory` (a Topic going to trash); it is offered nowhere until restored. */
+  trash(id: string, trashDirectory: string): Promise<{ trashedPath: string }> {
+    return this.change(async (stored) => {
+      const workspace = stored.workspaces.find((item) => item.id === id);
+      if (!workspace) throw badRequest('That workspace no longer exists.', 404);
+      if (workspace.trashedPath) return { result: { trashedPath: workspace.trashedPath } };
+      const root = this.rootOf(stored, workspace);
+      const trashedPath = path.join(trashDirectory, id);
+      if (await exists(trashedPath)) throw badRequest(`${trashedPath} is in the way.`, 409);
+      if (await isDirectory(root)) await moveFolder(root, trashedPath);
+      else await fs.mkdir(trashedPath, { recursive: true });
+      return {
+        stored: { ...stored, workspaces: stored.workspaces.map((item) => (item.id === id ? { ...item, trashedPath } : item)) },
+        result: { trashedPath },
+      };
+    });
+  }
+
+  /** Brings a trashed workspace's folder back to where it was. */
+  restore(id: string): Promise<void> {
+    return this.change(async (stored) => {
+      const workspace = stored.workspaces.find((item) => item.id === id);
+      if (!workspace) throw badRequest('That workspace no longer exists.', 404);
+      if (!workspace.trashedPath) return { result: undefined };
+      const root = this.rootOf(stored, workspace);
+      if (await exists(root)) throw badRequest(`${root} exists again; move it away to restore the workspace.`, 409);
+      if (await isDirectory(workspace.trashedPath)) await moveFolder(workspace.trashedPath, root);
+      else await fs.mkdir(root, { recursive: true });
+      const { trashedPath: _gone, ...rest } = workspace;
+      return { stored: { ...stored, workspaces: stored.workspaces.map((item) => (item.id === id ? rest as StoredUserWorkspace : item)) }, result: undefined };
+    });
+  }
+
+  /** Forgets a trashed workspace for good; answers where its folder is, for the caller to keep or remove. */
+  purge(id: string): Promise<{ trashedPath: string | null }> {
+    return this.change(async (stored) => {
+      const workspace = stored.workspaces.find((item) => item.id === id);
+      if (!workspace) return { result: { trashedPath: null } };
+      return {
+        stored: { ...stored, workspaces: stored.workspaces.filter((item) => item.id !== id) },
+        result: { trashedPath: workspace.trashedPath ?? null },
+      };
     });
   }
 

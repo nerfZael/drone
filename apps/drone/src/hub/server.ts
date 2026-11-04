@@ -355,6 +355,8 @@ import { registerUserWorkspaceRoutes } from './routes/user-workspace-routes';
 import { registerCanvasTopicRoutes } from './routes/canvas-topic-routes';
 import { canvasTopics } from './canvas-topics';
 import { userWorkspaces } from './user-workspaces';
+import { setUpTopics } from './topics/topic-setup';
+import { appendBranchHistory, chatBranches } from './topics/topic-branches';
 import { chatHomes } from './chat-homes';
 import { registerFolderWorkspace, resolveFolderWorkspace } from './folder-workspaces';
 import { createCompanionWebSocketServer } from './companion/companion-websocket-server';
@@ -5892,7 +5894,10 @@ async function startDroneHubApiServerWithLifecycle(
   registerEntityRoutes(apiRouter, { createWorkspaceService: store => new CompanionWorkspaceService(assistantService, deviceMesh, store) });
   // Workspaces the user adds (Settings → Workspaces), and every local workspace the explorer can switch to.
   registerUserWorkspaceRoutes(apiRouter, { workspaces: userWorkspaces(), inventory: () => assistantService.workspaceInventory() });
-  registerCanvasTopicRoutes(apiRouter, { topics: canvasTopics() });
+  registerCanvasTopicRoutes(apiRouter, {
+    topics: canvasTopics(),
+    resolveChat: (chatId) => resourceSubscriptionRepository?.resolveChatResource(chatId) ?? null,
+  });
   // Agent chats choose their workspaces with the same service; the selection lives on the chat entry.
   registerChatWorkspaceRoutes(apiRouter, agentChatWorkspaces);
   // A chat's home goes with the chat: swept after chats are removed, and every few minutes for removals made elsewhere.
@@ -5935,7 +5940,9 @@ async function startDroneHubApiServerWithLifecycle(
         ...chat,
         update: (current: any) => {
           const { currentWorktree: _previous, ...rest } = current ?? {};
-          return worktree ? { ...rest, currentWorktree: worktree } : rest;
+          if (!worktree) return rest;
+          // Branches a chat worked in stay on its Topics after it moves on (topics/topic-views.ts).
+          return { ...rest, currentWorktree: worktree, branchHistory: appendBranchHistory(current?.branchHistory, worktree) };
         },
       });
       await projectCanonicalChatToRegistry(chat.droneId, chat.chatName);
@@ -6381,6 +6388,45 @@ async function startDroneHubApiServerWithLifecycle(
     channelService,
     (chatId) => resourceSubscriptionRepository?.resolveChatResource(chatId) ?? null,
   );
+  setUpTopics({
+    router: apiRouter,
+    channels: channelService,
+    workspaces: agentChatWorkspaces,
+    resolveChats: (chatIds) => resourceSubscriptionRepository?.resolveChatResources(chatIds) ?? new Map(),
+    changeRequests: () => changeRequestService?.listRecords() ?? [],
+    readStoredAccess: (chat) => readChatMetadataFromStore(chat).chat?.workspaceAccess,
+    chatIdOf: (droneId, chatName) => {
+      const model: any = readCanonicalChatActivityModel(droneId, chatName);
+      const id = model?.drones?.[droneId]?.chats?.[chatName]?.id;
+      return typeof id === 'string' && id.trim() ? id.trim() : null;
+    },
+    memberBranches: async (chatIds) => {
+      const locations = resourceSubscriptionRepository?.resolveChatResources(chatIds) ?? new Map();
+      const out: Array<{ repoRoot: string; branch: string; path: string; chatId: string; droneId: string; current: boolean }> = [];
+      for (const location of locations.values()) {
+        const model: any = readCanonicalChatActivityModel(location.droneId, location.chatName);
+        const drone = model?.drones?.[location.droneId];
+        const repoRoot = String(drone?.repoPath ?? drone?.repo?.path ?? '').trim();
+        if (!repoRoot) continue;
+        out.push(...chatBranches(drone?.chats?.[location.chatName]).map((entry) => ({ ...entry, repoRoot, chatId: location.chatId, droneId: location.droneId })));
+      }
+      return out;
+    },
+    chats: {
+      trash: async (chat) => {
+        const registry: any = await loadRegistry();
+        const droneEntry = registry?.drones?.[chat.droneId];
+        if (!droneEntry) return;
+        await stopSingleDroneChatActivity({ droneId: chat.droneId, chatName: chat.chatName, droneEntry }).catch(() => undefined);
+        const { trashRetention } = await resolveEffectiveDeleteActionSettings();
+        await trashChatById({ droneId: chat.droneId, chatName: chat.chatName, trashRetention });
+      },
+      restore: async (chat) => {
+        await restoreTrashedChatById({ droneId: chat.droneId, trashedChatName: chat.chatName });
+      },
+    },
+    log: hubLog,
+  });
   // An agent that answers the user's direct message in its chat gets that answer copied over.
   if (channelService && channelRepository) {
     // The idle state can settle after the last chat write, so an unfinished check retries a few times.

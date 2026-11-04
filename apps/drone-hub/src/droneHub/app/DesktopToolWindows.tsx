@@ -87,7 +87,7 @@ function DesktopToolWindowView({ window: item, props }: { window: DesktopToolWin
         <DesktopToolWindowBar label={label} drone={null} pinned={false} onTogglePin={null} />
         <div className="relative min-h-0 flex-1" data-desktop-tool-content={item.tab}>
           <React.Suspense fallback={<UiPaneState kind="loading" title={`Loading ${label.toLowerCase()}…`} />}>
-            <ChannelsDock droneById={droneById} onOpenChat={(droneId, chatName) => dispatchAssistantOpenDroneChat(droneId, chatName)} />
+            <ChannelsDock droneById={droneById} onOpenChat={(droneId, chatName) => dispatchAssistantOpenDroneChat(droneId, chatName)} followCurrentTopic />
           </React.Suspense>
         </div>
       </DesktopChatWindow>

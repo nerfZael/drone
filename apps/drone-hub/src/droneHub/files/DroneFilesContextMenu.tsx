@@ -31,6 +31,8 @@ type DroneFilesContextMenuProps = {
   onToggleDictation?: () => void;
   /** Copies a workspace link to the entry, for documents and chats. */
   onCopyLink?: () => void;
+  /** Puts the entry on a Topic; absent while Topics are off. */
+  onAddToTopic?: () => void;
   onRefresh: () => void;
   onGoToPath: () => void;
   onActionInputChange: (next: string) => void;
@@ -78,6 +80,7 @@ export function DroneFilesContextMenu({
   dictation,
   onToggleDictation,
   onCopyLink,
+  onAddToTopic,
   onRefresh,
   onGoToPath,
   onActionInputChange,
@@ -192,6 +195,11 @@ export function DroneFilesContextMenu({
               {onCopyLink ? (
                 <button type="button" role="menuitem" onClick={onCopyLink} className={itemClassName}>
                   Copy Link
+                </button>
+              ) : null}
+              {onAddToTopic ? (
+                <button type="button" role="menuitem" onClick={onAddToTopic} className={itemClassName}>
+                  Add to Topic…
                 </button>
               ) : null}
               {!readOnly ? (

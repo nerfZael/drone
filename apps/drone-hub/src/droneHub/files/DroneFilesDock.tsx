@@ -1,4 +1,6 @@
 import { readDirectoryWithRetry } from './read-directory-with-retry';
+import { useTopicSettingsStore } from '../topics/topics-api';
+import { chooseTopicFor } from '../topics/TopicChooser';
 import { workspaceLinkForPath } from '../workspaces/workspace-links';
 import { copyText } from '../app/clipboard';
 import { desktopWorkspaceCommitted, beginDesktopWorkspaceLoad, desktopWorkspaceLoads } from './workspace-load-telemetry';
@@ -285,6 +287,7 @@ export function DroneFilesDock({
   }, [actionLoading, actionStatus]);
   const [actionError, setActionError] = React.useState<string | null>(null);
   const [contextMenu, setContextMenu] = React.useState<DroneFilesContextMenuState | null>(null);
+  const topicsEnabled = useTopicSettingsStore((state) => state.settings.enabled);
 
   React.useEffect(() => {
     for (const dirPath of Object.keys(childRequestSeqRef.current)) {
@@ -1578,6 +1581,15 @@ export function DroneFilesDock({
             setContextMenu(null);
             if (entry) void copyEntryLink(entry);
           }}
+          onAddToTopic={topicsEnabled && contextMenu.entry && contextMenu.entry.kind !== 'other' ? () => {
+            const entry = contextMenu.entry!;
+            setContextMenu(null);
+            chooseTopicFor({
+              kind: 'items',
+              items: [{ kind: 'file', browseId: droneId, path: entry.path, directory: entry.kind === 'directory' }],
+              label: entry.name,
+            });
+          } : undefined}
           onDownload={() => {
             if (contextMenu.entry) downloadEntry(contextMenu.entry);
             setContextMenu(null);

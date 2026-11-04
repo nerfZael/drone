@@ -112,6 +112,7 @@ import {
   setTopicRepoPath,
   topicItemNodeId,
   forgetInTopics,
+  changeRequestItemLabel,
   type CanvasGroupRef,
 } from './topic-items';
 import { buildTopicBoard, planTopicBoardRemoval, topicItemsFromDrag } from './topic-board';
@@ -210,6 +211,7 @@ import { CanvasEdgePanControls, CanvasEdgePanOverlay } from './CanvasEdgePan';
 import { DOUBLE_MIDDLE_CLICK_MS, isEdgePanLockedEvent, useCanvasEdgePanLock } from './use-canvas-edge-pan-lock';
 import { currentChatName } from '../app/chat-identity';
 import { closeCanvasChatPanel, leaveCanvasFullView, showCanvasChatPanel, toggleCanvasFullView, useCanvasFullViewStore } from './canvas-full-view';
+import { requestOpenChangeRequest } from '../changeRequests/change-request-navigation';
 
 const DROP_STACK_SPACING_Y_PX = 48;
 
@@ -331,6 +333,8 @@ function parseTopicItemLabel(item: CanvasTopicItem): string {
       return item.path.split('/').filter(Boolean).pop() || item.path;
     case 'worktree':
       return item.branch || item.path.split('/').filter(Boolean).pop() || item.path;
+    case 'change-request':
+      return changeRequestItemLabel(item);
     default:
       return '';
   }
@@ -3202,6 +3206,14 @@ export function DroneCanvasDock({
           onActivateChat?.(item.droneId, chatName);
         }
         showWorktreeInChanges(item);
+      } else if (item.kind === 'change-request') {
+        if (!item.droneId || !item.number) throw new Error('This change request can no longer be opened from here.');
+        // The change request view is in its drone's dock: open the drone first.
+        if (boardDrone?.id !== item.droneId) {
+          const chatName = Object.keys(droneById[item.droneId]?.chatIds ?? {})[0] ?? 'default';
+          onActivateChat?.(item.droneId, chatName);
+        }
+        requestOpenChangeRequest({ droneId: item.droneId, requestNumber: item.number });
       }
     } catch (error: any) {
       setMessageError(error?.message ?? String(error));
@@ -4096,6 +4108,8 @@ export function DroneCanvasDock({
         return '';
       case 'worktree':
         return String(effectiveDroneNameById[item.droneId] ?? '').trim() || item.droneId;
+      case 'change-request':
+        return String(effectiveDroneNameById[item.droneId] ?? '').trim();
     }
   };
   const cardById: Record<string, React.ReactElement> = {};

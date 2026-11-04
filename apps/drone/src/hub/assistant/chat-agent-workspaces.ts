@@ -183,6 +183,58 @@ export class AgentChatWorkspaces {
     }
   }
 
+  /**
+   * Changes the chat's access to one workspace on this device by what `decide` makes of its current access (null: not
+   * selected): the new permissions, or null to take the workspace off the chat. Used by Topics, which keep the rest of a
+   * chat's selection as it is. Answers the access before and after.
+   */
+  async reconcileAccess(
+    chat: AgentChat,
+    targetId: string,
+    decide: (current: { read: boolean; write: boolean; execute: boolean } | null) =>
+      { read: boolean; write: boolean; execute: boolean } | null,
+  ): Promise<{ before: { read: boolean; write: boolean; execute: boolean } | null; after: { read: boolean; write: boolean; execute: boolean } | null }> {
+    if (await this.store.native?.(chat)) throw new Error(`"${chat.chatName}" is a native chat; its workspaces are chosen in its Workspaces picker.`);
+    const permissions = (target: ChatWorkspaceTarget | undefined) =>
+      target ? { read: target.read, write: target.write, execute: target.execute } : null;
+    for (let attempt = 1; ; attempt += 1) {
+      const current = await this.catalog(chat);
+      const existing = current.access.targets.find((target) => target.id === targetId);
+      const before = permissions(existing);
+      const after = decide(before);
+      const same = (before === null && after === null) ||
+        (before !== null && after !== null && PERMISSIONS.every((permission) => before[permission] === after[permission]));
+      if (same) return { before, after: before };
+      let targets: ChatWorkspaceTarget[];
+      if (!after) {
+        targets = current.access.targets.filter((target) => target.id !== targetId);
+      } else {
+        const option = existing ?? current.workspaces.find((item) => item.id === targetId);
+        if (!option) throw new Error(`The workspace ${targetId} is not on this device.`);
+        // A selected workspace always allows Read (the picker's rule).
+        const next: ChatWorkspaceTarget = { ...identity(option), read: true, write: after.write, execute: after.execute };
+        targets = existing
+          ? current.access.targets.map((target) => (target.id === targetId ? next : target))
+          : [...current.access.targets, next];
+      }
+      const defaultTargetId = targets.some((target) => target.id === current.access.defaultTargetId)
+        ? current.access.defaultTargetId
+        : (targets[0]?.id ?? null);
+      try {
+        await this.save(chat, { targets, defaultTargetId }, current.revision);
+        return { before, after: after ? { read: true, write: after.write, execute: after.execute } : null };
+      } catch (error: any) {
+        if (attempt >= GRANT_ATTEMPTS || !/changed elsewhere/.test(String(error?.message))) throw error;
+      }
+    }
+  }
+
+  /** The chat's access to each workspace it has, by workspace id. */
+  async accessById(chat: AgentChat): Promise<Map<string, { read: boolean; write: boolean; execute: boolean }>> {
+    const current = await this.catalog(chat);
+    return new Map(current.access.targets.map((target) => [target.id, { read: target.read, write: target.write, execute: target.execute }]));
+  }
+
   /** Runs one blip workspace tool over the chat's current selection. */
   async run(
     chat: AgentChat,

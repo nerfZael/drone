@@ -10,6 +10,13 @@ import type { GroupMultiChatWorkspace as GroupMultiChatWorkspaceComponent } from
 import { SelectedDroneWorkspace, type SelectedDroneWorkspace as SelectedDroneWorkspaceComponent } from './SelectedDroneWorkspace';
 import type { SetupWelcomeView as SetupWelcomeViewComponent } from './SetupWelcomeView';
 import type { AppView } from './app-types';
+import { useTopicPageStore } from '../topics/topic-page-store';
+import { useTopicsEnabled } from '../topics/topics-api';
+
+const TopicPage = React.lazy(async () => {
+  const module = await import('../topics/TopicPage');
+  return { default: module.TopicPage };
+});
 
 const SetupWelcomeView = React.lazy(async () => {
   const module = await import('./SetupWelcomeView');
@@ -80,11 +87,16 @@ export function DroneHubWorkspaceContent({
     activeDroneId: null,
     previewVisible: false,
   });
+  const topicPageId = useTopicPageStore((state) => state.topicId);
+  const topicsEnabled = useTopicsEnabled();
+  const topicPageShown = Boolean(topicPageId && topicsEnabled && appView !== 'settings' && !setupWelcomeProps);
   const workspaceContent =
     setupWelcomeProps && appView !== 'settings' ? (
       <SetupWelcomeView {...setupWelcomeProps} />
     ) : appView === 'settings' ? (
       <SettingsView {...settingsViewProps} />
+    ) : topicPageShown ? (
+      <TopicPage topicId={topicPageId!} />
     ) : draftChatWorkspaceProps ? (
       <DraftChatWorkspace {...draftChatWorkspaceProps} />
     ) : groupMultiChatWorkspaceProps ? (
@@ -111,7 +123,7 @@ export function DroneHubWorkspaceContent({
         <EntityWindow />
         <DetachedChatWindows {...detachedChatWindowsProps}
           currentDroneId={selectedDroneWorkspaceProps?.currentDrone.id ?? null}
-          visible={appView === 'workspace' && !setupWelcomeProps && !draftChatWorkspaceProps && !groupMultiChatWorkspaceProps && Boolean(selectedDroneWorkspaceProps)} />
+          visible={appView === 'workspace' && !topicPageShown && !setupWelcomeProps && !draftChatWorkspaceProps && !groupMultiChatWorkspaceProps && Boolean(selectedDroneWorkspaceProps)} />
         <div className="absolute inset-0 z-20 pointer-events-none overflow-hidden">
           <div
             className={`absolute overflow-hidden ${previewHostState.previewVisible ? 'pointer-events-auto' : 'pointer-events-none'}`}
