@@ -38,6 +38,7 @@ import { topicsApi, useTopicsEnabled } from '../topics/topics-api';
 import { chooseTopicFor } from '../topics/TopicChooser';
 import { TopicChannelNewAgent } from '../topics/TopicChannelNewAgent';
 import { openTopicPage } from '../topics/topic-page-store';
+import { useCurrentTopic } from '../topics/topic-context-store';
 
 type Props = {
   droneById: Readonly<Record<string, DroneSummary>>;
@@ -47,7 +48,11 @@ type Props = {
    * Topic's.
    */
   topicFilter?: { topicId: string; channelIds: ReadonlySet<string>; createChannel: (name: string) => Promise<{ id: string }> } | null;
+  /** A Channels window: while the workspace is in a Topic, it shows that Topic's channels, with a switch to all. */
+  followCurrentTopic?: boolean;
 };
+
+type TopicScope = { topicName: string; topicOnly: boolean; setTopicOnly: (topicOnly: boolean) => void };
 
 /** Rooms grouped under the Topics owning them, then the rest; one group with every room when no Topic owns any. */
 function groupRoomsByTopic(
@@ -195,8 +200,11 @@ function ChannelList({
   droneById,
   onMessageChat,
   topicOnly = false,
+  scope = null,
   onError,
 }: {
+  /** The current Topic's switch between its channels and all of them. */
+  scope?: TopicScope | null;
   /** One Topic's channels only: no direct messages and no grouping. */
   topicOnly?: boolean;
   onError?: (message: string) => void;
@@ -236,7 +244,30 @@ function ChannelList({
   return (
     <nav aria-label="Channels" className="flex min-h-0 w-full flex-col">
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] pl-3.5 pr-2">
-        <span className="text-13 font-[var(--weight-semibold)] text-[var(--fg-strong)]">Channels</span>
+        {scope ? (
+          <div className="flex min-w-0 items-center gap-0.5 rounded-[var(--radius-medium)] bg-[var(--surface-softest)] p-0.5 text-12" role="group" aria-label="Which channels">
+            <button
+              type="button"
+              onClick={() => scope.setTopicOnly(true)}
+              aria-pressed={scope.topicOnly}
+              title={`The channels of ${scope.topicName}`}
+              className={`min-w-0 truncate rounded-[calc(var(--radius-medium)-2px)] px-2 py-0.5 ${scope.topicOnly ? 'bg-[var(--selected)] text-[var(--fg)]' : 'text-[var(--muted)] hover:text-[var(--fg-secondary)]'}`}
+            >
+              {scope.topicName}
+            </button>
+            <button
+              type="button"
+              onClick={() => scope.setTopicOnly(false)}
+              aria-pressed={!scope.topicOnly}
+              title="Every channel"
+              className={`shrink-0 rounded-[calc(var(--radius-medium)-2px)] px-2 py-0.5 ${!scope.topicOnly ? 'bg-[var(--selected)] text-[var(--fg)]' : 'text-[var(--muted)] hover:text-[var(--fg-secondary)]'}`}
+            >
+              All
+            </button>
+          </div>
+        ) : (
+          <span className="text-13 font-[var(--weight-semibold)] text-[var(--fg-strong)]">Channels</span>
+        )}
         <button
           type="button"
           onClick={onStartCreate}
@@ -704,7 +735,7 @@ function ChannelHeader({
   membersOpen: boolean;
   onToggleMembers: () => void;
   listToggle: React.ReactNode;
-  onRename: () => void;
+  onRename?: () => void;
 }) {
   const sharedDrone = sharedDroneName(members, messages);
   const droneCount = new Set(members.map((member) => member.droneId)).size;
@@ -719,7 +750,7 @@ function ChannelHeader({
         type="button"
         className="flex min-w-0 shrink-0 items-center gap-1.5 rounded-[var(--radius-medium)] py-1 pl-1.5 pr-2 text-left hover:bg-[var(--hover)]"
         onDoubleClick={onRename}
-        title="Double-click to rename"
+        title={onRename ? 'Double-click to rename' : `#${channel.name}`}
       >
         <IconHash className="h-[18px] w-[18px] shrink-0 text-[var(--muted)]" />
         <span className="min-w-0 truncate text-14 font-[var(--weight-semibold)] text-[var(--fg-strong)]">{channel.name}</span>
@@ -791,7 +822,7 @@ function ChannelView({
   onToggleMembers: () => void;
   onCloseMembers: () => void;
   listToggle: React.ReactNode;
-  onRename: () => void;
+  onRename?: () => void;
 }) {
   const rootRef = React.useRef<HTMLDivElement>(null);
   const refresh = useRefreshChannels();
@@ -1072,7 +1103,74 @@ function ChannelView({
  */
 const NO_MEMBERS: never[] = [];
 
-export function ChannelsDock({ droneById, onOpenChat, topicFilter = null }: Props) {
+/**
+ * One channel where a chat shows (a Topic's channel opened from the sidebar), with the chat's reading width. Closing
+ * it shows the chat again.
+ */
+export function ChannelSlotPane({ channelId, droneById, onOpenChat, onClose }: {
+  channelId: string;
+  droneById: Props['droneById'];
+  onOpenChat: Props['onOpenChat'];
+  onClose: () => void;
+}) {
+  const rootRef = React.useRef<HTMLDivElement>(null);
+  const width = useElementWidth(rootRef);
+  const list = useChannelList();
+  const membersOpen = useChannelsUiStore((state) => state.membersOpen);
+  const setMembersOpen = useChannelsUiStore((state) => state.setMembersOpen);
+  const [membersOverlayOpen, setMembersOverlayOpen] = React.useState(false);
+  const membersOverlay = width < 920;
+  const channel = (list.data ?? []).find((item) => item.id === channelId) ?? null;
+  const close = (
+    <button
+      type="button"
+      onClick={onClose}
+      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-medium)] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg)]"
+      title="Close the channel and show the chat"
+      aria-label="Close channel"
+    >
+      <IconClose className="h-3.5 w-3.5" />
+    </button>
+  );
+  return (
+    <div ref={rootRef} className="dh-channels relative flex h-full min-h-0 w-full flex-1 flex-col bg-[var(--chat-background)]" data-channel-slot={channelId}>
+      {channel ? (
+        <ChannelView
+          key={channel.id}
+          channel={channel}
+          droneById={droneById}
+          onOpenChat={onOpenChat}
+          membersOpen={membersOverlay ? membersOverlayOpen : membersOpen}
+          membersOverlay={membersOverlay}
+          onToggleMembers={() => (membersOverlay ? setMembersOverlayOpen((open) => !open) : setMembersOpen(!membersOpen))}
+          onCloseMembers={() => (membersOverlay ? setMembersOverlayOpen(false) : setMembersOpen(false))}
+          listToggle={close}
+        />
+      ) : list.isLoading ? (
+        <UiPaneState kind="loading" title="Loading channel…" />
+      ) : (
+        <UiPaneState kind="empty" title="This channel no longer exists" action={<UiButton onClick={onClose}>Show the chat</UiButton>} />
+      )}
+    </div>
+  );
+}
+
+export function ChannelsDock({ droneById, onOpenChat, topicFilter: givenTopicFilter = null, followCurrentTopic = false }: Props) {
+  // A Channels window in a Topic shows the Topic's channels, unless switched to all.
+  const topicsOn = useTopicsEnabled();
+  React.useEffect(() => (followCurrentTopic && topicsOn ? subscribeCanvasTopics() : undefined), [followCurrentTopic, topicsOn]);
+  const currentTopic = useCurrentTopic();
+  const channelOwners = useCanvasTopicsStore((state) => state.owners.channels);
+  const topicOnly = useChannelsUiStore((state) => state.topicOnly);
+  const setTopicOnly = useChannelsUiStore((state) => state.setTopicOnly);
+  const following = followCurrentTopic && !givenTopicFilter && currentTopic ? currentTopic : null;
+  const followedFilter = React.useMemo(() => {
+    if (!following || !topicOnly) return null;
+    const channelIds = new Set(Object.entries(channelOwners).filter(([, topicId]) => topicId === following.id).map(([channelId]) => channelId));
+    return { topicId: following.id, channelIds, createChannel: (name: string) => topicsApi.createChannel(following.id, name) };
+  }, [channelOwners, following, topicOnly]);
+  const topicFilter = givenTopicFilter ?? followedFilter;
+  const scope: TopicScope | null = following ? { topicName: following.name, topicOnly, setTopicOnly } : null;
   const rootRef = React.useRef<HTMLDivElement>(null);
   const width = useElementWidth(rootRef);
   const confirm = useAppConfirmDialog();
@@ -1175,6 +1273,7 @@ export function ChannelsDock({ droneById, onOpenChat, topicFilter = null }: Prop
       onCancelRename={() => setRenamingId(null)}
       onDelete={(channel) => void remove(channel)}
       topicOnly={Boolean(topicFilter)}
+      scope={scope}
       onError={setError}
       droneById={droneById}
       onMessageChat={(droneId, chatName) => {

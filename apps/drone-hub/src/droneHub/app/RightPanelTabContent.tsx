@@ -391,7 +391,7 @@ export function RightPanelTabContent(props: RightPanelTabContentProps) {
     case 'channels':
       return (
         <PaneModule tab={tab} load={loadChannelsDock}>
-          {(ChannelsDock) => <ChannelsDock droneById={droneById} onOpenChat={onActivateChatFromCanvas} />}
+          {(ChannelsDock) => <ChannelsDock droneById={droneById} onOpenChat={onActivateChatFromCanvas} followCurrentTopic />}
         </PaneModule>
       );
     case 'workflows':

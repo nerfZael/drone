@@ -8,12 +8,9 @@ import { topicsApi } from './topics-api';
 import { useTopicChangeRequests, useTopicDetail } from './use-topic-detail';
 import { TopicOverviewTab } from './TopicOverviewTab';
 import { TopicMembersTab } from './TopicMembersTab';
-import { TopicFilesTab } from './TopicFilesTab';
-import { TopicChangeRequestsTab } from './TopicChangeRequestsTab';
 import { TopicChannelsTab } from './TopicChannelsTab';
 import { useTopicBoardOpener } from './TopicCanvasTab';
 import { IconMore } from '../overview/icons';
-import { TopicBranchesTab } from './TopicBranchesTab';
 import { TopicNameInput } from './TopicsSidebarSection';
 import { deleteTopic, renameTopic } from './topic-actions';
 import { startAgentInTopic } from './TopicNewAgent';
@@ -22,9 +19,6 @@ const TABS: Array<{ id: TopicPageTab; label: string }> = [
   { id: 'overview', label: 'Overview' },
   { id: 'members', label: 'Members' },
   { id: 'channels', label: 'Channels' },
-  { id: 'files', label: 'Files' },
-  { id: 'branches', label: 'Branches' },
-  { id: 'change-requests', label: 'Change requests' },
 ];
 
 /**
@@ -67,12 +61,9 @@ export function TopicPage({ topicId }: { topicId: string }) {
     );
   }
   const full = isFullTopic(topic);
-  const openRequests = (requests.data ?? []).filter((request) => request.status === 'open').length;
   const counts: Partial<Record<TopicPageTab, number>> = {
     members: detail.data?.members.length,
     channels: detail.data?.channels.length,
-    files: detail.data?.workspaces.length,
-    'change-requests': openRequests || undefined,
   };
 
   const setUp = async () => {
@@ -94,19 +85,13 @@ export function TopicPage({ topicId }: { topicId: string }) {
   } else if (!detail.data) {
     body = <UiPaneState kind="loading" title="Loading topic…" />;
   } else if (tab === 'overview') {
-    body = <TopicOverviewTab topic={topic} detail={detail.data} requests={requests.data ?? []} />;
+    body = <TopicOverviewTab topic={topic} detail={detail.data} requests={requests.data ?? []} onError={setError} />;
   } else if (tab === 'members') {
     body = <TopicMembersTab topic={topic} detail={detail.data} onError={setError} />;
   } else if (tab === 'channels') {
     body = <TopicChannelsTab topic={topic} detail={detail.data} onError={setError} />;
-  } else if (tab === 'files') {
-    body = <TopicFilesTab topic={topic} detail={detail.data} onError={setError} />;
-  } else if (tab === 'branches') {
-    body = <TopicBranchesTab topicId={topic.id} />;
-  } else if (tab === 'change-requests') {
-    body = <TopicChangeRequestsTab requests={requests.data} error={requests.error} />;
   } else {
-    body = <TopicOverviewTab topic={topic} detail={detail.data} requests={requests.data ?? []} />;
+    body = <TopicOverviewTab topic={topic} detail={detail.data} requests={requests.data ?? []} onError={setError} />;
   }
 
   return (

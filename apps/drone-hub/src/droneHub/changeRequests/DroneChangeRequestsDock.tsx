@@ -1,5 +1,6 @@
 import React from 'react';
 import { TopicFilterSelect } from '../topics/TopicFilterSelect';
+import { useCurrentTopic } from '../topics/topic-context-store';
 import { useTopicChangeRequests } from '../topics/use-topic-detail';
 import type {
   ChangeRequestAgentRun,
@@ -68,7 +69,10 @@ export function DroneChangeRequestsDock({
   const [bulkResult, setBulkResult] = React.useState<{ tone: 'success' | 'danger'; text: string } | null>(null);
   const [query, setQuery] = React.useState('');
   const [statusFilter, setStatusFilter] = React.useState<ChangeRequestFilter>('open');
-  const [topicFilter, setTopicFilter] = React.useState('');
+  // In a Topic, the window starts on the Topic's change requests; the menu switches to all or another Topic.
+  const currentTopicId = useCurrentTopic()?.id ?? '';
+  const [topicFilter, setTopicFilter] = React.useState(currentTopicId);
+  React.useEffect(() => setTopicFilter(currentTopicId), [currentTopicId]);
   const topicRequests = useTopicChangeRequests(topicFilter || null);
   const topicNumbers = React.useMemo(
     () => (topicFilter && topicRequests.data ? new Set(topicRequests.data.map((request) => request.number)) : null),

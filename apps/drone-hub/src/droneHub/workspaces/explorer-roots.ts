@@ -23,7 +23,18 @@ export type DroneRoots = {
    * the moment (a workspace not loaded yet) in their place; a root it does not name goes after the ones it does.
    */
   order: string[];
+  /**
+   * For a Topic's explorer: the Topic workspaces already put in as roots once. A Topic workspace not listed yet is
+   * added (open); one the user then removes stays removed.
+   */
+  seeded?: string[];
 };
+
+/**
+ * Whose explorer roots these are: a drone's (its id), or, while the workspace is in a Topic, the Topic's, so moving
+ * between drones of the Topic leaves the explorer as it is.
+ */
+export const topicExplorerKey = (topicId: string) => `topic:${topicId}`;
 
 const STORAGE_KEY = profileStorageKey('droneHub.explorerRootsByDrone');
 /** Where the Hub kept the one workspace an explorer was switched to, before it showed several. */
@@ -67,6 +78,7 @@ function readRoots(): Record<string, DroneRoots> {
           ? Object.fromEntries(Object.entries(value.open).filter(([, open]) => typeof open === 'boolean')) as Record<string, boolean>
           : {},
         order: Array.isArray(value.order) ? [...new Set(value.order.filter((id: unknown) => typeof id === 'string') as string[])] : [],
+        ...(Array.isArray(value.seeded) ? { seeded: value.seeded.filter((id: unknown) => typeof id === 'string') as string[] } : {}),
       };
     }
     return out;
@@ -99,17 +111,18 @@ function update(droneIdRaw: string, change: (current: DroneRoots) => DroneRoots)
 /** Adds a workspace as a root of a drone's explorer, open. */
 export function addExplorerRoot(droneId: string, workspace: ExplorerWorkspace): void {
   update(droneId, (current) => ({
+    ...current,
     pinned: current.pinned.some((item) => item.id === workspace.id)
       ? current.pinned.map((item) => (item.id === workspace.id ? compact(workspace) : item))
       : [...current.pinned, compact(workspace)],
     open: { ...current.open, [workspace.id]: true },
-    order: current.order,
   }));
 }
 
 function withoutRoots(current: DroneRoots, removed: (workspaceId: string) => boolean): DroneRoots {
   if (!current.pinned.some((item) => removed(item.id))) return current;
   return {
+    ...current,
     pinned: current.pinned.filter((item) => !removed(item.id)),
     open: Object.fromEntries(Object.entries(current.open).filter(([id]) => !removed(id))),
     order: current.order.filter((id) => !removed(id)),
@@ -253,11 +266,33 @@ export function explorerRootsFor({ drone, workspaces, state, droneById }: {
   return out;
 }
 
-export function useExplorerRoots({ drone, droneById }: {
+/** Puts in the Topic workspaces (`seed`, browse ids) not put in before, open, after the roots there are. */
+function seedRoots(key: string, seed: readonly string[], workspaces: readonly BrowsableWorkspace[]): void {
+  update(key, (current) => {
+    const seeded = new Set(current.seeded ?? []);
+    const fresh = seed.filter((browseId) => !seeded.has(browseId));
+    if (!fresh.length) return current;
+    const pinned = [...current.pinned];
+    const open = { ...current.open };
+    for (const browseId of fresh) {
+      const workspace = workspaces.find((item) => item.browseId === browseId || item.id === browseId);
+      if (!workspace || pinned.some((item) => item.id === workspace.id)) continue;
+      pinned.push(compact(workspace));
+      open[workspace.id] = true;
+    }
+    return { ...current, pinned, open, seeded: [...seeded, ...fresh] };
+  });
+}
+
+export function useExplorerRoots({ drone, droneById, key, seed }: {
   drone: DroneSummary | null;
   droneById: Record<string, DroneSummary>;
+  /** Whose roots: the drone's id unless given (a Topic's: topicExplorerKey). */
+  key?: string;
+  /** Workspaces (browse ids) the roots start with: a Topic's. */
+  seed?: readonly string[];
 }): { roots: ExplorerRoot[]; ownOpen: boolean; workspaces: BrowsableWorkspace[] | null } {
-  const droneId = String(drone?.id ?? '').trim();
+  const droneId = String(key ?? drone?.id ?? '').trim();
   const state = useDroneRoots(droneId);
   const [workspaces, setWorkspaces] = React.useState<BrowsableWorkspace[] | null>(null);
   React.useEffect(() => {
@@ -268,6 +303,14 @@ export function useExplorerRoots({ drone, droneById }: {
     const unsubscribe = subscribeWorkspacesChanged(() => void loadBrowsableWorkspaces().then(apply, () => undefined));
     return () => { cancelled = true; unsubscribe(); };
   }, []);
+
+  const seedKey = (seed ?? []).join('\n');
+  React.useEffect(() => {
+    // Only once the list is loaded: a seed it does not know yet waits for it rather than being marked done.
+    if (!droneId || !workspaces || !seedKey) return;
+    const known = seedKey.split('\n').filter((browseId) => workspaces.some((item) => item.browseId === browseId || item.id === browseId));
+    if (known.length) seedRoots(droneId, known, workspaces);
+  }, [droneId, seedKey, workspaces]);
 
   const roots = React.useMemo(
     () => (drone ? explorerRootsFor({ drone, workspaces, state, droneById }) : []),

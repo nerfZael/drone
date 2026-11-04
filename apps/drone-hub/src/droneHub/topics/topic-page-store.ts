@@ -1,7 +1,9 @@
 import type React from 'react';
 import { create } from 'zustand';
 
-export type TopicPageTab = 'overview' | 'members' | 'channels' | 'files' | 'branches' | 'change-requests';
+export type TopicPageTab = 'overview' | 'members' | 'channels';
+
+const isTab = (tab: unknown): tab is TopicPageTab => tab === 'overview' || tab === 'members' || tab === 'channels';
 
 /**
  * Which Topic page the main area shows, if any. It opens where a drone's workspace opens; opening a chat, a drone, or
@@ -21,7 +23,7 @@ export const useTopicPageStore = create<{
   requestRename: () => set((state) => ({ renameRequest: state.renameRequest + 1 })),
   topicId: null,
   tab: 'overview',
-  open: (topicId, tab) => set((state) => ({ topicId, tab: tab ?? (state.topicId === topicId ? state.tab : 'overview') })),
+  open: (topicId, tab) => set((state) => ({ topicId, tab: tab ?? (state.topicId === topicId && isTab(state.tab) ? state.tab : 'overview') })),
   setTab: (tab) => set({ tab }),
   close: () => set({ topicId: null }),
 }));

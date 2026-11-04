@@ -535,6 +535,31 @@ parallel store:
 
 Each step is usable on its own, and step 1 is useful even if the rest waits.
 
+## Topic as context (2026-11-04)
+
+The Topic page competed with the workspace people actually work in (sidebar, chat at reading width, a big tool
+window, terminal below, File and Changes explorers on the right). A Topic is now a context on that workspace instead.
+
+1. **Current Topic.** The Topic you opened a chat or channel from; for a chat opened elsewhere, its home Topic. It
+   stays while you move between chats and channels of the same Topic, across drones.
+2. **Sidebar.** Under each Topic: its channels (with unread and mention badges), then its agents.
+3. **A channel opens in the chat slot**, where an agent chat opens, so the tool windows and terminal stay. The
+   Channels window remains for browsing.
+4. **File Explorer.** In a Topic, the explorer's roots belong to the Topic, not the drone: the Topic's workspaces,
+   plus any you add, in the order and open state you left them. Moving to another drone of the same Topic does not
+   change them (with one layout for every drone, nothing in the explorer moves). The open drone's own files stay as
+   a root too, since they are that chat's files.
+5. **Changes explorer.** Its branch picker lists the Topic members' worktrees.
+6. **Change requests and Channels windows** open narrowed to the Topic, with a toggle for everything.
+7. **Drone header.** A breadcrumb: Topic › drone › chat.
+8. **Topic page is admin:** Overview, Members, Channels; opened from the Topic row. Files, Branches and Change
+   requests tabs go, since the workspace windows cover them.
+
+Built 2026-11-04 on feat/topics. Deviations: the breadcrumb is Topic › drone (the chat pane already names the chat);
+the Topic's workspace strip (make, link, unlink, status document) moved to the Overview, and the status document is
+picked from the Topic's own (default) workspace; worktrees in the Changes picker are the open drone's repository's
+only, the current Topic's group first; the hub's topic branches route stays for agents but has no tab.
+
 ## Not now
 
 - **Addresses, mixed tabs, global back/forward**: the "everything is an address" idea

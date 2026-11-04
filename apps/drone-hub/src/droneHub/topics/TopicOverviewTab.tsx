@@ -14,6 +14,7 @@ import { useTopicsContext } from './TopicsContext';
 import { useDroneHubRuntimeStore } from '../app/use-drone-hub-runtime-store';
 import { RuntimeIcon } from './TopicsSidebarSection';
 import { IconLinked } from './TopicChip';
+import { TopicWorkspacesSection } from './TopicWorkspacesSection';
 
 export function chatState(drone: DroneSummary, chatName: string, busyChatNodeIds: ReadonlySet<string>, unreadByChatNodeId: Readonly<Record<string, boolean>>) {
   const nodeId = createCanvasChatNodeId(drone.id, chatName);
@@ -147,7 +148,7 @@ function StatusDocument({ link }: { link: string }) {
   );
 }
 
-export function TopicOverviewTab({ topic, detail, requests }: { topic: CanvasTopic; detail: TopicDetail; requests: TopicChangeRequest[] }) {
+export function TopicOverviewTab({ topic, detail, requests, onError }: { topic: CanvasTopic; detail: TopicDetail; requests: TopicChangeRequest[]; onError: (message: string) => void }) {
   const { droneById, openChat } = useTopicsContext();
   const members = [...detail.members].sort((a, b) => Number(b.owned) - Number(a.owned) || a.chatName.localeCompare(b.chatName));
   const openRequestByChat = new Map<string, TopicChangeRequest>();
@@ -205,6 +206,9 @@ export function TopicOverviewTab({ topic, detail, requests }: { topic: CanvasTop
             </div>
           </Section>
         ) : null}
+        <Section title="Workspaces">
+          <TopicWorkspacesSection topic={topic} detail={detail} onError={onError} />
+        </Section>
         {topic.statusDocLink ? (
           <Section title="Status">
             <StatusDocument link={topic.statusDocLink} />
