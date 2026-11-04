@@ -88,3 +88,30 @@ describe('where linked files are kept', () => {
     expect(['issue:x', 'chat:../x', 'channel:1', 'chat:'].some(isMessageLinkSource)).toBe(false);
   });
 });
+
+describe('mentions in comments', () => {
+  test('become links; a comment subscribes the chats it mentions, a description and a change request agent do not', async () => {
+    const { prepareChatMentions, setChatMentionHooks } = await import('../src/hub/mentions/chat-mention-hooks');
+    const subscribed: string[] = [];
+    setChatMentionHooks({
+      resolve: async (drone, chat) => (drone === 'alpha' ? { chatId: `id-${chat}`, chatName: chat } : null),
+      subscribeMentioned: async (target, chatId) => {
+        subscribed.push(`${target.kind}:${target.number}:${chatId}`);
+      },
+      mayNotify: async (author) => author !== 'cr-agent',
+    });
+    try {
+      const target = { kind: 'issue' as const, number: 3 };
+      expect(await prepareChatMentions('@alpha/Editor and @alpha/Me look', target, 'id-Me')).toBe(
+        '[@Editor](chat://id-Editor) and [@Me](chat://id-Me) look',
+      );
+      // Not its own author.
+      expect(subscribed).toEqual(['issue:3:id-Editor']);
+      expect(await prepareChatMentions('@alpha/Planner in the description', null, null)).toBe('[@Planner](chat://id-Planner) in the description');
+      expect(await prepareChatMentions('@alpha/Planner from a reviewer', target, 'cr-agent')).toBe('[@Planner](chat://id-Planner) from a reviewer');
+      expect(subscribed).toEqual(['issue:3:id-Editor']);
+    } finally {
+      setChatMentionHooks(null);
+    }
+  });
+});

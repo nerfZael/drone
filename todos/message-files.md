@@ -101,3 +101,13 @@ Known limits:
 - The `@` menu works in the text box, not in the full editor (as in channels).
 - The two change request description fields inside forms are still textareas.
 - Agents cannot read a chat prompt's link copies.
+
+## Second review (2026-11-04)
+
+Fixed:
+- **Change request reviewer agents' mentions.** They become links but subscribe nobody: those agents only read and comment, and a mention would have let them wake other chats.
+- **Files saved into a folder never replace one already there.** They take a free name (`name-2.ext`). Before, a second comment with pasted text overwrote the first comment's `pasted-text.txt` in the home, and Save to workspace could silently replace your file.
+- **Link copy URLs for comments and descriptions.** They carry the copy's content id. Those links are recorded again on every edit, and the copies are served as cacheable for a year, so a stale copy could stand in.
+- **Prompt link recording.** Only messages someone wrote (yours, or `send_message`) record their links. Subscription events and workflow steps don't.
+
+Noted, by design: a file you link in an issue or change request comment keeps a copy that any chat may read, since every chat can read comments there. Link it only if it may be shared.

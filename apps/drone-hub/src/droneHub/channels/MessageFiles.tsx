@@ -9,6 +9,7 @@ import type { DroneSummary } from '../types';
 import { AttachmentViewerDialog, type ViewedAttachment } from '../media/AttachmentViewerDialog';
 import { loadBrowsableWorkspaces, type BrowsableWorkspace } from '../workspaces/workspaces-client';
 import { openWorkspaceLink } from '../workspaces/workspace-links';
+import { freeNameInFolder } from '../homes/home-attachments';
 import { fetchLinkStates, grantLinkAccess, type ChannelAttachment, type ChannelLink, type ChannelLinkState, type ChannelMessage } from './channels-api';
 
 /** A file of a message that can be looked at or kept: an attachment, or the copy of a linked file. */
@@ -378,11 +379,13 @@ export function SaveToWorkspaceDialog({ file, droneById, onClose }: {
       if (!response.ok) throw new Error(`${file.name} could not be loaded (${response.status}).`);
       const blob = await response.blob();
       const dir = folder.trim();
+      // Never over a file already there: a free name next to it instead.
+      const freeName = await freeNameInFolder(workspace.browseId, dir, name.trim());
       const saved = await requestJson<{ path?: string }>(
-        `/api/drones/${encodeURIComponent(workspace.browseId)}/fs/upload?path=${encodeURIComponent(dir)}&name=${encodeURIComponent(name.trim())}`,
+        `/api/drones/${encodeURIComponent(workspace.browseId)}/fs/upload?path=${encodeURIComponent(dir)}&name=${encodeURIComponent(freeName)}`,
         { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: blob },
       );
-      const savedPath = saved?.path || `${dir.replace(/\/+$/, '')}/${name.trim()}`;
+      const savedPath = saved?.path || `${dir.replace(/\/+$/, '')}/${freeName}`;
       onClose();
       // Shown where it went, in the File Explorer and editor.
       openWorkspaceLink(formatWorkspaceLink({ workspace: workspace.id, path: workspaceLinkPath(rootOf(workspace), savedPath), line: null, column: null }));

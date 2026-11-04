@@ -8,6 +8,11 @@ type Deps = {
   resolve: (drone: string, chat: string) => Promise<{ chatId: string; chatName: string } | null>;
   /** Subscribes a mentioned chat to the thing's mentions, unless it already hears about it. */
   subscribeMentioned: (target: MentionTarget, chatId: string) => Promise<void>;
+  /**
+   * Whether a chat's mentions may reach other chats. Change request agents only read and comment: they message no one,
+   * so their mentions stay links.
+   */
+  mayNotify?: (authorChatId: string) => Promise<boolean>;
 };
 
 let deps: Deps | null = null;
@@ -32,6 +37,7 @@ export async function prepareChatMentions(text: string, target: MentionTarget | 
   }
   const normalized = found.size ? normalizeChatMentions(text, (drone, chat) => found.get(`${drone}/${chat}`) ?? null) : text;
   if (!target) return normalized;
+  if (authorChatId && deps.mayNotify && !(await deps.mayNotify(authorChatId).catch(() => false))) return normalized;
   for (const chatId of chatMentionIds(normalized)) {
     if (chatId === authorChatId) continue;
     await deps.subscribeMentioned(target, chatId).catch(() => undefined);

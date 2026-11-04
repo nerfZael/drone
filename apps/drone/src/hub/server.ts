@@ -6487,6 +6487,12 @@ async function startDroneHubApiServerWithLifecycle(
       const chatId = String(readChatMetadataFromStore({ droneId: resolved.id, chatName }).chat?.id ?? '').trim();
       return chatId ? { chatId, chatName } : null;
     },
+    mayNotify: async (authorChatId) => {
+      const chat = resourceSubscriptionRepository?.resolveChatResource(authorChatId);
+      if (!chat) return false;
+      const resolved = await resolveCanonicalDroneOrPendingForReadRef(chat.droneId);
+      return !(resolved?.kind === 'real' && changeRequestAgentDroneMetadata(resolved.drone) !== null);
+    },
     subscribeMentioned: async (target, chatId) => {
       const chat = resourceSubscriptionRepository?.resolveChatResource(chatId);
       if (!chat || !resourceSubscriptionService) return;

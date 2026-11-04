@@ -327,7 +327,8 @@ export class MessageLinkService {
       workspaceName: link.workspaceName,
       path: link.path,
       size: link.size,
-      copyUrl: link.copy ? `${base}/${index}/copy` : null,
+      // Named by its content too: an edit records the links again, and a cached older copy must not stand in.
+      copyUrl: link.copy ? `${base}/${index}/copy?v=${link.copy.blob.slice(0, 16)}` : null,
       ...(link.copy ? { copyKind: link.copy.kind } : {}),
       ...(link.unavailable ? { unavailable: link.unavailable } : {}),
       ...(link.folder ? { folder: true } : {}),

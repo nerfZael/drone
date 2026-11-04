@@ -13,12 +13,38 @@ const useHomeUploads = create<{ uploads: number }>()(() => ({ uploads: 0 }));
 /** The home composers in a view save pasted and dropped files into (a change request's, an issue's). */
 export const ComposerHomeContext = React.createContext<ThingHome | null>(null);
 
-/** Saves a file into a home; answers the name it got there. Pasted screenshots get a dated name. */
+/**
+ * A name for `wanted` in a folder that no file there has yet: `notes.md`, else `notes-2.md`, `notes-3.md`… Uploads
+ * replace a file of the same name, so a second `pasted-text.txt` would silently change an earlier comment's.
+ */
+export async function freeNameInFolder(workspaceId: string, folder: string, wanted: string): Promise<string> {
+  let taken: Set<string>;
+  try {
+    const listing = await requestJson<{ entries?: Array<{ name?: string }> }>(
+      `/api/drones/${encodeURIComponent(workspaceId)}/fs/list?path=${encodeURIComponent(folder)}`,
+    );
+    taken = new Set((listing.entries ?? []).map((entry) => String(entry.name ?? '')));
+  } catch {
+    // A folder not made yet holds nothing.
+    return wanted;
+  }
+  if (!taken.has(wanted)) return wanted;
+  const dot = wanted.lastIndexOf('.');
+  const stem = dot > 0 ? wanted.slice(0, dot) : wanted;
+  const ext = dot > 0 ? wanted.slice(dot) : '';
+  for (let attempt = 2; ; attempt += 1) {
+    const name = `${stem}-${attempt}${ext}`;
+    if (!taken.has(name)) return name;
+  }
+}
+
+/** Saves a file into a home under a name of its own; answers that name. Pasted screenshots get a dated name. */
 export async function uploadToHome(home: ThingHome, file: File): Promise<string> {
-  const name = file.name && file.name !== 'image.png'
+  const wanted = file.name && file.name !== 'image.png'
     ? file.name
     // Two pasted in the same millisecond still get names of their own.
     : `pasted-${new Date().toISOString().replace(/[:.]/g, '-')}-${Math.random().toString(36).slice(2, 6)}.${(file.type.split('/')[1] || 'png').replace('jpeg', 'jpg')}`;
+  const name = await freeNameInFolder(home.workspaceId, home.root, wanted);
   const result = await requestJson<{ path?: string }>(
     `/api/drones/${encodeURIComponent(home.workspaceId)}/fs/upload?path=${encodeURIComponent(home.root)}&name=${encodeURIComponent(name)}`,
     { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: file },
