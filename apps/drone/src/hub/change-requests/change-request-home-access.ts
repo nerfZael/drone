@@ -50,7 +50,7 @@ export function createChangeRequestHomeKeeper(deps: {
       if (want === 'write') {
         await deps.homes.ensure(request.number);
         await deps.workspaces.reconcileAccess(chat, target, (current) =>
-          current?.read && current.write ? current : { read: true, write: true, execute: current?.execute ?? false });
+          current?.read && current.write ? current : { read: true, write: true, execute: current?.execute ?? false }, { kind: 'hub', reason: `its change request #${request.number}` });
       } else {
         // Only a grant this gave is narrowed; a chat that never had one gets none.
         await deps.workspaces.reconcileAccess(chat, target, (current) => (current ? { ...current, write: false, execute: false } : null));

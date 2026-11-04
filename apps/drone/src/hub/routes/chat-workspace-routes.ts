@@ -13,7 +13,7 @@ export const AGENT_CHAT_WORKSPACE_LIST_TOOL = 'list_workspaces';
  */
 export function registerChatWorkspaceRoutes(
   router: HubRouter,
-  workspaces: Pick<AgentChatWorkspaces, 'catalog' | 'save' | 'list' | 'run' | 'grant' | 'home' | 'readFile'>,
+  workspaces: Pick<AgentChatWorkspaces, 'catalog' | 'save' | 'list' | 'run' | 'grant' | 'home' | 'readFile'> & Partial<Pick<AgentChatWorkspaces, 'grantsFor'>>,
   resolveChat: (params: Readonly<Record<string, string>>) => Promise<AgentChat> = resolveStoredChat,
 ) {
   const statusOf = (error: any) => (typeof error?.status === 'number' ? error.status : 400);
@@ -21,7 +21,12 @@ export function registerChatWorkspaceRoutes(
   router.get('/api/drones/:drone/chats/:chat/workspaces', async ({ params, url, json, fail }) => {
     try {
       const chat = await resolveChat(params);
-      json(200, await workspaces.catalog(chat, url.searchParams.get('deviceId') || undefined));
+      const [catalog, grants] = await Promise.all([
+        workspaces.catalog(chat, url.searchParams.get('deviceId') || undefined),
+        workspaces.grantsFor?.(chat) ?? Promise.resolve({}),
+      ]);
+      // Who gave the chat each workspace it was given, for the picker.
+      json(200, Object.keys(grants).length ? { ...catalog, grants } : catalog);
     } catch (error: any) {
       fail(statusOf(error), error?.message ?? String(error));
     }

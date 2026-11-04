@@ -1,5 +1,6 @@
 import type { AgentTool, AgentToolResult } from '@mariozechner/pi-agent-core';
-import type { ChatWorkspaceAccess, ChatWorkspaceCatalog, ChatWorkspaceOption, ChatWorkspaceTarget } from '@drone/assistant-chat';
+import type { ChatWorkspaceAccess, ChatWorkspaceCatalog, ChatWorkspaceGrant, ChatWorkspaceOption, ChatWorkspaceTarget } from '@drone/assistant-chat';
+import { WorkspaceGrantLog } from './workspace-grant-log';
 import { fileNameOf, readSourceFile, writeDestinationFile, type WorkspaceFileRead } from '../message-files/workspace-file-read';
 import {
   formatWorkspaceLink,
@@ -72,7 +73,35 @@ export class AgentChatWorkspaces {
     private readonly mesh: Mesh,
     private readonly store: AgentChatWorkspaceStore,
     private readonly homes: Pick<ChatHomes, 'ensure'> = chatHomes(),
+    private readonly grantLog: Pick<WorkspaceGrantLog, 'record' | 'latestFor'> | null = new WorkspaceGrantLog(),
   ) {}
+
+  /** How the grant log knows a chat: its stable id, else its drone and name. */
+  private async grantKey(chat: AgentChat): Promise<string> {
+    const id = await this.store.id(chat);
+    return id ? `chat:${id}` : `${chat.droneId}/${chat.chatName}`;
+  }
+
+  /** Writes down access given to a chat by someone else; a failure to write it never undoes the grant. */
+  private async recordGrant(
+    chat: AgentChat,
+    workspaceId: string,
+    by: ChatWorkspaceGrant['by'],
+    access: { read: boolean; write: boolean; execute: boolean },
+  ): Promise<void> {
+    if (!this.grantLog) return;
+    try {
+      await this.grantLog.record({ chat: await this.grantKey(chat), workspaceId, by, at: new Date().toISOString(), ...access });
+    } catch {
+      // The record is for showing; the access stands.
+    }
+  }
+
+  /** The latest grant of each workspace to the chat, for its Workspaces picker. */
+  async grantsFor(chat: AgentChat): Promise<Record<string, ChatWorkspaceGrant>> {
+    if (!this.grantLog) return {};
+    return this.grantLog.latestFor(await this.grantKey(chat)).catch(() => ({}));
+  }
 
   async catalog(chat: AgentChat, deviceId?: string): Promise<ChatWorkspaceCatalog> {
     // Makes the chat's first selection (and its home) before the catalog lists folders, so it lists the home it selects.
@@ -174,6 +203,8 @@ export class AgentChatWorkspaces {
         : [...current.access.targets, next];
       try {
         await this.save(to, { targets, defaultTargetId: current.access.defaultTargetId ?? held.id }, current.revision);
+        const fromId = await this.store.id(from);
+        await this.recordGrant(to, held.id, { kind: 'chat', label: from.chatName, ...(fromId ? { chatId: fromId } : {}) }, permissions(next));
         return { workspace: held.id, name: held.name, changed: true, access: permissions(next) };
       } catch (error: any) {
         // The other chat's selection changed while this was applied (its user or another chat): apply onto the new one.
@@ -192,6 +223,8 @@ export class AgentChatWorkspaces {
     targetId: string,
     decide: (current: { read: boolean; write: boolean; execute: boolean } | null) =>
       { read: boolean; write: boolean; execute: boolean } | null,
+    /** Who this is for, recorded in the chat's grant log when it adds access. */
+    by?: ChatWorkspaceGrant['by'],
   ): Promise<{ before: { read: boolean; write: boolean; execute: boolean } | null; after: { read: boolean; write: boolean; execute: boolean } | null }> {
     if (await this.store.native?.(chat)) throw new Error(`"${chat.chatName}" is a native chat; its workspaces are chosen in its Workspaces picker.`);
     const permissions = (target: ChatWorkspaceTarget | undefined) =>
@@ -221,7 +254,10 @@ export class AgentChatWorkspaces {
         : (targets[0]?.id ?? null);
       try {
         await this.save(chat, { targets, defaultTargetId }, current.revision);
-        return { before, after: after ? { read: true, write: after.write, execute: after.execute } : null };
+        const granted = after ? { read: true, write: after.write, execute: after.execute } : null;
+        const added = granted && PERMISSIONS.some((permission) => granted[permission] && !before?.[permission]);
+        if (by && granted && added) await this.recordGrant(chat, targetId, by, granted);
+        return { before, after: granted };
       } catch (error: any) {
         if (attempt >= GRANT_ATTEMPTS || !/changed elsewhere/.test(String(error?.message))) throw error;
       }

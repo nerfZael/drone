@@ -51,7 +51,7 @@ export function setUpIssues(input: {
     publish: input.publish,
     access: {
       grantWrite: async (chat, targetId) => {
-        await input.workspaces.reconcileAccess(chat, targetId, (current) => ({ read: true, write: true, execute: current?.execute ?? false }));
+        await input.workspaces.reconcileAccess(chat, targetId, (current) => ({ read: true, write: true, execute: current?.execute ?? false }), { kind: 'hub', reason: 'an issue it created or is assigned' });
       },
       revokeWrite: async (chat, targetId) => {
         await input.workspaces.reconcileAccess(chat, targetId, () => null);

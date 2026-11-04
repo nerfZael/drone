@@ -25,6 +25,8 @@ export type TopicMemberAccessView = {
   topicLevel: TopicAccessLevel | null;
   /** The chat has access there apart from this Topic: its own, or from another Topic. */
   otherSource: boolean;
+  /** Who last gave it that workspace, when the Hub recorded it ("given by alpha"). */
+  grantedBy?: string;
 };
 
 export type TopicMemberView = {
@@ -340,6 +342,9 @@ export class TopicViews {
         if (subscription) chatChannels[channelId] = subscription;
       }
       const access = location ? await this.deps.access.accessByWorkspace(location).catch(() => new Map<string, Permissions>()) : new Map<string, Permissions>();
+      const grantedBy = location && this.deps.access.grantedByWorkspace
+        ? await this.deps.access.grantedByWorkspace(location).catch(() => new Map<string, string>())
+        : new Map<string, string>();
       const workspaces: Record<string, TopicMemberAccessView> = {};
       for (const workspace of ownedWorkspaces) {
         const entry = grants.get(chatId)?.get(workspace.id);
@@ -350,6 +355,7 @@ export class TopicViews {
           access: current,
           topicLevel,
           otherSource: others || Boolean(entry ? entry.base : current && !topicLevel),
+          ...(grantedBy.get(workspace.id) ? { grantedBy: grantedBy.get(workspace.id) } : {}),
         };
       }
       return {

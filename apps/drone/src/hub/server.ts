@@ -6424,7 +6424,7 @@ async function startDroneHubApiServerWithLifecycle(
               read: true,
               write: Boolean(current?.write),
               execute: Boolean(current?.execute),
-            }));
+            }), { kind: 'user', reason: 'a file linked in a message' });
           },
           appendEventInTransaction: (connection, event) =>
             resourceSubscriptionRepository.appendEventInTransaction(connection, event),

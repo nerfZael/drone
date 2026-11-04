@@ -99,7 +99,7 @@ export function TopicMembersTab({ topic, detail, onError }: { topic: CanvasTopic
           const level: TopicAccessLevel | 'none' = cell?.topicLevel ?? 'none';
           const effective = cell?.access ? (cell.access.write ? 'Read & write' : 'Read') : 'No access';
           return (
-            <div role="cell" key={workspace.id} className="flex items-center gap-1" title={`${member.chatName} on ${workspace.name}: ${effective}${cell?.otherSource ? ' (some of it not from this topic)' : ''}`}>
+            <div role="cell" key={workspace.id} className="flex items-center gap-1" title={`${member.chatName} on ${workspace.name}: ${effective}${cell?.otherSource ? ` (some of it not from this topic${cell.grantedBy ? `: ${cell.grantedBy}` : ''})` : ''}`}>
               <TopicMenuSelect
                 label={`${member.chatName} on ${workspace.name}`}
                 value={level}

@@ -22,7 +22,7 @@ export type TopicMemberView = {
   addedBy: string | null;
   home: boolean;
   channels: Record<string, ChannelSubscription>;
-  workspaces: Record<string, { access: Permissions | null; topicLevel: TopicAccessLevel | null; otherSource: boolean }>;
+  workspaces: Record<string, { access: Permissions | null; topicLevel: TopicAccessLevel | null; otherSource: boolean; grantedBy?: string }>;
 };
 
 export type TopicChannelView = { id: string; name: string; default: boolean; memberCount: number };

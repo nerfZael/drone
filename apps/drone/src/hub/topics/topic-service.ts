@@ -165,6 +165,8 @@ export type TopicAccessPort = {
     decide: (current: Permissions | null) => Permissions | null,
   ): Promise<void>;
   accessByWorkspace(chat: TopicChatLocation): Promise<Map<string, Permissions>>;
+  /** Who last gave the chat each workspace (by Topic workspace id), in a few words, where it was recorded. */
+  grantedByWorkspace?(chat: TopicChatLocation): Promise<Map<string, string>>;
 };
 
 export type TopicServiceDependencies = {
