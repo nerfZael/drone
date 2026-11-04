@@ -1,4 +1,6 @@
 import React from 'react';
+import { SaveIcon, SaveToWorkspaceDialog, type MessageFile } from '../channels/MessageFiles';
+import { useTopicsContext } from '../topics/TopicsContext';
 import {
   CHAT_ATTACHMENT_POLICY,
   chatAttachmentPreviewLabel,
@@ -131,6 +133,8 @@ export function ImageAttachmentChips({
 }) {
   const [thumbFailCountByKey, setThumbFailCountByKey] = React.useState<Record<string, number>>({});
   const [viewed, setViewed] = React.useState<{ attachment: ViewedAttachment; container?: HTMLElement } | null>(null);
+  const [saving, setSaving] = React.useState<MessageFile | null>(null);
+  const { droneById } = useTopicsContext();
   if (attachments.length === 0) return null;
   return (
     <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -205,6 +209,22 @@ export function ImageAttachmentChips({
             {view ? <button type="button" onClick={view} title={isImage ? 'View full size' : 'View contents'} className="truncate max-w-[220px] text-left hover:underline focus-visible:outline-none focus-visible:underline">{a.name}</button>
               : <span className="truncate max-w-[220px]">{a.name}</span>}
             <span className="text-[var(--muted-dim)]">{formatBytes(a.size)}</span>
+            {droneId && path ? (
+              // Kept in another workspace too, as a file of a channel message or comment can be.
+              <button
+                type="button"
+                className="inline-flex h-5 w-5 items-center justify-center rounded text-[var(--muted-dim)] hover:bg-[var(--hover)] hover:text-[var(--fg)]"
+                onClick={() => setSaving({
+                  name: a.name,
+                  url: `/api/drones/${encodeURIComponent(droneId)}/fs/download?path=${encodeURIComponent(path)}`,
+                  kind: isImage ? 'image' : typeLabel === 'Text' ? 'text' : 'file',
+                })}
+                title={`Save ${a.name} to a workspace`}
+                aria-label={`Save ${a.name} to a workspace`}
+              >
+                <SaveIcon />
+              </button>
+            ) : null}
             {fileRef && onOpenFileReference ? (
               <button
                 type="button"
@@ -220,6 +240,7 @@ export function ImageAttachmentChips({
         );
       })}
       {viewed ? <AttachmentViewerDialog attachment={viewed.attachment} portalContainer={viewed.container} onClose={() => setViewed(null)} /> : null}
+      {saving ? <SaveToWorkspaceDialog file={saving} droneById={droneById} onClose={() => setSaving(null)} /> : null}
     </div>
   );
 }

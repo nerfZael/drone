@@ -192,3 +192,144 @@ test('issues: changes become subscription events on the issue, its scope and all
   assert.equal(created.providerContent.actorChatId, 'a');
   assert.match(created.summary, /logged I-1: Watch me/);
 });
+
+test('issues: files an agent attaches are copied into the home and shown in the text; the user cannot attach this way', async () => {
+  await withIssues(async ({ service, homes }) => {
+    const { HubRouter } = await import('../../src/hub/hub-router');
+    const { registerIssueRoutes } = await import('../../src/hub/issues/issue-routes');
+    const { readAgentAttachments } = await import('../../src/hub/message-files/agent-attachments');
+    const { saveFilesIntoHome } = await import('../../src/hub/message-files/home-files');
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    const files = new Map([['shots/bug.png', png], ['logs/run.log', Buffer.from('boom\n')]]);
+    const router = new HubRouter(
+      (res, status, body) => {
+        (res as any).result = { status, body };
+      },
+      async (req) => JSON.parse((req as any).body ?? '{}'),
+    );
+    registerIssueRoutes(router, {
+      service,
+      homes,
+      attachFiles: async (_chatId, refs, root) =>
+        saveFilesIntoHome(root, await readAgentAttachments(refs, async (file) => {
+          const bytes = files.get(file.path);
+          if (!bytes) throw new Error(`This chat cannot read ${file.path}.`);
+          return { name: file.path.split('/').pop()!, bytes };
+        })),
+    });
+    const call = async (pathname: string, body: unknown) => {
+      const res: any = {};
+      await router.handle({ method: 'POST', body: JSON.stringify(body) } as any, res, new URL(`http://hub${pathname}`));
+      return res.result as { status: number; body: any };
+    };
+
+    const created = await call('/api/issues', {
+      title: 'Crash on load',
+      description: 'It crashes.',
+      attachments: ['shots/bug.png'],
+      actor: { chatId: 'a' },
+    });
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    const number = created.body.issue.number as number;
+    assert.equal(created.body.issue.description, 'It crashes.\n\n![bug.png](bug.png)');
+    assert.ok(fs.existsSync(path.join(homes.root(number), 'bug.png')));
+
+    // A comment's files go beside the first, never over it.
+    const comment = await call(`/api/issues/${number}/comments`, { body: 'Log:', attachments: ['logs/run.log', 'shots/bug.png'], actor: { chatId: 'a' } });
+    assert.equal(comment.status, 200, JSON.stringify(comment.body));
+    const thread = service.detail(number).threads.at(-1)!;
+    assert.equal(thread.comments[0]!.body, 'Log:\n\n[run.log](run.log)\n![bug-2.png](bug-2.png)');
+
+    // One the chat cannot read refuses the comment; the user pastes files in the UI instead.
+    assert.equal((await call(`/api/issues/${number}/comments`, { body: 'x', attachments: ['nope.txt'], actor: { chatId: 'a' } })).status, 400);
+    assert.equal((await call(`/api/issues/${number}/comments`, { body: 'x', attachments: ['logs/run.log'] })).status, 400);
+  });
+});
+
+test('issues: workspace files linked from comments and descriptions keep a copy, read live or as the copy', async () => {
+  await withIssues(async ({ service, homes }) => {
+    const { HubRouter } = await import('../../src/hub/hub-router');
+    const { registerIssueRoutes } = await import('../../src/hub/issues/issue-routes');
+    const { MessageLinkService, MessageLinkStore } = await import('../../src/hub/message-files/message-link-store');
+    const { registerMessageLinkRoutes } = await import('../../src/hub/message-files/message-link-routes');
+    const { setMessageLinkRecorder } = await import('../../src/hub/message-files/message-link-hooks');
+    const { parseWorkspaceLink } = await import('@drone/assistant-chat');
+    const files = new Map([['plan.md', Buffer.from('# Plan v1\n')]]);
+    const readers = new Set(['a']);
+    const links = new MessageLinkService({
+      store: new MessageLinkStore(getHubDatabase()!, path.join(process.env.DRONE_DATA_DIR!, 'message-links')),
+      readLinkedFile: async (reader, link, maxBytes) => {
+        const parsed = parseWorkspaceLink(link)!;
+        if (reader.kind === 'chat' && !readers.has(reader.chatName)) throw new Error('no access');
+        const bytes = files.get(parsed.path);
+        if (!bytes) throw new Error(`${parsed.path} does not exist.`);
+        return { workspaceId: parsed.workspace, workspaceName: 'Guides', path: parsed.path, name: parsed.path, size: bytes.length, bytes: bytes.length > maxBytes ? null : bytes };
+      },
+      readableWorkspaces: async (chat) => new Set(readers.has(chat.chatName) ? ['host:workspace-guides'] : []),
+    });
+    const chatOf = (id: string) => ({ droneId: 'd', chatName: id });
+    setMessageLinkRecorder((source, messageId, authorChatId, text) =>
+      links.record(source, messageId, authorChatId ? { kind: 'chat', ...chatOf(authorChatId) } : { kind: 'user' }, text));
+    try {
+      const router = new HubRouter((res, status, body) => { (res as any).result = { status, body }; }, async (req) => JSON.parse((req as any).body ?? '{}'));
+      registerIssueRoutes(router, { service, homes });
+      registerMessageLinkRoutes(router, { service: links, resolveChat: chatOf });
+      const call = async (method: string, pathname: string, body?: unknown) => {
+        const res: any = {};
+        await router.handle({ method, body: body ? JSON.stringify(body) : undefined } as any, res, new URL(`http://hub${pathname}`));
+        return res.result as { status: number; body: any };
+      };
+
+      const created = await call('POST', '/api/issues', { title: 'Plan', description: 'See [plan](workspace://host:workspace-guides/plan.md)', actor: { chatId: 'a' } });
+      const number = created.body.issue.number as number;
+      const comment = await call('POST', `/api/issues/${number}/comments`, { body: 'and workspace://host:workspace-guides/gone.md', actor: { chatId: 'a' } });
+      assert.match(comment.body.notes[0], /gone\.md could not be read as you: gone\.md does not exist/);
+
+      const view = await call('GET', `/api/message-links/issue/${number}/description?states=1`);
+      assert.deepEqual(view.body.links.map((link: any) => [link.name, Boolean(link.copyUrl)]), [['plan.md', true]]);
+      assert.deepEqual(view.body.states.map((state: any) => state.live), ['same']);
+
+      files.set('plan.md', Buffer.from('# Plan v2\n'));
+      // A chat with no access gets the copy; the author reads it live, changed.
+      const copy = await call('GET', `/api/message-links/issue/${number}/description/file?file=plan.md&actorChatId=b`);
+      assert.equal(copy.body.file.source, 'copy');
+      assert.equal(copy.body.text, '# Plan v1\n');
+      const live = await call('GET', `/api/message-links/issue/${number}/description/file?file=plan.md&actorChatId=a`);
+      assert.equal(live.body.file.source, 'live');
+      assert.equal(live.body.file.changedSinceSent, true);
+      assert.equal(live.body.text, '# Plan v2\n');
+
+      // A chat's own messages: the newest that links the file, read by that chat only.
+      await links.record('chat:b', 'p1', { kind: 'user' }, 'look at workspace://host:workspace-guides/plan.md');
+      files.set('plan.md', Buffer.from('# Plan v3\n'));
+      const own = await call('GET', `/api/message-links/chat/b/latest/file?file=plan.md&actorChatId=b`);
+      assert.equal(own.body.file.source, 'copy');
+      assert.equal(own.body.text, '# Plan v2\n');
+      assert.equal((await call('GET', `/api/message-links/chat/b/latest/file?file=plan.md&actorChatId=a`)).status, 404);
+
+      // A deleted chat's messages and a deleted comment's links go; then their copies, once an hour old.
+      const linkStore = (links as any).deps.store;
+      const blobsDir = path.join(process.env.DRONE_DATA_DIR!, 'message-links', 'blobs');
+      const blobCount = () => fs.readdirSync(blobsDir).flatMap((shard) => fs.readdirSync(path.join(blobsDir, shard))).length;
+      await links.record('chat:c', 'p2', { kind: 'user' }, 'see workspace://host:workspace-guides/plan.md');
+      const before = blobCount();
+      await call('POST', `/api/issues/${number}/comments/${comment.body.commentId}/delete`, { actor: { chatId: 'a' } });
+      const aged = new Date(Date.now() - 2 * 60 * 60_000);
+      for (const shard of fs.readdirSync(blobsDir)) for (const name of fs.readdirSync(path.join(blobsDir, shard))) fs.utimesSync(path.join(blobsDir, shard, name), aged, aged);
+      // Every chat looking gone at once is a chat list that could not be read: nothing goes.
+      assert.equal((await linkStore.sweep((source: string) => source.startsWith('chat:'))).rows, 0);
+      await linkStore.forgetSource('chat:c');
+      const swept = await linkStore.sweep((source: string) => source === 'chat:b');
+      assert.equal(swept.rows, 1);
+      // plan v1 is still the description's copy; v2 was only chat b's, v3 only chat c's (forgotten).
+      assert.equal(blobCount(), before - 2);
+      assert.equal((await call('GET', `/api/message-links/chat/b/latest/file?file=plan.md&actorChatId=b`)).status, 404);
+
+      // An edit records its links again.
+      await call('POST', `/api/issues/${number}`, { description: 'No links now.', actor: { chatId: 'a' } });
+      assert.deepEqual((await call('GET', `/api/message-links/issue/${number}/description`)).body.links, []);
+    } finally {
+      setMessageLinkRecorder(null);
+    }
+  });
+});

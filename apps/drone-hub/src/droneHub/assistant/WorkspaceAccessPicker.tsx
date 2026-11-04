@@ -1,5 +1,5 @@
 import React from 'react';
-import type { ChatWorkspaceAccess, ChatWorkspaceCatalog, ChatWorkspaceOption } from '@drone/assistant-chat';
+import type { ChatWorkspaceAccess, ChatWorkspaceCatalog, ChatWorkspaceGrant, ChatWorkspaceOption } from '@drone/assistant-chat';
 import { subscribeDesktopEvents } from '../app/desktop-events';
 import { subscribeDeviceMeshChanges } from '../app/device-mesh-events';
 import { IconSpinner } from '../icons';
@@ -51,6 +51,19 @@ const offeredBy = (option: ChatWorkspaceOption | undefined, granted?: ChatWorksp
  * checklist of everything reachable (this device's repositories, folders and drones, and folders other devices
  * share) to add from. Changes save on their own.
  */
+/** Who gave a chat a workspace, in a few words: "from alpha", "from you", "for a Topic it is in". */
+function grantSource(grant: ChatWorkspaceGrant): string {
+  if (grant.by.kind === 'chat') return `given by ${grant.by.label}`;
+  if (grant.by.kind === 'user') return `given by you${grant.by.reason ? ` for ${grant.by.reason}` : ''}`;
+  return `given for ${grant.by.reason}`;
+}
+
+function grantTitle(grant: ChatWorkspaceGrant | undefined): string {
+  if (!grant) return '';
+  const what = [grant.read && 'Read', grant.write && 'Write', grant.execute && 'Execute'].filter(Boolean).join(', ');
+  return `${grantSource(grant)[0]!.toUpperCase()}${grantSource(grant).slice(1)} (${what}), ${new Date(grant.at).toLocaleString()}`;
+}
+
 export function WorkspaceAccessPicker({
   requestJson,
   endpoint,
@@ -415,9 +428,12 @@ export function WorkspaceAccessPicker({
               const isDefault = draft?.defaultTargetId === option.id;
               return (
                 <div key={option.id} className={`${GRID} min-h-[42px] px-3 ${selected ? 'bg-[var(--surface-softest)]' : 'opacity-55'}`}>
-                  <span className="min-w-0" title={workspaceOptionMeta(option)}>
+                  <span className="min-w-0" title={[workspaceOptionMeta(option), grantTitle(catalog?.grants?.[option.id])].filter(Boolean).join('\n')}>
                     <span className="block truncate text-[13px] font-medium">{option.name}</span>
-                    <span className="block truncate text-[11px] text-[var(--muted-dim)]">{available || !catalog ? describe(option) : 'Unavailable'}</span>
+                    <span className="block truncate text-[11px] text-[var(--muted-dim)]">
+                      {available || !catalog ? describe(option) : 'Unavailable'}
+                      {catalog?.grants?.[option.id] ? ` · ${grantSource(catalog.grants[option.id]!)}` : ''}
+                    </span>
                   </span>
                   {PERMISSIONS.map((permission) => {
                     const on = Boolean(target?.[permission.key]);

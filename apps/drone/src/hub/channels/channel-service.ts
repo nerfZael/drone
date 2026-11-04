@@ -29,19 +29,29 @@ import {
   type ChannelMessageAuthor,
   type ChannelMessageMention,
   type ChannelMessageAttachment,
+  type ChannelMessageLink,
   type ChannelMessageRecord,
   type ChannelSubscriptionMode,
 } from './channel-model';
 import { ReplyAlreadySettledError, type ChannelRepository, type ChannelSettings } from './channel-repository';
 import {
-  CHANNEL_ATTACHMENT_LIMITS,
   attachmentFromBytes,
   channelAttachmentKind,
+  channelAttachmentsRoot,
+  channelAttachmentsUsage,
+  forgetChannelAttachmentBytes,
+  takeChannelAttachmentsFolder,
+  sweepChannelAttachments,
+  removeUnkeptChannelFiles,
   discardChannelAttachments,
   readChannelAttachment,
   removeChannelAttachments,
   storeChannelAttachments,
 } from './channel-attachments';
+import { extractWorkspaceLinks, sha256Hex, snapshotLinks, MESSAGE_LINK_COPY_MAX_BYTES } from '../message-files/message-links';
+import type { WorkspaceFileRead } from '../message-files/workspace-file-read';
+import { readAgentAttachments } from '../message-files/agent-attachments';
+import { findLinkIndex, LinkReadError, readLinkForReader } from '../message-files/message-link-store';
 
 export class ChannelError extends Error {
   constructor(
@@ -94,13 +104,74 @@ export type ChannelMessageView = {
   viaChat?: boolean;
   /** The user's messages in a direct channel with an agent: whether the agent has it yet. */
   delivery?: 'waiting' | 'delivered' | 'failed';
-  /** Files sent with it: the Hub UI loads `url`; agents read them with read_channel_attachment. */
+  /** Files sent with it: the Hub UI loads `url`; agents read them with read_message_file. */
   attachments?: ChannelAttachmentView[];
+  /** Workspace files its text links to, with the copy kept from when it was sent. */
+  links?: ChannelLinkView[];
+  /**
+   * Only in the answer to the one who sent it: members who cannot open a linked file live (they get the copy), and links
+   * the sender could not read. `notes` says it in words, with what to do.
+   */
+  linkAccess?: ChannelLinkAccess[];
+  notes?: string[];
+};
+
+export type ChannelLinkView = {
+  /** Its place in the message's links: names it in the copy and access routes. */
+  index: number;
+  link: string;
+  name: string;
+  workspaceId: string | null;
+  workspaceName: string | null;
+  path: string | null;
+  size: number | null;
+  /** The copy from when it was sent, for the Hub UI; null when none was kept. */
+  copyUrl: string | null;
+  copyKind?: 'image' | 'text' | 'file';
+  unavailable?: string;
+  folder?: boolean;
+};
+
+export type ChannelLinkAccess = {
+  index: number;
+  link: string;
+  name: string;
+  workspaceId: string;
+  /** Members who may read the channel but not the linked file's workspace. */
+  cannotOpen: { chatId: string; handle: string }[];
+};
+
+/** A linked file now, against the version that was sent, for the Hub UI. */
+export type ChannelLinkState = {
+  index: number;
+  /** same / changed: the file is there (with the version sent or another); missing: it cannot be read now. */
+  live: 'same' | 'changed' | 'missing' | 'unknown';
+  error?: string;
+  cannotOpen: { chatId: string; handle: string }[];
+};
+
+/** Who reads a linked file: the user (every workspace on this device) or a chat (its own workspaces). */
+export type LinkedFileReader = { kind: 'user' } | { kind: 'chat'; droneId: string; chatName: string };
+
+/** A file of a message as a reader gets it: an attachment, or a linked file live or as its copy. */
+export type ChannelMessageFile = {
+  source: 'attachment' | 'live' | 'copy';
+  name: string;
+  mime: string;
+  kind: 'image' | 'text' | 'file';
+  size: number;
+  /** Null when it is too large to read here (see `note`). */
+  bytes: Buffer | null;
+  link?: string;
+  workspaceId?: string | null;
+  /** A live linked file whose bytes differ from what was sent. */
+  changedSinceSent?: boolean;
+  note?: string;
 };
 
 export type ChannelAttachmentView = {
   name: string;
-  /** Names it in read_channel_attachment, and in `url`. */
+  /** Names it in read_message_file, and in `url`. */
   fileName: string;
   mime: string;
   size: number;
@@ -148,6 +219,32 @@ export type ChannelServiceDependencies = {
   repository: ChannelRepository;
   /** Where message attachments are kept; the Hub's data folder unless given (tests). */
   attachmentsRoot?: string;
+  /** A workspace file a message links to, read as its reader may (the user: this device's workspaces). */
+  readLinkedFile?: (reader: LinkedFileReader, link: string, maxBytes: number) => Promise<WorkspaceFileRead>;
+  /** The workspaces (ids) a chat may read now: those whose links open for it. */
+  readableWorkspaces?: (chat: { droneId: string; chatName: string }) => Promise<ReadonlySet<string>>;
+  /** Keeps a deleted channel (its messages, members and files folder) in the archive. Without it, they are erased. */
+  archiveChannel?: (
+    input: {
+      channelId: string;
+      kind: string;
+      name: string;
+      createdAt: string | null;
+      deletedAt: string;
+      members: unknown[];
+      messages: unknown[];
+    },
+    folder: string | null,
+  ) => Promise<void>;
+  /** Saves bytes into one of a chat's writable workspaces (a message's file it keeps). */
+  writeChatFile?: (
+    chat: { droneId: string; chatName: string },
+    file: { workspace?: string; path: string },
+    bytes: Buffer,
+    overwrite: boolean,
+  ) => Promise<{ workspaceId: string; workspaceName: string; path: string; link: string }>;
+  /** The user gives a chat Read on a workspace, so a link into it opens for the chat. */
+  grantWorkspaceRead?: (chat: { droneId: string; chatName: string }, workspaceId: string) => Promise<void>;
   /** A file from one of a chat's workspaces, read with that chat's access: what an agent attaches. */
   readChatFile?: (
     chat: { droneId: string; chatName: string },
@@ -247,11 +344,26 @@ export class ChannelService {
     return this.repository.readSettings();
   }
 
-  async updateSettings(actor: ChannelActor, input: { directMessagesByDefault?: unknown }): Promise<ChannelSettings> {
+  /** Cleans up files no channel message keeps (see sweepChannelAttachments). */
+  async sweepFiles() {
+    return sweepChannelAttachments(this.repository.keptFileBlobs(), this.deps.attachmentsRoot);
+  }
+
+  /** What channel files take now against their limit, for Settings. */
+  async fileStorage(): Promise<{ usedBytes: number; quotaBytes: number }> {
+    return { usedBytes: await channelAttachmentsUsage(this.deps.attachmentsRoot), quotaBytes: this.repository.readSettings().filesQuotaBytes };
+  }
+
+  async updateSettings(actor: ChannelActor, input: { directMessagesByDefault?: unknown; filesQuotaBytes?: unknown }): Promise<ChannelSettings> {
     this.requireUser(actor, 'change channel settings');
     const patch: Partial<ChannelSettings> = {};
     if (input.directMessagesByDefault !== undefined) {
       patch.directMessagesByDefault = requireBoolean(input.directMessagesByDefault, 'directMessagesByDefault');
+    }
+    if (input.filesQuotaBytes !== undefined) {
+      const bytes = Number(input.filesQuotaBytes);
+      if (!Number.isSafeInteger(bytes) || bytes < 1024 ** 2) throw new ChannelError(400, 'the channel file limit must be at least 1 MB');
+      patch.filesQuotaBytes = bytes;
     }
     const settings = await this.repository.updateSettings(patch);
     hubChangeEvents.emitChannelsChange(null);
@@ -303,11 +415,58 @@ export class ChannelService {
     const blocker = await this.topicHooks?.deleteBlocker(channel.id);
     if (blocker) throw new ChannelError(409, blocker);
     await this.deps.subscriptions?.cancelChannelSubscriptions(channel.id);
+    // Read before it goes, for the archive.
+    const messages = this.deps.archiveChannel ? this.allMessages(channel.id) : [];
+    const members = this.deps.archiveChannel ? this.repository.listMembers(channel.id) : [];
+    const name = channel.kind === 'direct' ? this.directName(channel) : channel.name;
     await this.repository.deleteChannel(channel.id);
-    await removeChannelAttachments(channel.id, this.deps.attachmentsRoot);
+    await this.archiveDeletedChannel(channel, name, members, messages);
     await this.topicHooks?.channelDeleted(channel.id).catch((error) =>
       this.deps.log?.('warn', 'a deleted channel is still listed in its Topic', { channelId: channel.id, error: String(error) }));
     hubChangeEvents.emitChannelsChange(null);
+  }
+
+  private allMessages(channelId: string): ChannelMessageRecord[] {
+    const out: ChannelMessageRecord[] = [];
+    let afterSeq = 0;
+    for (;;) {
+      const page = this.repository.listMessages(channelId, { afterSeq, limit: 500 });
+      out.push(...page.messages);
+      if (!page.hasMore || !page.messages.length) return out;
+      afterSeq = page.messages[page.messages.length - 1]!.seq;
+    }
+  }
+
+  /** A deleted channel's messages and files go to the archive; its files are erased only when that fails. */
+  private async archiveDeletedChannel(
+    channel: Channel,
+    name: string,
+    members: ChannelMemberRecord[],
+    messages: ChannelMessageRecord[],
+  ): Promise<void> {
+    const archive = this.deps.archiveChannel;
+    if (archive) {
+      try {
+        const folder = await takeChannelAttachmentsFolder(channel.id, this.deps.attachmentsRoot);
+        await archive(
+          {
+            channelId: channel.id,
+            kind: channel.kind,
+            name,
+            createdAt: channel.createdAt,
+            deletedAt: new Date().toISOString(),
+            members,
+            messages,
+          },
+          folder?.folder ?? null,
+        );
+        if (folder) forgetChannelAttachmentBytes(this.deps.attachmentsRoot ?? channelAttachmentsRoot(), folder.bytes);
+        return;
+      } catch (error) {
+        this.deps.log?.('warn', 'a deleted channel could not be archived; its files are erased', { channelId: channel.id, error: String(error) });
+      }
+    }
+    await removeChannelAttachments(channel.id, this.deps.attachmentsRoot);
   }
 
   async markUserRead(channelId: string, seq: number): Promise<void> {
@@ -700,25 +859,9 @@ export class ChannelService {
   }
 
   private async agentAttachments(author: Extract<ChannelMessageAuthor, { kind: 'chat' }>, refs: unknown[]) {
-    if (!this.deps.readChatFile) throw new Error('attaching files is unavailable here');
-    if (refs.length > CHANNEL_ATTACHMENT_LIMITS.count) throw new Error(`attach at most ${CHANNEL_ATTACHMENT_LIMITS.count} files`);
-    const out = [];
-    let total = 0;
-    for (const ref of refs) {
-      const file = typeof ref === 'string' ? { path: ref } : (ref ?? {}) as { path?: unknown; workspace?: unknown; name?: unknown };
-      const path = String(file.path ?? '').trim();
-      if (!path) throw new Error('each attachment needs a path in one of your workspaces');
-      const read = await this.deps.readChatFile(
-        { droneId: author.droneId, chatName: author.chatName },
-        { path, ...(typeof file.workspace === 'string' && file.workspace.trim() ? { workspace: file.workspace.trim() } : {}) },
-        CHANNEL_ATTACHMENT_LIMITS.bytesEach,
-      );
-      total += read.bytes.length;
-      if (total > CHANNEL_ATTACHMENT_LIMITS.bytesTotal) throw new Error(`attachments are at most ${CHANNEL_ATTACHMENT_LIMITS.bytesTotal} bytes together`);
-      const name = typeof file.name === 'string' && file.name.trim() ? file.name.trim() : read.name;
-      out.push(attachmentFromBytes(name, read.bytes));
-    }
-    return out;
+    const readChatFile = this.deps.readChatFile;
+    if (!readChatFile) throw new Error('attaching files is unavailable here');
+    return readAgentAttachments(refs, (file, maxBytes) => readChatFile({ droneId: author.droneId, chatName: author.chatName }, file, maxBytes));
   }
 
   /** One attachment's bytes, for the user or a member chat that may read the channel. */
@@ -821,11 +964,17 @@ export class ChannelService {
       try {
         // An agent names files in its workspaces; the Hub reads them with its access. The user's arrive as bytes.
         const raw = author.kind === 'chat' ? await this.agentAttachments(author, input.attachments as unknown[]) : input.attachments;
-        attachments = await storeChannelAttachments(channel.id, raw, this.deps.attachmentsRoot);
+        attachments = await storeChannelAttachments(channel.id, raw, this.deps.attachmentsRoot, {
+          allowUploads: author.kind === 'user',
+          quotaBytes: this.repository.readSettings().filesQuotaBytes,
+        });
       } catch (error) {
         throw new ChannelError(400, error instanceof Error ? error.message : String(error));
       }
     }
+    const links = await this.messageLinks(channel.id, author, text);
+    const discardFiles = () =>
+      discardChannelAttachments(channel.id, [...attachments, ...links.flatMap((link) => (link.copy ? [link.copy] : []))], this.deps.attachmentsRoot);
 
     const members = this.repository.listMembers(channel.id);
     const handles = this.memberHandles(members);
@@ -865,6 +1014,7 @@ export class ChannelService {
           mentionsUser,
           tracksReply: channel.directWithUser,
           attachments,
+          links,
         },
         appendEvent
           ? (connection, stored) => {
@@ -875,7 +1025,7 @@ export class ChannelService {
           : undefined,
       );
     } catch (error) {
-      await discardChannelAttachments(channel.id, attachments, this.deps.attachmentsRoot);
+      await discardFiles();
       throw error;
     }
     hubChangeEvents.emitChannelsChange(channel.id, 'messages');
@@ -892,7 +1042,204 @@ export class ChannelService {
         // A notification failure must not fail a stored message.
       }
     }
-    return this.messageViews(channel.id, [message])[0]!;
+    const view = this.messageViews(channel.id, [message])[0]!;
+    const linkAccess = await this.linkAccess(channel.id, message, authorChatId);
+    const notes = linkNotes(message.links, linkAccess, author.kind === 'chat');
+    return { ...view, ...(linkAccess.length ? { linkAccess } : {}), ...(notes.length ? { notes } : {}) };
+  }
+
+  /** The links in a message's text, looked up as its author can read them, each with a copy kept beside its files. */
+  private async messageLinks(channelId: string, author: ChannelMessageAuthor, text: string): Promise<ChannelMessageLink[]> {
+    const found = extractWorkspaceLinks(text);
+    const readLinked = this.deps.readLinkedFile;
+    if (!found.length || !readLinked) return [];
+    const reader: LinkedFileReader =
+      author.kind === 'chat' ? { kind: 'chat', droneId: author.droneId, chatName: author.chatName } : { kind: 'user' };
+    return snapshotLinks<ChannelMessageAttachment | null>(
+      found,
+      (link, maxBytes) => readLinked(reader, link, maxBytes),
+      async (name, bytes) => {
+        try {
+          return (await storeChannelAttachments(channelId, [attachmentFromBytes(name, bytes)], this.deps.attachmentsRoot, {
+            quotaBytes: this.repository.readSettings().filesQuotaBytes,
+          }))[0] ?? null;
+        } catch {
+          // Kept as a link only: a copy that cannot be kept does not stop the message.
+          return null;
+        }
+      },
+    );
+  }
+
+  /** The members who may read the channel but cannot open a linked file live, per link. */
+  private async linkAccess(channelId: string, message: ChannelMessageRecord, authorChatId: string | null): Promise<ChannelLinkAccess[]> {
+    const readable = this.deps.readableWorkspaces;
+    if (!readable || !message.links.some((link) => link.workspaceId)) return [];
+    const members = this.repository.listMembers(channelId).filter((member) => member.canRead && member.chatId !== authorChatId);
+    if (!members.length) return [];
+    const handles = this.memberHandles(this.repository.listMembers(channelId));
+    const locations = this.deps.resolveChats(members.map((member) => member.chatId));
+    // Each member's workspaces, read once for every link.
+    const workspacesOf = new Map<string, ReadonlySet<string>>();
+    for (const member of members) {
+      const location = locations.get(member.chatId);
+      if (!location) continue;
+      workspacesOf.set(member.chatId, await readable({ droneId: location.droneId, chatName: location.chatName }).catch(() => new Set<string>()));
+    }
+    const out: ChannelLinkAccess[] = [];
+    for (const [index, link] of message.links.entries()) {
+      if (!link.workspaceId) continue;
+      const cannotOpen: ChannelLinkAccess['cannotOpen'] = [];
+      for (const member of members) {
+        const workspaces = workspacesOf.get(member.chatId);
+        if (workspaces && !workspaces.has(link.workspaceId)) {
+          cannotOpen.push({ chatId: member.chatId, handle: handles.get(member.chatId) ?? member.chatName });
+        }
+      }
+      if (cannotOpen.length) out.push({ index, link: link.link, name: link.name, workspaceId: link.workspaceId, cannotOpen });
+    }
+    return out;
+  }
+
+  /**
+   * One file of a message, as this reader gets it: an attachment as sent; a linked file live when the reader may read
+   * its workspace (saying whether it changed since it was sent), else the copy kept when it was sent.
+   */
+  async readMessageFile(actor: ChannelActor, channelId: string, messageId: string, ref: string, maxBytes = MESSAGE_LINK_COPY_MAX_BYTES): Promise<ChannelMessageFile> {
+    const channel = this.requireChannel(channelId);
+    let reader: LinkedFileReader = { kind: 'user' };
+    if (actor.kind === 'chat') {
+      const member = this.requireMember(channel.id, actor);
+      if (!member.canRead) throw new ChannelError(403, 'read access to this channel is turned off for this chat');
+      const location = this.deps.resolveChats([actor.chatId]).get(actor.chatId);
+      reader = { kind: 'chat', droneId: location?.droneId ?? actor.droneId, chatName: location?.chatName ?? actor.chatName };
+    }
+    const message = this.repository.getMessage(channel.id, messageId);
+    if (!message) throw new ChannelError(404, 'that message is not in this channel');
+    const wanted = String(ref ?? '').trim();
+    if (!wanted) throw new ChannelError(400, 'name the file: an attachment\'s fileName, or a link from the message');
+
+    const attachment = message.attachments.find((item) => item.fileName === wanted || item.name === wanted);
+    if (attachment) {
+      const found = await readChannelAttachment(channel.id, [attachment], attachment.fileName, this.deps.attachmentsRoot);
+      if (!found) throw new ChannelError(404, `the file of ${attachment.name} is gone`);
+      return { source: 'attachment', name: attachment.name, mime: attachment.mime, kind: channelAttachmentKind(attachment), size: found.bytes.length, bytes: found.bytes };
+    }
+
+    const index = findLinkIndex(message.links, wanted);
+    if (index < 0) {
+      const names = [...message.attachments.map((item) => item.fileName), ...message.links.map((link) => link.link)];
+      throw new ChannelError(404, names.length ? `no file ${wanted} on that message; it has: ${names.join(', ')}` : 'that message has no files');
+    }
+    const link = message.links[index]!;
+    try {
+      return await readLinkForReader({
+        link,
+        sentAt: message.createdAt,
+        reader,
+        readLinked: this.deps.readLinkedFile,
+        readableWorkspaces: this.deps.readableWorkspaces,
+        readCopy: async () => {
+          const kept = link.copy ? await readChannelAttachment(channel.id, [link.copy], link.copy.fileName, this.deps.attachmentsRoot) : null;
+          return kept ? { bytes: kept.bytes, mime: kept.attachment.mime, kind: channelAttachmentKind(kept.attachment) } : null;
+        },
+      });
+    } catch (error) {
+      if (error instanceof LinkReadError) throw new ChannelError(error.status, error.message);
+      throw error;
+    }
+  }
+
+  /**
+   * A chat keeps a file of a message in one of its workspaces: an attachment, or a linked file as this chat reads it
+   * (live, else the copy). By default under its own name in the chat's default workspace; never over a file unless
+   * `overwrite`.
+   */
+  async saveMessageFile(
+    actor: ChannelActor,
+    channelId: string,
+    messageId: string,
+    ref: string,
+    to: { path?: unknown; workspace?: unknown; overwrite?: unknown },
+  ) {
+    if (actor.kind !== 'chat') throw new ChannelError(403, 'the user saves files from the message in the Hub');
+    const write = this.deps.writeChatFile;
+    if (!write) throw new ChannelError(409, 'saving files is unavailable here');
+    const file = await this.readMessageFile(actor, channelId, messageId, ref);
+    if (!file.bytes) throw new ChannelError(400, `${file.name} is too large to save this way: ${file.note ?? ''} Use transfer_files from its workspace.`);
+    const location = this.deps.resolveChats([actor.chatId]).get(actor.chatId);
+    const chat = { droneId: location?.droneId ?? actor.droneId, chatName: location?.chatName ?? actor.chatName };
+    const path = String(to.path ?? '').trim() || file.name;
+    const workspace = typeof to.workspace === 'string' && to.workspace.trim() ? to.workspace.trim() : undefined;
+    try {
+      const saved = await write(chat, { path, ...(workspace ? { workspace } : {}) }, file.bytes, to.overwrite === true);
+      return { saved, source: file.source, ...(file.changedSinceSent !== undefined ? { changedSinceSent: file.changedSinceSent } : {}) };
+    } catch (error) {
+      throw new ChannelError(400, error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  /** The kept copy of one linked file, for the Hub UI. */
+  async readLinkCopy(actor: ChannelActor, channelId: string, messageId: string, index: number) {
+    const channel = this.requireChannel(channelId);
+    if (actor.kind === 'chat') {
+      const member = this.requireMember(channel.id, actor);
+      if (!member.canRead) throw new ChannelError(403, 'read access to this channel is turned off for this chat');
+    }
+    const message = this.repository.getMessage(channel.id, messageId);
+    const link = message?.links[index];
+    if (!link?.copy) throw new ChannelError(404, 'no copy of that linked file was kept');
+    const found = await readChannelAttachment(channel.id, [link.copy], link.copy.fileName, this.deps.attachmentsRoot);
+    if (!found) throw new ChannelError(404, 'the copy of that linked file is gone');
+    return { ...found, kind: channelAttachmentKind(found.attachment) };
+  }
+
+  /** Each linked file now, for the user: whether it changed or went since it was sent, and who cannot open it. */
+  async linkStates(actor: ChannelActor, channelId: string, messageId: string): Promise<ChannelLinkState[]> {
+    if (actor.kind !== 'user') throw new ChannelError(403, 'only the user checks links this way; agents use read_message_file');
+    const channel = this.requireChannel(channelId);
+    const message = this.repository.getMessage(channel.id, messageId);
+    if (!message) throw new ChannelError(404, 'that message is not in this channel');
+    const authorChatId = message.author.kind === 'chat' ? message.author.chatId : null;
+    const access = await this.linkAccess(channel.id, message, authorChatId);
+    const readLinked = this.deps.readLinkedFile;
+    const out: ChannelLinkState[] = [];
+    for (const [index, link] of message.links.entries()) {
+      const cannotOpen = access.find((item) => item.index === index)?.cannotOpen ?? [];
+      if (!readLinked || !link.workspaceId) {
+        out.push({ index, live: link.unavailable ? 'missing' : 'unknown', ...(link.unavailable ? { error: link.unavailable } : {}), cannotOpen });
+        continue;
+      }
+      try {
+        const live = await readLinked({ kind: 'user' }, link.link, MESSAGE_LINK_COPY_MAX_BYTES);
+        const live_state: ChannelLinkState['live'] = !live.bytes || !link.sha256 ? 'unknown' : sha256Hex(live.bytes) === link.sha256 ? 'same' : 'changed';
+        out.push({ index, live: live_state, cannotOpen });
+      } catch (error) {
+        out.push({ index, live: 'missing', error: error instanceof Error ? error.message : String(error), cannotOpen });
+      }
+    }
+    return out;
+  }
+
+  /** The user gives a member chat Read on a linked file's workspace, so the link opens for it. */
+  async grantLinkAccess(actor: ChannelActor, channelId: string, messageId: string, index: number, chatId: string) {
+    if (actor.kind !== 'user') throw new ChannelError(403, 'only the user gives access this way; agents use grant_workspace_access');
+    const grant = this.deps.grantWorkspaceRead;
+    if (!grant) throw new ChannelError(409, 'giving access is unavailable here');
+    const channel = this.requireChannel(channelId);
+    const message = this.repository.getMessage(channel.id, messageId);
+    const link = message?.links[index];
+    if (!link?.workspaceId) throw new ChannelError(404, 'that linked file has no workspace to give access to');
+    const member = this.repository.listMembers(channel.id).find((item) => item.chatId === String(chatId ?? ''));
+    if (!member) throw new ChannelError(404, 'that chat is not a member of this channel');
+    const location = this.deps.resolveChats([member.chatId]).get(member.chatId);
+    if (!location) throw new ChannelError(409, 'that chat is in the trash or deleted');
+    try {
+      await grant({ droneId: location.droneId, chatName: location.chatName }, link.workspaceId);
+    } catch (error) {
+      throw new ChannelError(409, error instanceof Error ? error.message : String(error));
+    }
+    return { workspaceId: link.workspaceId, chatId: member.chatId, read: true };
   }
 
   /**
@@ -910,6 +1257,14 @@ export class ChannelService {
     );
     if (!message) throw new ChannelError(404, 'That message is not in this channel.');
     if (message.attachments?.length) await discardChannelAttachments(channel.id, message.attachments, this.deps.attachmentsRoot);
+    // Kept once per content: its files and link copies go unless another message of the channel keeps them.
+    const blobs = [
+      ...(message.attachments ?? []).flatMap((attachment) => (attachment.blob ? [attachment.blob] : [])),
+      ...(message.links ?? []).flatMap((link) => (link.copy?.blob ? [link.copy.blob] : [])),
+    ];
+    if (blobs.length) {
+      await removeUnkeptChannelFiles(channel.id, blobs, this.repository.keptFileBlobs().get(channel.id) ?? new Set(), this.deps.attachmentsRoot);
+    }
     // Issues it mentioned no longer list it.
     forgetIssueMentions('channel', message.id);
     hubChangeEvents.emitChannelsChange(channel.id, 'messages');
@@ -988,7 +1343,7 @@ export class ChannelService {
             }
           : null,
         mentions: message.mentions.map((mention) => `@${mention.handle}`),
-        // Files sent with it: read each with read_channel_attachment (this channel, this message id, its fileName).
+        // Files sent with it: read each with read_message_file (this channel, this message id, its fileName).
         ...(message.attachments.length
           ? {
               attachments: message.attachments.map((attachment) => ({
@@ -997,6 +1352,18 @@ export class ChannelService {
                 mime: attachment.mime,
                 size: attachment.size,
                 kind: channelAttachmentKind(attachment),
+              })),
+            }
+          : {}),
+        // Workspace files its text links to: read_message_file gives the live file when you may read its workspace,
+        // else the copy kept when it was sent.
+        ...(message.links.length
+          ? {
+              links: message.links.map((link) => ({
+                link: link.link,
+                name: link.name,
+                ...(link.workspaceName ? { workspace: link.workspaceName } : {}),
+                copyKept: Boolean(link.copy),
               })),
             }
           : {}),
@@ -1145,6 +1512,7 @@ export class ChannelService {
         ...(message.viaChat ? { viaChat: true } : {}),
         ...(delivery ? { delivery } : {}),
         ...(message.attachments.length ? { attachments: attachmentViews(channelId, message) } : {}),
+        ...(message.links.length ? { links: linkViews(channelId, message) } : {}),
       };
     });
   }
@@ -1339,6 +1707,45 @@ function optionalSeq(raw: unknown, name: string): number | undefined {
   const value = Number(raw);
   if (!Number.isFinite(value) || value < 0) throw new ChannelError(400, `${name} must be a message sequence number`);
   return Math.floor(value);
+}
+
+function linkViews(channelId: string, message: ChannelMessageRecord): ChannelLinkView[] {
+  return message.links.map((link, index) => ({
+    index,
+    link: link.link,
+    name: link.name,
+    workspaceId: link.workspaceId,
+    workspaceName: link.workspaceName,
+    path: link.path,
+    size: link.size,
+    copyUrl: link.copy
+      ? `/api/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(message.id)}/links/${index}/copy`
+      : null,
+    ...(link.copy ? { copyKind: channelAttachmentKind(link.copy) } : {}),
+    ...(link.unavailable ? { unavailable: link.unavailable } : {}),
+    ...(link.folder ? { folder: true } : {}),
+  }));
+}
+
+
+/** What the sender should know about its links, in words: who gets the copy instead, and links it could not read. */
+function linkNotes(links: readonly ChannelMessageLink[], access: readonly ChannelLinkAccess[], agent: boolean): string[] {
+  const notes: string[] = [];
+  for (const item of access) {
+    const who = item.cannotOpen.map((member) => `@${member.handle}`).join(', ');
+    const kept = Boolean(links[item.index]?.copy);
+    notes.push(
+      `${who} cannot open ${item.name} live (no access to workspace ${item.workspaceId}); ` +
+        (kept ? 'they get the copy from when you sent it.' : 'no copy was kept (too large), so they cannot read it at all.') +
+        (agent ? ` To let them open the live file, grant_workspace_access with that workspace (Read).` : ''),
+    );
+  }
+  for (const link of links) {
+    if (link.unavailable) {
+      notes.push(`${link.link} could not be read${agent ? ' as you' : ''}: ${link.unavailable}. It stays a plain link with no copy.`);
+    }
+  }
+  return notes;
 }
 
 function attachmentViews(channelId: string, message: ChannelMessageRecord): ChannelAttachmentView[] {

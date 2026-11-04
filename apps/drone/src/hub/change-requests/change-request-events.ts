@@ -59,6 +59,8 @@ export type ChangeRequestCommentEventDetail = {
   author: ChangeRequestActor;
   /** Chats with a live comment in the thread, this one included; reply subscriptions wake only them. */
   threadChatIds?: string[];
+  /** Chats the comment mentions (`[@name](chat://id)`); mention subscriptions wake only them. */
+  mentionedChatIds?: string[];
 };
 
 export function createChangeRequestDomainEvent(

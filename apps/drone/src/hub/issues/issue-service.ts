@@ -1,3 +1,4 @@
+import { chatMentionIds } from '../mentions/chat-mentions';
 import {
   ISSUE_STATUS_LABELS,
   isIssueStatus,
@@ -59,7 +60,7 @@ export type IssueDomainEvent =
       issue: IssueRecord;
       actor: IssueActor;
       at: string;
-      comment: { commentId: string; threadId: string; body: string; replyTo: string | null };
+      comment: { commentId: string; threadId: string; body: string; replyTo: string | null; mentionedChatIds?: string[] };
     };
 
 const MAX_TITLE = 300;
@@ -301,7 +302,13 @@ export class IssueService {
       issue: this.require(number),
       actor,
       at: this.now(),
-      comment: { commentId: result.commentId, threadId: result.threadId, body: String(input.body ?? '').trim(), replyTo },
+      comment: {
+        commentId: result.commentId,
+        threadId: result.threadId,
+        body: String(input.body ?? '').trim(),
+        replyTo,
+        mentionedChatIds: chatMentionIds(String(input.body ?? '')),
+      },
     });
     return result;
   }

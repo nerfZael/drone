@@ -1099,6 +1099,8 @@ function ChannelView({
           <UiPaneState kind="loading" title={`Loading ${label}…`} />
         ) : (
           <ChannelMessageList
+            channelId={channel.id}
+            droneById={droneById}
             channelName={channel.name}
             label={label}
             intro={intro}

@@ -10,8 +10,28 @@ export const WORKTREE_DRAG_TYPE = 'application/x-drone-hub-worktree+json';
 
 export const CANVAS_ITEM_DRAG_TYPES = [FS_ENTRIES_DRAG_TYPE, WORKSPACE_DRAG_TYPE, WORKTREE_DRAG_TYPE] as const;
 
-export function setFsEntriesDragData(transfer: DataTransfer, browseId: string, entries: Array<{ path: string; directory: boolean }>): void {
-  transfer.setData(FS_ENTRIES_DRAG_TYPE, JSON.stringify({ browseId, entries }));
+/** `homePath`: where a drone's files start, so a composer can link the entries (a folder workspace knows its own). */
+export function setFsEntriesDragData(
+  transfer: DataTransfer,
+  browseId: string,
+  entries: Array<{ path: string; directory: boolean }>,
+  homePath?: string,
+): void {
+  transfer.setData(FS_ENTRIES_DRAG_TYPE, JSON.stringify({ browseId, entries, ...(homePath ? { homePath } : {}) }));
+}
+
+/** Files and folders dragged out of a File Explorer, if the drag carries any. */
+export function fsEntriesFromDrop(transfer: Pick<DataTransfer, 'getData'>): {
+  browseId: string;
+  homePath: string;
+  entries: Array<{ path: string; directory: boolean }>;
+} | null {
+  const fs = parse(transfer.getData(FS_ENTRIES_DRAG_TYPE));
+  if (!fs || typeof fs.browseId !== 'string' || !Array.isArray(fs.entries)) return null;
+  const entries = fs.entries
+    .filter((entry: any) => typeof entry?.path === 'string' && entry.path)
+    .map((entry: any) => ({ path: String(entry.path), directory: entry.directory === true }));
+  return entries.length ? { browseId: fs.browseId, homePath: typeof fs.homePath === 'string' ? fs.homePath : '', entries } : null;
 }
 
 export function setWorkspaceDragData(transfer: DataTransfer, browseId: string, name: string): void {

@@ -1,8 +1,8 @@
 /**
  * Links to files in workspaces: `workspace://<workspace>/<path>#L<line>C<column>`.
  *
- * `<workspace>` is a workspace's name ("Guides") or its id ("host:workspace-…", "drone:…"); an id wins over a name,
- * so a link written with an id survives renames. `<path>` is relative to the workspace's root; a path that starts
+ * `<workspace>` is a workspace's id ("host:workspace-…", "drone:…"), as links are written, or a name ("Guides"),
+ * as older links and hand-written ones may be. An id wins over a name and survives renames. `<path>` is relative to the workspace's root; a path that starts
  * with a second slash (`workspace://Mech//tmp/shot.png`) is absolute. Segments are percent-encoded where needed
  * (`workspace://Game%20Graphics/sprites/mech.png`). The same links work in chats, in Markdown and HTML previews, and
  * as the path of an agent's workspace file tools.
@@ -109,11 +109,12 @@ export function resolveWorkspaceRef<T extends { id: string; name: string }>(ref:
   return loose.length === 1 ? loose[0] : null;
 }
 
-/** How a link should name this workspace: by name when no other workspace shares it, else by id. */
-export function workspaceLinkRef<T extends { id: string; name: string }>(workspace: T, workspaces: readonly T[]): string {
-  const name = workspace.name.trim();
-  const shared = workspaces.some((other) => other.id !== workspace.id && other.name.trim().toLowerCase() === name.toLowerCase());
-  return name && !shared && !name.includes('/') ? name : workspace.id;
+/**
+ * How a link names this workspace: by its id, which every chat and app on the Hub resolves the same way and which
+ * survives renames. Apps show the workspace's current name beside it. (Links written by name still resolve.)
+ */
+export function workspaceLinkRef<T extends { id: string; name: string }>(workspace: T, _workspaces?: readonly T[]): string {
+  return workspace.id;
 }
 
 /**

@@ -410,6 +410,13 @@ import { ResourceSubscriptionRepository } from './subscriptions/resource-subscri
 import { ResourceSubscriptionService } from './subscriptions/resource-subscription-service';
 import { ChannelRepository } from './channels/channel-repository';
 import { channelMessagePreviewText } from './channels/channel-model';
+import { UserWorkspaceFiles } from './message-files/user-workspace-files';
+import { MessageLinkService, MessageLinkStore } from './message-files/message-link-store';
+import { setMessageLinkForgetter, setMessageLinkRecorder } from './message-files/message-link-hooks';
+import { setChatMentionHooks } from './mentions/chat-mention-hooks';
+import { registerMessageLinkRoutes } from './message-files/message-link-routes';
+import { readAgentAttachments } from './message-files/agent-attachments';
+import { saveFilesIntoHome } from './message-files/home-files';
 import { ChannelService } from './channels/channel-service';
 import { registerChannelRoutes } from './channels/channel-routes';
 import { registerChangeRequestFeature } from './change-requests/register-change-request-feature';
@@ -5758,6 +5765,7 @@ async function startDroneHubApiServerWithLifecycle(
     resourceSubscriptionDatabase && resourceSubscriptionRepository
       ? new ChannelRepository(resourceSubscriptionDatabase)
       : null;
+  const userWorkspaceFiles = new UserWorkspaceFiles(assistantService, deviceMesh);
   const agentChatWorkspaces = new AgentChatWorkspaces(assistantService, deviceMesh, {
     read: async (chat) => readChatMetadataFromStore(chat).chat?.workspaceAccess,
     write: async (chat, access) => {
@@ -6187,6 +6195,12 @@ async function startDroneHubApiServerWithLifecycle(
       await changeRequestHomeKeeper.follow({ ...event.request, number: event.requestNumber });
     },
     grantAuthorHome: (request) => changeRequestHomeKeeper.follow(request),
+    attachFiles: async (chatId, refs, root) => {
+      const chat = resourceSubscriptionRepository?.resolveChatResource(chatId);
+      if (!chat) throw new Error('That chat is in the trash or deleted.');
+      const files = await readAgentAttachments(refs, (file, maxBytes) => agentChatWorkspaces.readFile(chat, file, maxBytes));
+      return saveFilesIntoHome(root, files);
+    },
     log: hubLog,
   });
   registerBackgroundResource('change request events', changeRequestFeature.stop);
@@ -6408,6 +6422,24 @@ async function startDroneHubApiServerWithLifecycle(
           subscriptions: resourceSubscriptionService,
           // What an agent attaches comes from its own workspaces, read with its access as its file tools do.
           readChatFile: (chat, file, maxBytes) => agentChatWorkspaces.readFile(chat, file, maxBytes),
+          // Links in messages: an agent's read with its access; the user's against every workspace on this device.
+          readLinkedFile: (reader, link, maxBytes) =>
+            reader.kind === 'chat'
+              ? agentChatWorkspaces.readWorkspaceFile(reader, { path: link }, maxBytes)
+              : userWorkspaceFiles.readLinked(link, maxBytes),
+          readableWorkspaces: (chat) => agentChatWorkspaces.readableWorkspaces(chat),
+          writeChatFile: (chat, file, bytes, overwrite) => agentChatWorkspaces.writeWorkspaceFile(chat, file, bytes, overwrite),
+          // A deleted channel's messages and files go to the archive, as deleted chats do.
+          archiveChannel: async (input, folder) => {
+            await getArchiveStore().archiveChannel(input, folder);
+          },
+          grantWorkspaceRead: async (chat, workspaceId) => {
+            await agentChatWorkspaces.reconcileAccess(chat, workspaceId, (current) => ({
+              read: true,
+              write: Boolean(current?.write),
+              execute: Boolean(current?.execute),
+            }), { kind: 'user', reason: 'a file linked in a message' });
+          },
           appendEventInTransaction: (connection, event) =>
             resourceSubscriptionRepository.appendEventInTransaction(connection, event),
           withdrawMessageEventsInTransaction: (connection, messageId) => {
@@ -6438,6 +6470,69 @@ async function startDroneHubApiServerWithLifecycle(
     channelService,
     (chatId) => resourceSubscriptionRepository?.resolveChatResource(chatId) ?? null,
   );
+  // Workspace files linked from issue and change request comments and descriptions: kept with a copy each.
+  if (resourceSubscriptionDatabase) {
+    const messageLinkStore = new MessageLinkStore(resourceSubscriptionDatabase);
+    const messageLinks = new MessageLinkService({
+      store: messageLinkStore,
+      readLinkedFile: (reader, link, maxBytes) =>
+        reader.kind === 'chat'
+          ? agentChatWorkspaces.readWorkspaceFile(reader, { path: link }, maxBytes)
+          : userWorkspaceFiles.readLinked(link, maxBytes),
+      readableWorkspaces: (chat) => agentChatWorkspaces.readableWorkspaces(chat),
+    });
+    const chatById = (chatId: string) => resourceSubscriptionRepository?.resolveChatResource(chatId) ?? null;
+    setMessageLinkRecorder(async (source, messageId, authorChatId, text) => {
+      const chat = authorChatId ? chatById(authorChatId) : null;
+      return messageLinks.record(source, messageId, chat ? { kind: 'chat', droneId: chat.droneId, chatName: chat.chatName } : { kind: 'user' }, text);
+    });
+    registerMessageLinkRoutes(apiRouter, { service: messageLinks, resolveChat: chatById });
+    setMessageLinkForgetter((source) => messageLinkStore.forgetSource(source));
+    // Copies no message keeps any more (deleted chats' and comments', edited away) and channel files no message keeps
+    // (a message refused after its files were written) are removed: soon after start, then every six hours.
+    const sweepMessageFiles = () => {
+      void (async () => {
+        const links = await messageLinkStore.sweep((source) => source.startsWith('chat:') && !chatById(source.slice('chat:'.length)));
+        const channelFiles = channelService ? await channelService.sweepFiles() : { channels: 0, files: 0, bytes: 0 };
+        if (links.files || links.rows || channelFiles.files || channelFiles.channels) {
+          hubLog('info', 'swept message files', { links, channelFiles });
+        }
+      })().catch((error: unknown) => hubLog('warn', 'message files sweep failed', { error: error instanceof Error ? error.message : String(error) }));
+    };
+    const messageFilesSweepStart = setTimeout(sweepMessageFiles, 10 * 60_000);
+    messageFilesSweepStart.unref?.();
+    const messageFilesSweep = setInterval(sweepMessageFiles, 6 * 60 * 60_000);
+    messageFilesSweep.unref?.();
+    registerBackgroundResource('message files sweep', async () => {
+      clearTimeout(messageFilesSweepStart);
+      clearInterval(messageFilesSweep);
+    });
+  }
+  // Mentions of chats in issue and change request comments: `@drone/chat` becomes a link to the chat, and a mentioned
+  // chat hears about mentions there (subscribed to them unless it already follows that issue or request).
+  setChatMentionHooks({
+    resolve: async (droneRef, chatName) => {
+      const resolved = await resolveCanonicalDroneOrPendingForReadRef(droneRef);
+      if (!resolved || resolved.kind !== 'real') return null;
+      const chatId = String(readChatMetadataFromStore({ droneId: resolved.id, chatName }).chat?.id ?? '').trim();
+      return chatId ? { chatId, chatName } : null;
+    },
+    mayNotify: async (authorChatId) => {
+      const chat = resourceSubscriptionRepository?.resolveChatResource(authorChatId);
+      if (!chat) return false;
+      const resolved = await resolveCanonicalDroneOrPendingForReadRef(chat.droneId);
+      return !(resolved?.kind === 'real' && changeRequestAgentDroneMetadata(resolved.drone) !== null);
+    },
+    subscribeMentioned: async (target, chatId) => {
+      const chat = resourceSubscriptionRepository?.resolveChatResource(chatId);
+      if (!chat || !resourceSubscriptionService) return;
+      await resourceSubscriptionService.subscribeToMentions({
+        subscriber: { chatId, droneId: chat.droneId, chatName: chat.chatName },
+        resourceType: target.kind === 'issue' ? 'issue' : 'change_request',
+        resourceId: String(target.number),
+      });
+    },
+  });
   const issueService = setUpIssues({
     router: apiRouter,
     database: resourceSubscriptionDatabase ?? null,

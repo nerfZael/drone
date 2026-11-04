@@ -1,4 +1,6 @@
+import { LinkedFiles } from '../channels/MessageFiles';
 import React from 'react';
+import { MarkdownField } from '../messages/MarkdownField';
 import { ThingRelated } from '../topics/ThingRelated';
 import { useTopicSettingsStore } from '../topics/topics-api';
 import { chooseTopicFor } from '../topics/TopicChooser';
@@ -38,7 +40,7 @@ import { ChangeRequestTimeline } from './ChangeRequestTimeline';
 import { ChangeRequestGithubMirrorPanel } from './ChangeRequestGithubMirrorPanel';
 import { ChangeRequestLandPanel } from './ChangeRequestLandPanel';
 import { requestOpenChangeRequest } from './change-request-navigation';
-import { ComposerHomeContext, insertAtCursor, useHomeAttachments, type ThingHome } from '../homes/home-attachments';
+import { ComposerHomeContext, type ThingHome } from '../homes/home-attachments';
 import { HomeExplorer } from '../homes/HomeExplorer';
 import { choosePageView, HomePageFrame, openHomePageInEditor, useHomePage, usePageViewChoice } from '../homes/home-page';
 import { CommentComposer, CommentThread, RequestDroneContext, useChangeRequestThreads } from './ChangeRequestComments';
@@ -155,12 +157,7 @@ function ChangeRequestDetailBody({
   const [showLand, setShowLand] = React.useState(false);
   const [draftTitle, setDraftTitle] = React.useState(request.title);
   const [draftDescription, setDraftDescription] = React.useState(request.description);
-  const descriptionRef = React.useRef<HTMLTextAreaElement>(null);
-  const descriptionAttachments = useHomeAttachments(
-    React.useContext(ComposerHomeContext),
-    (snippet) => insertAtCursor(descriptionRef.current, setDraftDescription, snippet),
-    "the request's home",
-  );
+  const descriptionHome = React.useContext(ComposerHomeContext);
   const [draftDestination, setDraftDestination] = React.useState(request.destinationBranch);
   const [draftLocation, setDraftLocation] = React.useState(destinationLocationId(request));
   const [draftCreateFrom, setDraftCreateFrom] = React.useState(request.destination.createFrom ?? '');
@@ -340,12 +337,12 @@ function ChangeRequestDetailBody({
     [mutate, request.number],
   );
 
-  const saveDetails = React.useCallback(async () => {
+  const saveDetails = React.useCallback(async (description: string = draftDescription) => {
     if (!draftTitle.trim() || !draftDestination.trim()) return;
     const updated = await mutate('save', () =>
       updateChangeRequest(request.number, {
         title: draftTitle.trim(),
-        description: draftDescription,
+        description,
         destinationBranch: draftDestination.trim(),
         destinationLocation: draftLocation,
         createFrom: draftCreateFrom.trim() || null,
@@ -650,17 +647,15 @@ function ChangeRequestDetailBody({
           </label>
           <label className="min-w-0 text-9 text-[var(--muted-dim)] md:col-span-2">
             Description
-            <textarea
-              ref={descriptionRef}
-              value={draftDescription}
-              onChange={(event) => setDraftDescription(event.target.value)}
-              onPaste={descriptionAttachments.onPaste}
-              onDrop={descriptionAttachments.onDrop}
-              placeholder="Markdown. Paste or drop screenshots to save them in the request's home."
-              rows={2}
-              className="mt-1 w-full resize-y rounded-[var(--radius-medium)] border border-[var(--field-border)] bg-[var(--field-bg)] px-2.5 py-2 text-11 text-[var(--field-fg)] focus:border-[var(--accent-muted)] focus:outline-none"
-            />
-            {descriptionAttachments.note ? <span className="mt-1 block text-10 text-[var(--muted)]">{descriptionAttachments.note}</span> : null}
+            <div className="mt-1">
+              <MarkdownField
+                value={draftDescription}
+                onChange={setDraftDescription}
+                placeholder="Markdown. Attach screenshots to save them in the request's home. Ctrl+Enter saves."
+                home={descriptionHome}
+                onSubmit={(text) => saveDetails(text)}
+              />
+            </div>
           </label>
           <div className="flex justify-end gap-1 md:col-span-2">
             <UiToolbarButton size="xsmall" onClick={() => setEditing(false)}>
@@ -1108,6 +1103,7 @@ function ChangeRequestOverview({
       id={`change-request-${request.number}-overview-panel`}
       labelledBy={`change-request-${request.number}-overview-tab`}
       description={request.description}
+      descriptionFiles={<LinkedFiles source={{ kind: 'change-request', id: request.number }} messageId="description" text={request.description} />}
       resolveImageSrc={resolveImageSrc}
       facts={[
         {

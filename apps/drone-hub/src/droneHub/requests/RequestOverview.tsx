@@ -24,6 +24,7 @@ export function RequestOverview({
   facts,
   resolveImageSrc,
   aside,
+  descriptionFiles,
   children,
 }: {
   id: string;
@@ -34,6 +35,8 @@ export function RequestOverview({
   resolveImageSrc?: (src: string) => string | null;
   /** Extra content in the sidebar under the facts. */
   aside?: React.ReactNode;
+  /** The files the description links, under it. */
+  descriptionFiles?: React.ReactNode;
   /** Extra content under the description, such as a timeline. */
   children?: React.ReactNode;
 }) {
@@ -70,6 +73,7 @@ export function RequestOverview({
               No description was provided.
             </p>
           )}
+          {normalizedDescription ? descriptionFiles : null}
           {children}
         </section>
 

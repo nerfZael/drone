@@ -3,6 +3,9 @@ import type { HubRouteContext, HubRouter } from '../hub-router';
 import { IssueError, type IssueService } from './issue-service';
 import { actorKey } from './issue-repository';
 import type { IssueHomes } from './issue-homes';
+import { withFiles } from '../message-files/home-files';
+import { forgetMessageLinks, recordMessageLinks } from '../message-files/message-link-hooks';
+import { prepareChatMentions } from '../mentions/chat-mention-hooks';
 
 const MAX_READ_BYTES = 512 * 1024;
 
@@ -10,7 +13,15 @@ const MAX_READ_BYTES = 512 * 1024;
  * Issues API, for the Hub's apps (as the user) and the DroneHub MCP server (as an agent chat, named in `actor` or the
  * actorChatId query).
  */
-export function registerIssueRoutes(router: HubRouter, deps: { service: IssueService; homes: IssueHomes }): void {
+export function registerIssueRoutes(
+  router: HubRouter,
+  deps: {
+    service: IssueService;
+    homes: IssueHomes;
+    /** Files a chat attaches, saved into the issue's home: the Markdown that shows them. */
+    attachFiles?: (chatId: string, refs: unknown[], root: string) => Promise<string>;
+  },
+): void {
   const { service } = deps;
   const handle =
     (run: (context: HubRouteContext & { body: any; actor: IssueActor }) => Promise<unknown> | unknown) =>
@@ -40,6 +51,15 @@ export function registerIssueRoutes(router: HubRouter, deps: { service: IssueSer
     return value.startsWith('chat:') ? value : `chat:${value}`;
   };
 
+  // Files a chat attaches go into the issue's home; the text gets an image or link for each. The user's are pasted
+  // or dropped into the home by the UI before sending.
+  const attached = async (issueNumber: number, body: unknown, refs: unknown, actor: IssueActor): Promise<string> => {
+    const text = String(body ?? '');
+    if (!Array.isArray(refs) || refs.length === 0) return text;
+    if (actor.kind !== 'chat' || !deps.attachFiles) throw new IssueError(400, 'Attachments are files from a chat\'s workspaces.');
+    return withFiles(text, await deps.attachFiles(actor.id, refs, await deps.homes.ensure(issueNumber)));
+  };
+
   router.get('/api/issues', handle(({ url, actor }) => {
     const params = url.searchParams;
     const statuses = String(params.get('status') ?? '').split(',').filter((value): value is IssueStatus => (ISSUE_STATUSES as readonly string[]).includes(value));
@@ -55,9 +75,24 @@ export function registerIssueRoutes(router: HubRouter, deps: { service: IssueSer
     });
   }));
 
-  router.post('/api/issues', handle(async ({ body, actor }) => ({
-    issue: await service.create({ title: body?.title, description: body?.description, scope: body?.scope, assignee: body?.assignee }, actor),
-  })));
+  // Workspace files a description or comment links are recorded with a copy each, as channel messages' are.
+  const links = async (issueNumber: number, messageId: string, text: unknown, actor: IssueActor) => {
+    const notes = await recordMessageLinks(`issue:${issueNumber}`, messageId, actor.kind === 'chat' ? actor.id : null, String(text ?? ''));
+    return notes.length ? { notes } : {};
+  };
+
+  const authorChatId = (actor: IssueActor) => (actor.kind === 'chat' ? actor.id : null);
+
+  router.post('/api/issues', handle(async ({ body, actor }) => {
+    // Mentions become links to their chats before it is made.
+    const written = body?.description === undefined ? undefined : await prepareChatMentions(String(body.description), null, authorChatId(actor));
+    let issue = await service.create({ title: body?.title, description: written, scope: body?.scope, assignee: body?.assignee }, actor);
+    if (Array.isArray(body?.attachments) && body.attachments.length) {
+      // The files go into the new issue's home, then into its description.
+      issue = await service.update(issue.number, { description: await attached(issue.number, written, body.attachments, actor) }, actor);
+    }
+    return { issue, ...(await links(issue.number, 'description', issue.description, actor)) };
+  }));
 
   router.post('/api/issues/bulk', handle(async ({ body, actor }) => {
     if (actor.kind !== 'user') throw new IssueError(403, 'Only the user changes several issues at once.');
@@ -66,7 +101,12 @@ export function registerIssueRoutes(router: HubRouter, deps: { service: IssueSer
     return await service.updateMany(numbers(body?.numbers), patch, actor);
   }));
 
-  router.post('/api/issues/delete', handle(async ({ body, actor }) => ({ deleted: await service.remove(numbers(body?.numbers), actor) })));
+  router.post('/api/issues/delete', handle(async ({ body, actor }) => {
+    const deleted = await service.remove(numbers(body?.numbers), actor);
+    // Their comments' linked files go with them.
+    for (const removed of deleted) await forgetMessageLinks(`issue:${removed}`);
+    return { deleted };
+  }));
 
   router.get('/api/issues/:number', handle(async ({ params }) => {
     const detail = service.detail(number(params.number));
@@ -78,16 +118,32 @@ export function registerIssueRoutes(router: HubRouter, deps: { service: IssueSer
   router.post('/api/issues/:number', handle(async ({ params, body, actor }) => {
     const patch: Record<string, unknown> = {};
     for (const field of ['title', 'description', 'status', 'scope', 'assignee'] as const) if (body?.[field] !== undefined) patch[field] = body[field];
-    return { issue: await service.update(number(params.number), patch, actor) };
+    if (typeof patch.description === 'string') {
+      patch.description = await prepareChatMentions(patch.description, null, authorChatId(actor));
+    }
+    const issue = await service.update(number(params.number), patch, actor);
+    return { issue, ...(body?.description !== undefined ? await links(issue.number, 'description', issue.description, actor) : {}) };
   }));
 
-  router.post('/api/issues/:number/comments', handle(async ({ params, body, actor }) =>
-    await service.comment(number(params.number), { body: body?.body, replyTo: body?.replyTo ?? null }, actor)));
+  router.post('/api/issues/:number/comments', handle(async ({ params, body, actor }) => {
+    const text = await prepareChatMentions(
+      await attached(number(params.number), body?.body, body?.attachments, actor),
+      { kind: 'issue', number: number(params.number) },
+      authorChatId(actor),
+    );
+    const result = await service.comment(number(params.number), { body: text, replyTo: body?.replyTo ?? null }, actor);
+    return { ...result, ...(await links(number(params.number), result.commentId, text, actor)) };
+  }));
   router.post('/api/issues/:number/comments/:commentId', handle(async ({ params, body, actor }) => {
-    await service.editComment(number(params.number), String(params.commentId), body?.body, actor);
+    // Issue comment edits are not announced, so mentions an edit adds are links only.
+    const text = await prepareChatMentions(String(body?.body ?? ''), null, authorChatId(actor));
+    await service.editComment(number(params.number), String(params.commentId), text, actor);
+    await links(number(params.number), String(params.commentId), text, actor);
   }));
   router.post('/api/issues/:number/comments/:commentId/delete', handle(async ({ params, actor }) => {
     await service.deleteComment(number(params.number), String(params.commentId), actor);
+    // Nothing links from it any more.
+    await recordMessageLinks(`issue:${number(params.number)}`, String(params.commentId), null, '');
   }));
   router.get('/api/issues/:number/comments/:commentId/versions', handle(({ params }) => ({
     versions: service.commentVersions(number(params.number), String(params.commentId)),

@@ -1,5 +1,7 @@
 import type { AgentTool, AgentToolResult } from '@mariozechner/pi-agent-core';
-import type { ChatWorkspaceAccess, ChatWorkspaceCatalog, ChatWorkspaceOption, ChatWorkspaceTarget } from '@drone/assistant-chat';
+import type { ChatWorkspaceAccess, ChatWorkspaceCatalog, ChatWorkspaceGrant, ChatWorkspaceOption, ChatWorkspaceTarget } from '@drone/assistant-chat';
+import { workspaceGrantLog, type WorkspaceGrantLog } from './workspace-grant-log';
+import { fileNameOf, readSourceFile, writeDestinationFile, type WorkspaceFileRead } from '../message-files/workspace-file-read';
 import {
   formatWorkspaceLink,
   parseWorkspaceLink,
@@ -71,7 +73,35 @@ export class AgentChatWorkspaces {
     private readonly mesh: Mesh,
     private readonly store: AgentChatWorkspaceStore,
     private readonly homes: Pick<ChatHomes, 'ensure'> = chatHomes(),
+    private readonly grantLog: Pick<WorkspaceGrantLog, 'record' | 'latestFor'> | null = workspaceGrantLog(),
   ) {}
+
+  /** How the grant log knows a chat: its stable id, else its drone and name. */
+  private async grantKey(chat: AgentChat): Promise<string> {
+    const id = await this.store.id(chat);
+    return id ? `chat:${id}` : `${chat.droneId}/${chat.chatName}`;
+  }
+
+  /** Writes down access given to a chat by someone else; a failure to write it never undoes the grant. */
+  private async recordGrant(
+    chat: AgentChat,
+    workspaceId: string,
+    by: ChatWorkspaceGrant['by'],
+    access: { read: boolean; write: boolean; execute: boolean },
+  ): Promise<void> {
+    if (!this.grantLog) return;
+    try {
+      await this.grantLog.record({ chat: await this.grantKey(chat), workspaceId, by, at: new Date().toISOString(), ...access });
+    } catch {
+      // The record is for showing; the access stands.
+    }
+  }
+
+  /** The latest grant of each workspace to the chat, for its Workspaces picker. */
+  async grantsFor(chat: AgentChat): Promise<Record<string, ChatWorkspaceGrant>> {
+    if (!this.grantLog) return {};
+    return this.grantLog.latestFor(await this.grantKey(chat)).catch(() => ({}));
+  }
 
   async catalog(chat: AgentChat, deviceId?: string): Promise<ChatWorkspaceCatalog> {
     // Makes the chat's first selection (and its home) before the catalog lists folders, so it lists the home it selects.
@@ -92,8 +122,6 @@ export class AgentChatWorkspaces {
   async list(chat: AgentChat) {
     const [catalog, own, chatId] = await Promise.all([this.catalog(chat), this.ownWorkspace(chat), this.store.id(chat)]);
     const home = chatId ? chatHomeTargetId(chatId) : null;
-    // Named as the Hub's apps resolve links: against every workspace on this device, not only the chat's.
-    const named = [...catalog.workspaces, ...catalog.access.targets.filter((target) => !catalog.workspaces.some((item) => item.id === target.id))];
     const workspaces = catalog.access.targets.map((target) => {
       const option = catalog.workspaces.find((item) => item.id === target.id);
       const device = catalog.devices.find((item) => item.id === target.deviceId);
@@ -109,7 +137,7 @@ export class AgentChatWorkspaces {
         execute: target.execute,
         default: target.id === catalog.access.defaultTargetId,
         // Links to its files: append a path relative to its root (and #L12 for a line).
-        link: formatWorkspaceLink({ workspace: workspaceLinkRef(target, named), path: '', line: null, column: null }),
+        link: formatWorkspaceLink({ workspace: workspaceLinkRef(target), path: '', line: null, column: null }),
         ...(target.id === own?.defaultTargetId ? { ownWorkspace: true } : {}),
         ...(target.id === home ? { home: true } : {}),
         ...(target.kind !== 'remote' && !option ? { unavailable: 'Workspace not found' } : {}),
@@ -175,6 +203,8 @@ export class AgentChatWorkspaces {
         : [...current.access.targets, next];
       try {
         await this.save(to, { targets, defaultTargetId: current.access.defaultTargetId ?? held.id }, current.revision);
+        const fromId = await this.store.id(from);
+        await this.recordGrant(to, held.id, { kind: 'chat', label: from.chatName, ...(fromId ? { chatId: fromId } : {}) }, permissions(next));
         return { workspace: held.id, name: held.name, changed: true, access: permissions(next) };
       } catch (error: any) {
         // The other chat's selection changed while this was applied (its user or another chat): apply onto the new one.
@@ -193,6 +223,8 @@ export class AgentChatWorkspaces {
     targetId: string,
     decide: (current: { read: boolean; write: boolean; execute: boolean } | null) =>
       { read: boolean; write: boolean; execute: boolean } | null,
+    /** Who this is for, recorded in the chat's grant log when it adds access. */
+    by?: ChatWorkspaceGrant['by'],
   ): Promise<{ before: { read: boolean; write: boolean; execute: boolean } | null; after: { read: boolean; write: boolean; execute: boolean } | null }> {
     if (await this.store.native?.(chat)) throw new Error(`"${chat.chatName}" is a native chat; its workspaces are chosen in its Workspaces picker.`);
     const permissions = (target: ChatWorkspaceTarget | undefined) =>
@@ -222,7 +254,10 @@ export class AgentChatWorkspaces {
         : (targets[0]?.id ?? null);
       try {
         await this.save(chat, { targets, defaultTargetId }, current.revision);
-        return { before, after: after ? { read: true, write: after.write, execute: after.execute } : null };
+        const granted = after ? { read: true, write: after.write, execute: after.execute } : null;
+        const added = granted && PERMISSIONS.some((permission) => granted[permission] && !before?.[permission]);
+        if (by && granted && added) await this.recordGrant(chat, targetId, by, granted);
+        return { before, after: granted };
       } catch (error: any) {
         if (attempt >= GRANT_ATTEMPTS || !/changed elsewhere/.test(String(error?.message))) throw error;
       }
@@ -236,11 +271,10 @@ export class AgentChatWorkspaces {
   }
 
   /**
-   * A file's bytes from one of the chat's workspaces, with the same read check as its workspace tools: for the Hub to
-   * take a file the chat names, such as one it attaches to a channel message. `path` may be a workspace link; without
-   * `workspace`, the chat's default workspace.
+   * The workspace and path a chat names a file by (a path in a workspace, or a workspace link; without `workspace`, the
+   * chat's default workspace), checked for Read.
    */
-  async readFile(chat: AgentChat, input: { workspace?: string; path: string }, maxBytes: number): Promise<{ name: string; bytes: Buffer }> {
+  private async resolveReadable(chat: AgentChat, input: { workspace?: string; path: string }) {
     const catalog = await this.catalog(chat);
     let workspaceRef = String(input.workspace ?? '').trim();
     let filePath = String(input.path ?? '').trim();
@@ -249,7 +283,7 @@ export class AgentChatWorkspaces {
       workspaceRef = link.workspace;
       filePath = link.path;
     }
-    if (!filePath) throw new Error('name a file to attach');
+    if (!filePath) throw new Error('name a file, not a workspace');
     const target = workspaceRef
       ? resolveWorkspaceRef(workspaceRef, catalog.access.targets)
       : catalog.access.targets.find((item) => item.id === catalog.access.defaultTargetId) ?? null;
@@ -261,27 +295,77 @@ export class AgentChatWorkspaces {
       );
     }
     if (!target.read) throw new Error(`This chat cannot read workspace ${target.id}.`);
+    const option = catalog.workspaces.find((item) => item.id === target.id);
+    return { target, name: option?.name ?? target.name, filePath };
+  }
+
+  private async sourceFor(chat: AgentChat, workspaceId: string) {
     const chatId = await this.store.id(chat);
     const source = await this.service(chat).fileSource(
       `chat:${chat.droneId}:${chat.chatName}`,
       chatId ? `chat:${chatId}` : `chat:${chat.droneId}:${chat.chatName}`,
+      workspaceId,
+    );
+    if (!source) throw new Error(`Workspace ${workspaceId} cannot be read right now.`);
+    return source;
+  }
+
+  /**
+   * A file in one of the chat's workspaces, read with the chat's access (Read checked on every call): what an agent
+   * attaches to a message, or links from one. Over `maxBytes`, only its size is read (`bytes` null).
+   */
+  async readWorkspaceFile(chat: AgentChat, input: { workspace?: string; path: string }, maxBytes: number): Promise<WorkspaceFileRead> {
+    const { target, name, filePath } = await this.resolveReadable(chat, input);
+    const read = await readSourceFile(await this.sourceFor(chat, target.id), filePath, maxBytes).catch((error) => {
+      // Says which workspace, and keeps the error's code (a folder is told apart from a missing file).
+      throw Object.assign(new Error(`${filePath} in ${name}: ${error instanceof Error ? error.message : String(error)}`), {
+        code: (error as { code?: unknown })?.code,
+      });
+    });
+    return { workspaceId: target.id, workspaceName: name, path: filePath, name: fileNameOf(filePath), ...read };
+  }
+
+  /**
+   * Saves bytes into one of the chat's workspaces it may write (a message's file it keeps): at `path` (or a workspace
+   * link), never over a file there unless `overwrite`. Answers where it went.
+   */
+  async writeWorkspaceFile(
+    chat: AgentChat,
+    input: { workspace?: string; path: string },
+    bytes: Buffer,
+    overwrite = false,
+  ): Promise<{ workspaceId: string; workspaceName: string; path: string; link: string }> {
+    const { target, name, filePath } = await this.resolveReadable(chat, input);
+    if (!target.write) throw new Error(`This chat cannot write to workspace ${name}; save it in one it can write (see list_workspaces).`);
+    const chatId = await this.store.id(chat);
+    const destination = await this.service(chat).fileDestination(
+      `chat:${chat.droneId}:${chat.chatName}`,
+      chatId ? `chat:${chatId}` : `chat:${chat.droneId}:${chat.chatName}`,
       target.id,
     );
-    if (!source) throw new Error(`Workspace ${target.id} cannot be read right now.`);
-    const info = await source.stat(filePath);
-    if (info?.type !== 'file') throw new Error(`${filePath} is not a file in ${target.id}.`);
-    const size = Number(info.size) || 0;
-    if (size > maxBytes) throw new Error(`${filePath} is ${size} bytes; attachments are at most ${maxBytes} bytes.`);
-    const chunks: Buffer[] = [];
-    const CHUNK = 1024 * 1024;
-    for (let offset = 0; offset < size; ) {
-      const chunk = await source.readChunk(filePath, offset, Math.min(CHUNK, size - offset));
-      const bytes = Buffer.from(String(chunk?.dataBase64 ?? ''), 'base64');
-      if (!bytes.length) break;
-      chunks.push(bytes);
-      offset += bytes.length;
-    }
-    return { name: filePath.split('/').filter(Boolean).pop() || filePath, bytes: Buffer.concat(chunks) };
+    if (!destination) throw new Error(`Workspace ${name} cannot be written right now.`);
+    await writeDestinationFile(destination, filePath, bytes, overwrite);
+    return {
+      workspaceId: target.id,
+      workspaceName: name,
+      path: filePath,
+      link: formatWorkspaceLink({ workspace: workspaceLinkRef(target), path: filePath, line: null, column: null }),
+    };
+  }
+
+  /** A file the chat attaches: refused when it is over `maxBytes`. */
+  async readFile(chat: AgentChat, input: { workspace?: string; path: string }, maxBytes: number): Promise<{ name: string; bytes: Buffer }> {
+    const read = await this.readWorkspaceFile(chat, input, maxBytes);
+    if (!read.bytes) throw new Error(`${read.path} is ${read.size} bytes; attachments are at most ${maxBytes} bytes.`);
+    return { name: read.name, bytes: read.bytes };
+  }
+
+  /** The workspaces (ids) the chat may read now: those whose links open for it. None for a native chat. */
+  async readableWorkspaces(chat: AgentChat): Promise<Set<string>> {
+    if (await this.store.native?.(chat)) return new Set();
+    // The chat's selection only: asked for every member of a channel a link is sent to, so no catalog is built.
+    const access = await this.read(chat).catch(() => null);
+    return new Set((access?.targets ?? []).filter((target) => target.read).map((target) => target.id));
   }
 
   /** Runs one blip workspace tool over the chat's current selection. */

@@ -220,21 +220,22 @@ test('edits keep earlier versions, tell other subscribers with old and new text,
         createdAt: at,
       },
     );
-    const subscribe = async (chatId: string) =>
+    const subscribe = async (chatId: string, extra: { mentionsOnly?: boolean } = {}) =>
       (
         await subscriptions.upsert({
           subscriber: { chatId, droneId: 'drone-a', chatName: chatId },
           provider: 'drone-hub',
           resourceType: 'change_request',
           resourceId: String(request.number),
-          resourceConfig: { requestNumber: request.number, droneId: 'drone-a', stateVersion: request.stateVersion },
-          events: ['change_request.comment.edited'],
+          resourceConfig: { requestNumber: request.number, droneId: 'drone-a', stateVersion: request.stateVersion, ...extra },
+          events: extra.mentionsOnly ? ['change_request.comment.created', 'change_request.comment.edited'] : ['change_request.comment.edited'],
           intent: 'Answer comments.',
           maxActive: 50,
         })
       ).subscription.id;
     const authorSubscription = await subscribe('author-chat');
     const reviewerSubscription = await subscribe('reviewer-chat');
+    const plannerSubscription = await subscribe('planner-chat', { mentionsOnly: true });
     const service = new ResourceSubscriptionService({
       repository: subscriptions,
       readChatStatus: async () => ({ idle: true, reason: 'idle', latest: null }),
@@ -269,6 +270,12 @@ test('edits keep earlier versions, tell other subscribers with old and new text,
     await changeRequests.updateComment('r1', { body: 'Re-reviewed: one finding.', at: t2 });
     await changeRequests.updateComment('r1', { body: 'Re-reviewed again.', at: t2 });
     await changeRequests.updateComment('a1', { body: 'Note, edited.', at: t1 });
+    // A mentions subscriber hears the comment that mentions it, not an edit that keeps the mention.
+    await changeRequests.insertComment({
+      thread: { threadId: 'm1', requestId: request.id, revision: 1, anchor: { kind: 'request' }, createdAt: at },
+      comment: comment('m1', 'reviewer-chat', '[@planner](chat://planner-chat) can you check the plan?'),
+    });
+    await changeRequests.updateComment('m1', { body: '[@planner](chat://planner-chat) can you check the plan, please?', at: t2 });
 
     assert.deepEqual(changeRequests.listCommentVersions('r1'), [
       { body: 'Four findings.', writtenAt: at, replacedAt: t1 },
@@ -292,7 +299,7 @@ test('edits keep earlier versions, tell other subscribers with old and new text,
             )
             .all(subscription) as Array<{ content: string; summary: string }>,
       );
-    const toAuthor = delivered(authorSubscription);
+    const toAuthor = delivered(authorSubscription).filter((row) => JSON.parse(row.content).comment.commentId === 'r1');
     assert.deepEqual(
       toAuthor.map((row) => [JSON.parse(row.content).comment.previousBody, JSON.parse(row.content).comment.body]),
       [
@@ -305,6 +312,11 @@ test('edits keep earlier versions, tell other subscribers with old and new text,
     assert.deepEqual(
       delivered(reviewerSubscription).map((row) => JSON.parse(row.content).comment.body),
       ['Note, edited.'],
+    );
+
+    assert.deepEqual(
+      delivered(plannerSubscription).map((row) => JSON.parse(row.content).comment.body),
+      ['[@planner](chat://planner-chat) can you check the plan?'],
     );
 
     await changeRequests.updateComment('r1', { body: '', at: t2, deleted: true });

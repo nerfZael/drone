@@ -26,12 +26,24 @@ export type ChatWorkspaceOption = ChatWorkspaceTarget & {
   chatHome?: { chatId: string; droneId: string; chatName: string; droneName: string };
 };
 
+/** Who last gave a chat access to a workspace, and what (the Hub's record; the user's own choices are not listed). */
+export type ChatWorkspaceGrant = {
+  at: string;
+  /** Another chat, the user (from a message's link), or the Hub for a Topic, an issue or a change request. */
+  by: { kind: 'chat'; label: string; chatId?: string } | { kind: 'user'; reason?: string } | { kind: 'hub'; reason: string };
+  read: boolean;
+  write: boolean;
+  execute: boolean;
+};
+
 export type ChatWorkspaceCatalog = {
   revision: string;
   access: ChatWorkspaceAccess;
   defaults: ChatWorkspaceAccess;
   workspaces: ChatWorkspaceOption[];
   devices: Array<{ id: string; name: string; error?: string }>;
+  /** The latest grant of each workspace to this chat, by workspace id, where one was recorded. */
+  grants?: Record<string, ChatWorkspaceGrant>;
 };
 
 /** Strict at the save boundary; an empty selection intentionally grants no workspace access. */

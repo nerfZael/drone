@@ -103,6 +103,7 @@ export function ChangeRequestTimeline({
           <div className="pl-12">
           <CommentComposer
             placeholder="Comment on this change request"
+            draftKey={`change-request:${request.number}`}
             onSubmit={async (body) => {
               await addChangeRequestComment(request.number, { body, revision });
               onThreadsChanged();

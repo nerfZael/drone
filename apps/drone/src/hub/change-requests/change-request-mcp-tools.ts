@@ -1,3 +1,4 @@
+import { attachmentsSchema } from '../message-files/attachment-schema';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
@@ -470,7 +471,7 @@ export function registerChangeRequestMcpTools(
     {
       title: 'Comment on a change request',
       description:
-        "Start a comment thread on a change request, or reply with replyTo (a thread or comment id). Without path the comment is on the whole request; with path only, on that file; with startLine (and endLine for a range), on those lines of the 'new' side (the proposed file, default) or the 'old' side (the file before the change), numbered as in that revision's file. The path must be one the revision changes. Comments never notify anyone directly; chats that subscribe to change_request.comment.created hear about them.",
+        "Start a comment thread on a change request, or reply with replyTo (a thread or comment id). Without path the comment is on the whole request; with path only, on that file; with startLine (and endLine for a range), on those lines of the 'new' side (the proposed file, default) or the 'old' side (the file before the change), numbered as in that revision's file. The path must be one the revision changes. Comments notify no one directly; chats that subscribe to change_request.comment.created hear about them, and a chat you mention as @drone/chat (its drone and chat name, as list_chats shows them) hears about the comment.",
       inputSchema: {
         requestNumber: z.number().int().positive(),
         body: z.string().min(1),
@@ -480,6 +481,7 @@ export function registerChangeRequestMcpTools(
         endLine: z.number().int().positive().optional(),
         revision: z.number().int().positive().optional(),
         replyTo: z.string().optional(),
+        attachments: attachmentsSchema.describe('Files from your workspaces to copy into the request\'s home; the comment shows each (images inline).'),
       },
     },
     async (args) => {

@@ -1,18 +1,20 @@
 import React from 'react';
 import type { MarkdownTextMentionLink } from '../chat/MarkdownMessage';
 import { MarkdownMessage } from '../chat/MarkdownMessage';
+import type { MarkdownFileReference } from '../chat/MarkdownMessage';
+import { openWorkspaceLink } from '../workspaces/workspace-links';
 import { copyText } from '../app/clipboard';
 import { IconCopy } from '../chat/icons';
 import { UiSpinner } from '../../ui/components';
 import { SidebarContextMenu } from '../app/SidebarContextMenu';
-import type { ChannelAttachment, ChannelAuthor, ChannelMember, ChannelMessage } from './channels-api';
-import { formatBytes } from '../app/selected-drone-workspace-utils';
+import type { ChannelAuthor, ChannelMember, ChannelMessage } from './channels-api';
+import { MessageFiles } from './MessageFiles';
+import type { DroneSummary } from '../types';
 import { formatClockTime, formatLongDay } from '../app/date-format';
 import { authorDisplay, avatarInitial, avatarTone, groupChannelMessages, plainPreview, sharedDroneName, type AvatarTone } from './channel-presentation';
 import { IconArrowDown, IconCheckSmall, IconHash, IconReply } from './channel-icons';
 import { IconTrash } from '../icons';
 import { copyImageToClipboard, downloadFile } from '../media/image-actions';
-import { AttachmentViewerDialog, portalContainerOf, type ViewedAttachment } from '../media/AttachmentViewerDialog';
 
 const TONE_COLOR: Record<AvatarTone | 'self', string> = {
   accent: 'var(--accent)',
@@ -84,6 +86,11 @@ function dayLabel(at: string): string {
   return formatLongDay(date, today);
 }
 
+/** A workspace link in a message opens in the File Explorer and editor; plain paths name no workspace here. */
+function openLinkedFile(ref: MarkdownFileReference): void {
+  if (ref.link) openWorkspaceLink(ref.link);
+}
+
 function AuthorName({ author, onOpenChat, onMessageChat }: {
   author: ChannelAuthor;
   onOpenChat: (droneId: string, chatName: string) => void;
@@ -123,64 +130,6 @@ function AuthorName({ author, onOpenChat, onMessageChat }: {
         />
       ) : null}
     </>
-  );
-}
-
-/** Files sent with a message: images shown, other files as chips. Each opens the stored file. */
-function MessageAttachments({ attachments }: { attachments: readonly ChannelAttachment[] }) {
-  // Images open in the viewer (full window, zoom and pan); a middle- or modifier-click still opens the file.
-  const [viewed, setViewed] = React.useState<{ attachment: ViewedAttachment; container?: HTMLElement } | null>(null);
-  if (!attachments.length) return null;
-  const images = attachments.filter((attachment) => attachment.kind === 'image');
-  const files = attachments.filter((attachment) => attachment.kind !== 'image');
-  return (
-    <div className="mt-1.5 flex flex-col gap-1.5" data-channel-attachments="">
-      {images.length ? (
-        <div className="flex flex-wrap items-start gap-1.5">
-          {images.map((attachment) => (
-            <a
-              key={attachment.fileName}
-              href={attachment.url}
-              target="_blank"
-              rel="noreferrer"
-              title={`${attachment.name} · ${formatBytes(attachment.size)}`}
-              onClick={(event) => {
-                if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                event.preventDefault();
-                setViewed({ attachment: { kind: 'image', name: attachment.name, src: attachment.url }, container: portalContainerOf(event.currentTarget) });
-              }}
-              className="block cursor-zoom-in overflow-hidden rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--panel-alt)]"
-            >
-              <img src={attachment.url} alt={attachment.name} loading="lazy" className="block max-h-60 max-w-[min(24rem,100%)] object-contain" />
-            </a>
-          ))}
-        </div>
-      ) : null}
-      {files.length ? (
-        <div className="flex flex-wrap gap-1.5">
-          {files.map((attachment) => (
-            <a
-              key={attachment.fileName}
-              href={attachment.url}
-              target="_blank"
-              rel="noreferrer"
-              {...(attachment.kind === 'file' ? { download: attachment.name } : {})}
-              title={attachment.kind === 'text' ? `Open ${attachment.name}` : `Save ${attachment.name}`}
-              className="inline-flex h-8 max-w-[18rem] items-center gap-2 rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--panel-alt)] px-2.5 text-12 text-[var(--fg-secondary)] hover:border-[var(--border)] hover:text-[var(--fg)]"
-            >
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" aria-hidden="true">
-                <path d="M4 1.75h5l3 3v9.5H4z" />
-                <path d="M9 1.75v3h3" />
-                {attachment.kind === 'text' ? <path d="M6 8h4M6 10.5h4" strokeLinecap="round" /> : null}
-              </svg>
-              <span className="min-w-0 truncate">{attachment.name}</span>
-              <span className="shrink-0 text-11 tabular-nums text-[var(--muted-dim)]">{formatBytes(attachment.size)}</span>
-            </a>
-          ))}
-        </div>
-      ) : null}
-      {viewed ? <AttachmentViewerDialog attachment={viewed.attachment} portalContainer={viewed.container} onClose={() => setViewed(null)} /> : null}
-    </div>
   );
 }
 
@@ -237,6 +186,7 @@ function CopyButton({ text }: { text: string }) {
 }
 
 type Props = {
+  channelId: string;
   channelName: string;
   /** How the conversation is named: `#name`, or a DM's two agents. */
   label: string;
@@ -263,6 +213,8 @@ type Props = {
   /** Your direct messages with an author; with it, clicking an author's name offers its chat or messages. */
   onMessageChat?: (droneId: string, chatName: string, chatId: string) => void;
   emptyState: React.ReactNode;
+  /** For keeping a message's files in a drone's workspace. */
+  droneById?: Readonly<Record<string, DroneSummary>>;
 };
 
 /** How far above the end the reader has to be before "Jump to latest" shows. */
@@ -291,6 +243,8 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
   onOpenChat,
   onMessageChat,
   emptyState,
+  channelId,
+  droneById,
 }: Props) {
   // A message's right-click menu, with the text selected in it and the link under the pointer, if any.
   const [messageMenu, setMessageMenu] = React.useState<{
@@ -512,16 +466,16 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
                     {!showHeader && messageStatus?.messageId === message.id ? (
                       <div className="flex min-w-0 items-end gap-2">
                         <div className="dh-channel-message-body min-w-0 text-[length:var(--chat-font-size,14px)] leading-relaxed text-[var(--fg)]">
-                          <MarkdownMessage text={message.text} textMentionLinks={mentionLinks} onOpenTextMention={openMention} />
+                          <MarkdownMessage text={message.text} textMentionLinks={mentionLinks} onOpenTextMention={openMention} onOpenFileReference={openLinkedFile} workspaceLinksOnly />
                         </div>
                         <span className="shrink-0 pb-1">{messageStatus.node}</span>
                       </div>
                     ) : message.text.trim() ? (
                       <div className="dh-channel-message-body min-w-0 text-[length:var(--chat-font-size,14px)] leading-relaxed text-[var(--fg)]">
-                        <MarkdownMessage text={message.text} textMentionLinks={mentionLinks} onOpenTextMention={openMention} />
+                        <MarkdownMessage text={message.text} textMentionLinks={mentionLinks} onOpenTextMention={openMention} onOpenFileReference={openLinkedFile} workspaceLinksOnly />
                       </div>
                     ) : null}
-                    {message.attachments?.length ? <MessageAttachments attachments={message.attachments} /> : null}
+                    {message.attachments?.length || message.links?.length ? <MessageFiles channelId={channelId} message={message} droneById={droneById} /> : null}
                   </div>
                 </div>
                 <div className={`pointer-events-none absolute right-4 z-10 flex ${showHeader ? '-top-2' : '-top-4'} items-center gap-px rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--panel-raised)] p-0.5 opacity-0 shadow-[var(--shadow-menu)] group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100`}>

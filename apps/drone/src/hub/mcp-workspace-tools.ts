@@ -158,7 +158,7 @@ export function registerAgentChatWorkspaceTools(
     {
       title: 'List workspaces',
       description:
-        "List the workspaces this chat may use through the other DroneHub workspace tools: repositories and folders on this device, drone containers, and folders shared by other devices. Shows each workspace's id, what it allows (read, write, execute), the default, which one is your own workspace, which one is your home (a folder of your own, deleted with this chat), and its link. To link to a file in a workspace from Markdown you write (a README, a report, a chat reply), append the path relative to the workspace's root to its link, percent-encoding spaces, and #L12 for a line: [the loop](workspace://Guides/gauntlet-loop.md#L40). The user opens these links in DroneHub, and every path argument of these tools accepts one as written.",
+        "List the workspaces this chat may use through the other DroneHub workspace tools: repositories and folders on this device, drone containers, and folders shared by other devices. Shows each workspace's id, what it allows (read, write, execute), the default, which one is your own workspace, which one is your home (a folder of your own, deleted with this chat), and its link. To link to a file in a workspace from Markdown you write (a README, a report, a chat reply), append the path relative to the workspace's root to its link, percent-encoding spaces, and #L12 for a line: [the loop](workspace://host:workspace-…/gauntlet-loop.md#L40). The user opens these links in DroneHub, and every path argument of these tools accepts one as written.",
       inputSchema: {},
       annotations: annotations('list_workspaces'),
     },

@@ -4,6 +4,7 @@ import { ISSUE_STATUS_LABELS, issueScopeKey, type IssueEvent, type IssueStatus }
 import { UiButton, UiPaneState } from '../../ui';
 import { useAppConfirmDialog } from '../../ui/AppConfirmDialog';
 import { MarkdownMessage } from '../chat/MarkdownMessage';
+import { LinkedFiles } from '../channels/MessageFiles';
 import {
   AgentColorsProvider,
   CommentComposer,
@@ -13,7 +14,7 @@ import {
 import { relativeChangeRequestTime } from '../changeRequests/change-request-presentation';
 import { requestOpenChangeRequest } from '../changeRequests/change-request-navigation';
 import { openChannel } from '../channels/channels-ui-store';
-import { ComposerHomeContext, insertAtCursor, useHomeAttachments } from '../homes/home-attachments';
+import { ComposerHomeContext } from '../homes/home-attachments';
 import { HomeExplorer } from '../homes/HomeExplorer';
 import { HomePageSwitch } from '../homes/home-page';
 import { announceIssuesChanged, issueMediaResolver, issuesApi, type IssueDetail, type IssueMention } from './issues-api';
@@ -33,48 +34,27 @@ function Section({ title, children, aside }: { title: string; children: React.Re
   );
 }
 
-/** Pasted or dropped images and files go into the issue's home; the text gets a link to each. */
+/**
+ * The description, in the composer chats and comments use (voice, live dictation, the full editor, links); files
+ * attached go into the issue's home and the text shows each.
+ */
 function DescriptionEditor({ detail, initial, onSave, onCancel }: {
   detail: IssueDetail;
   initial: string;
   onSave: (text: string) => Promise<void>;
   onCancel: () => void;
 }) {
-  const [text, setText] = React.useState(initial);
-  const [busy, setBusy] = React.useState(false);
-  const ref = React.useRef<HTMLTextAreaElement>(null);
-  const attachments = useHomeAttachments(detail.home, (snippet) => insertAtCursor(ref.current, setText, snippet), "the issue's home");
-  const note = attachments.note;
   return (
-    <div className="flex flex-col gap-2">
-      <textarea
-        ref={ref}
-        autoFocus
-        value={text}
-        rows={10}
-        onChange={(event) => setText(event.target.value)}
-        onPaste={attachments.onPaste}
-        onDrop={attachments.onDrop}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault();
-            setBusy(true);
-            void onSave(text).finally(() => setBusy(false));
-          }
-          if (event.key === 'Escape') onCancel();
-        }}
-        placeholder="Markdown. Paste or drop images to add them; mention other issues as I-12."
-        className="min-h-40 w-full resize-y rounded-[var(--radius-medium)] border border-[var(--field-border)] bg-[var(--field-bg)] p-3 font-mono text-12 leading-relaxed text-[var(--field-fg)] outline-none focus:border-[var(--accent-muted)]"
-      />
-      <div className="flex items-center gap-2">
-        {note ? <span className="min-w-0 flex-1 truncate text-12 text-[var(--muted)]">{note}</span> : <span className="flex-1 text-11 text-[var(--muted-dim)]">Ctrl+Enter saves</span>}
-        <UiButton size="small" variant="ghost" onClick={onCancel}>Cancel</UiButton>
-        <UiButton size="small" variant="primary" loading={busy} onClick={() => {
-          setBusy(true);
-          void onSave(text).finally(() => setBusy(false));
-        }}>Save</UiButton>
-      </div>
-    </div>
+    <CommentComposer
+      autoFocus
+      placeholder="Markdown. Attach images and files; mention other issues as I-12. Ctrl+Enter saves."
+      submitLabel="Save"
+      longForm
+      initialBody={initial}
+      home={detail.home}
+      onCancel={onCancel}
+      onSubmit={onSave}
+    />
   );
 }
 
@@ -149,6 +129,7 @@ export function IssueDetailPane({ number, revision, onOpenIssue, onClose }: {
     resolve: (threadId, resolved) => issuesApi.resolveThread(number, threadId, resolved),
     versions: (commentId) => issuesApi.commentVersions(number, commentId),
     resolveImageSrc,
+    linkSource: { kind: 'issue', id: number },
   }), [number, resolveImageSrc]);
 
   if (error && !detail) return <UiPaneState kind="error" title="This issue failed to load" description={error} />;
@@ -256,6 +237,7 @@ export function IssueDetailPane({ number, revision, onOpenIssue, onClose }: {
             other={issue.description ? (
               <div className="dh-markdown min-w-0 text-13" onDoubleClick={() => setEditingDescription(true)}>
                 <MarkdownMessage text={issue.description} resolveImageSrc={resolveImageSrc} />
+                <LinkedFiles source={{ kind: 'issue', id: issue.number }} messageId="description" text={issue.description} />
               </div>
             ) : (
               <button type="button" onClick={() => setEditingDescription(true)} className="text-left text-12 text-[var(--muted-dim)] hover:text-[var(--muted)]">
@@ -288,6 +270,7 @@ export function IssueDetailPane({ number, revision, onOpenIssue, onClose }: {
               ))}
               <CommentComposer
                 placeholder="Comment"
+                draftKey={`issue:${issue.number}`}
                 onSubmit={async (body) => {
                   await issuesApi.comment(issue.number, body);
                   announceIssuesChanged();

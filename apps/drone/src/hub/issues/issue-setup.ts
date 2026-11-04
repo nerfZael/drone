@@ -11,13 +11,15 @@ import { issueHomes } from './issue-homes';
 import { IssueRepository } from './issue-repository';
 import { IssueService, type IssueChat, type IssueServiceDependencies } from './issue-service';
 import { registerIssueRoutes } from './issue-routes';
+import { readAgentAttachments } from '../message-files/agent-attachments';
+import { saveFilesIntoHome } from '../message-files/home-files';
 
 /** Issues on this Hub: the store, the service, and its API. Null without the Hub database. */
 export function setUpIssues(input: {
   router: HubRouter;
   database: HubDatabase | null;
   resolveChat: (chatId: string) => IssueChat | null;
-  workspaces: Pick<AgentChatWorkspaces, 'reconcileAccess'>;
+  workspaces: Pick<AgentChatWorkspaces, 'reconcileAccess' | 'readFile'>;
   /** The repository (main checkout) of the drone a chat is in, if any. */
   repoOf: (chat: IssueChat) => string | null;
   /** Event subscriptions hear about issue changes through this. */
@@ -49,7 +51,7 @@ export function setUpIssues(input: {
     publish: input.publish,
     access: {
       grantWrite: async (chat, targetId) => {
-        await input.workspaces.reconcileAccess(chat, targetId, (current) => ({ read: true, write: true, execute: current?.execute ?? false }));
+        await input.workspaces.reconcileAccess(chat, targetId, (current) => ({ read: true, write: true, execute: current?.execute ?? false }), { kind: 'hub', reason: 'an issue it created or is assigned' });
       },
       revokeWrite: async (chat, targetId) => {
         await input.workspaces.reconcileAccess(chat, targetId, () => null);
@@ -73,7 +75,16 @@ export function setUpIssues(input: {
     log: input.log,
   });
   loadTopics();
-  registerIssueRoutes(input.router, { service, homes });
+  registerIssueRoutes(input.router, {
+    service,
+    homes,
+    attachFiles: async (chatId, refs, root) => {
+      const chat = input.resolveChat(chatId);
+      if (!chat) throw new Error('That chat is in the trash or deleted.');
+      const files = await readAgentAttachments(refs, (file, maxBytes) => input.workspaces.readFile(chat, file, maxBytes));
+      return saveFilesIntoHome(root, files);
+    },
+  });
   setIssueMentionHook((text, mention) => {
     // A built-in chat's reply names only its chat id: its drone and name open it, and label it.
     const chatId = typeof mention.source.chatId === 'string' ? mention.source.chatId : '';

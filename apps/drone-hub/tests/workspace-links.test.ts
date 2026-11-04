@@ -22,15 +22,41 @@ describe('workspace links in Markdown', () => {
     expect(render('`workspace://Guides/notes.md`')).toContain('aria-label="Open file Guides/notes.md"');
   });
 
+  test('where only workspace links open (a channel), plain paths stay text', () => {
+    const html = renderToStaticMarkup(React.createElement(MarkdownMessage, {
+      text: '[notes](workspace://Guides/notes.md) and `src/app.ts:4` and `workspace://Guides/a.md`',
+      onOpenFileReference: () => {},
+      workspaceLinksOnly: true,
+    }));
+    expect(html).toContain('href="workspace://Guides/notes.md"');
+    expect(html).toContain('aria-label="Open file Guides/a.md"');
+    expect(html).not.toContain('aria-label="Open file src/app.ts');
+  });
+
   test('other schemes are still made safe', () => {
     expect(render('[x](javascript:alert(1))')).not.toContain('javascript:');
   });
 
-  test('where files do not open, a workspace link is not followed as a web link', () => {
-    expect(render('[the loop](workspace://Guides/gauntlet-loop.md)', false)).not.toContain('workspace://');
+  test('every Markdown view opens workspace links as files, never as web links; plain paths open only where a view resolves them', () => {
+    const bare = render('[the loop](workspace://Guides/gauntlet-loop.md) and `src/app.ts`', false);
+    expect(bare).toContain('href="workspace://Guides/gauntlet-loop.md"');
+    expect(bare).toContain('aria-label="Open file Guides/gauntlet-loop.md"');
+    expect(bare).not.toContain('target="_blank"');
+    expect(bare).not.toContain('aria-label="Open file src/app.ts"');
     // The editor's preview opens links itself.
     const preview = renderToStaticMarkup(React.createElement(MarkdownMessage, { text: '[the loop](workspace://Guides/a.md)', onOpenLink: () => true }));
     expect(preview).toContain('href="workspace://Guides/a.md"');
+  });
+});
+
+describe('change request references', () => {
+  test('CR #42 and CR-42 link to the request, not inside code or other links', () => {
+    const html = render('See CR #42, CR-7 and `CR #9`, [CR #3](https://x.test) and ACR-5.');
+    expect(html).toContain('href="change-request://42"');
+    expect(html).toContain('href="change-request://7"');
+    expect(html).not.toContain('change-request://9');
+    expect(html).not.toContain('change-request://3');
+    expect(html).not.toContain('change-request://5');
   });
 });
 
@@ -86,5 +112,17 @@ describe('resolving workspace links', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe('bare workspace links', () => {
+  test('are clickable in prose, not in code or inside links, without the sentence punctuation', () => {
+    const html = render('See workspace://host:workspace-a/notes.md. Also `workspace://host:workspace-a/code.md` and [x](workspace://host:workspace-a/x.md)');
+    expect(html).toContain('href="workspace://host:workspace-a/notes.md"');
+    expect(html).toContain('aria-label="Open file host:workspace-a/notes.md"');
+    expect(html).toContain('notes.md</a>.');
+    // Inline code keeps opening as a file, as before; the link stays one link.
+    expect(html.match(/href="workspace:\/\/host:workspace-a\/x\.md"/g)).toHaveLength(1);
+    expect(html).not.toContain('&lt;workspace');
   });
 });

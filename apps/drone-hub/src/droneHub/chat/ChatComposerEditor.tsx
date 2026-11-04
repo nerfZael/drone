@@ -49,6 +49,8 @@ type ChatComposerEditorProps = {
   fillHeight?: boolean;
   /** Keep input and keyboard focus scoped to an editor that can move between windows. */
   portable?: boolean;
+  /** `@` completions, as the text box's menu offers them: who can be mentioned, and what each inserts. */
+  mentionOptions?: (query: string) => Array<{ key: string; label: string; detail?: string | null; insert: string }>;
 };
 
 function clampSelection(selection: ChatComposerSelection, value: string): ChatComposerSelection {
@@ -76,9 +78,14 @@ export const ChatComposerEditor = React.forwardRef<
     maxHeight,
     fillHeight,
     portable,
+    mentionOptions,
   },
   forwardedRef,
 ) {
+  const mentionOptionsRef = React.useRef(mentionOptions);
+  mentionOptionsRef.current = mentionOptions;
+  const mentionProviderRef = React.useRef<{ dispose: () => void } | null>(null);
+  React.useEffect(() => () => mentionProviderRef.current?.dispose(), []);
   const themeId = useDroneHubUiStore((state) => state.themeId);
   const monacoTheme = desktopMonacoTheme(themeId);
   const editorZoomLevel = useEditorZoomLevel();
@@ -208,6 +215,42 @@ export const ChatComposerEditor = React.forwardRef<
         onSendQueuedRef.current();
       });
       editor.onDidPaste(() => editor.getModel()?.detectIndentation(true, 2));
+      // `@` offers who can be mentioned, as the text box's menu does. Providers are per language, so it answers only
+      // for this editor's own text.
+      mentionProviderRef.current?.dispose();
+      mentionProviderRef.current = null;
+      if (model && mentionOptionsRef.current) {
+        mentionProviderRef.current = monaco.languages.registerCompletionItemProvider(model.getLanguageId(), {
+          triggerCharacters: ['@'],
+          provideCompletionItems: (asked: typeof model, position: any) => {
+            const options = mentionOptionsRef.current;
+            if (asked !== editor.getModel() || !options) return { suggestions: [] };
+            const before = asked.getLineContent(position.lineNumber).slice(0, position.column - 1);
+            const match = /(^|[\s(\[{"'])@([A-Za-z0-9_/-]*)$/.exec(before);
+            if (!match) return { suggestions: [] };
+            const query = match[2]!;
+            const range = {
+              startLineNumber: position.lineNumber,
+              endLineNumber: position.lineNumber,
+              startColumn: position.column - query.length - 1,
+              endColumn: position.column,
+            };
+            return {
+              // Asked again as the query grows: the options are filtered here, not by Monaco.
+              incomplete: true,
+              suggestions: options(query.toLowerCase()).map((option, index) => ({
+                label: option.label,
+                detail: option.detail ?? undefined,
+                kind: monaco.languages.CompletionItemKind.User,
+                insertText: `${option.insert} `,
+                filterText: `@${query}`,
+                sortText: String(index).padStart(3, '0'),
+                range,
+              })),
+            };
+          },
+        });
+      }
       editor.onDidChangeCursorSelection(() => onSelectionChange(readSelection()));
       editor.onDidFocusEditorText(() => onFocusRef.current?.());
       applySelection(selectionRef.current);
@@ -226,6 +269,8 @@ export const ChatComposerEditor = React.forwardRef<
       cursorBlinking: readOnly ? 'solid' : 'blink',
       ariaLabel,
       automaticLayout: true,
+      // The @ suggestions show above the composer's frame, not cut off by a one-line editor.
+      fixedOverflowWidgets: true,
       detectIndentation: true,
       insertSpaces: true,
       tabSize: 2,

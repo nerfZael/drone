@@ -77,6 +77,34 @@ export type ChannelMessage = {
   delivery?: 'waiting' | 'delivered' | 'failed';
   /** Files sent with it; `url` loads one. */
   attachments?: ChannelAttachment[];
+  /** Workspace files its text links to, each with the copy kept from when it was sent. */
+  links?: ChannelLink[];
+};
+
+/** A workspace file a message links to, as its author could read it when sending. */
+export type ChannelLink = {
+  index: number;
+  link: string;
+  name: string;
+  workspaceId: string | null;
+  workspaceName: string | null;
+  path: string | null;
+  size: number | null;
+  /** The copy kept from when it was sent; null when none was kept. */
+  copyUrl: string | null;
+  copyKind?: 'image' | 'text' | 'file';
+  /** Why its author could not read it. */
+  unavailable?: string;
+  /** It names a folder: it opens in the File Explorer, with nothing to copy. */
+  folder?: boolean;
+};
+
+/** A linked file now: against the version sent, and who cannot open it live. */
+export type ChannelLinkState = {
+  index: number;
+  live: 'same' | 'changed' | 'missing' | 'unknown';
+  error?: string;
+  cannotOpen: { chatId: string; handle: string }[];
 };
 
 export type ChannelAttachment = { name: string; fileName: string; mime: string; size: number; kind: 'image' | 'text' | 'file'; url: string };
@@ -107,7 +135,8 @@ export const deleteChannelMessage = (channelId: string, messageId: string) =>
   requestJson(`${path(channelId)}/messages/${encodeURIComponent(messageId)}`, { method: 'DELETE' });
 export const markChannelRead = (channelId: string, seq: number) => post(`${path(channelId)}/read`, { seq });
 /** A file to send with a message: as the chat composers attach them, with the bytes inline. */
-export type ChannelAttachmentUpload = { name: string; mime: string; size: number; dataBase64: string };
+/** A file sent with a message: its bytes inline (images, pasted text), or a plain file uploaded ahead (`uploadId`). */
+export type ChannelAttachmentUpload = { name: string; mime: string; size: number } & ({ dataBase64: string } | { uploadId: string });
 
 export const sendChannelMessage = async (channelId: string, text: string, replyTo: string | null, attachments: ChannelAttachmentUpload[] = []) =>
   (await post<{ message: ChannelMessage }>(`${path(channelId)}/messages`, {
@@ -115,6 +144,11 @@ export const sendChannelMessage = async (channelId: string, text: string, replyT
     ...(replyTo ? { replyTo } : {}),
     ...(attachments.length ? { attachments } : {}),
   })).message;
+export const fetchLinkStates = async (channelId: string, messageId: string, signal?: AbortSignal) =>
+  (await requestJson<{ links: ChannelLinkState[] }>(`${path(channelId)}/messages/${encodeURIComponent(messageId)}/links`, { signal })).links;
+/** Gives a member Read on a linked file's workspace, so the link opens for it. */
+export const grantLinkAccess = (channelId: string, messageId: string, index: number, chatId: string) =>
+  post(`${path(channelId)}/messages/${encodeURIComponent(messageId)}/links/${index}/grant`, { chatId });
 export const addChannelMembers = (channelId: string, members: ChannelChatRef[]) =>
   post<{ added: ChannelMember[]; alreadyMembers: string[]; subscriptionErrors?: Array<{ chatId: string; error: string }> }>(
     `${path(channelId)}/members`,
@@ -135,7 +169,9 @@ export const setChannelDirectMessages = (channelId: string, allow: boolean) =>
   post(`${path(channelId)}/direct-messages`, { allow });
 export const resumeDirectChannel = (channelId: string) => post(`${path(channelId)}/resume`, {});
 
-export type ChannelSettings = { directMessagesByDefault: boolean };
+export type ChannelSettings = { directMessagesByDefault: boolean; filesQuotaBytes: number };
+/** What files in channels take now, against their limit. */
+export type ChannelFileStorage = { usedBytes: number; quotaBytes: number };
 export const updateChannelSettings = async (patch: Partial<ChannelSettings>) =>
   (await post<{ settings: ChannelSettings }>('/api/channel-settings', patch)).settings;
 export function useChannelSettings(enabled = true) {
@@ -143,6 +179,12 @@ export function useChannelSettings(enabled = true) {
     queryKey: ['channels', 'settings'],
     queryFn: async ({ signal }) => (await requestJson<{ settings: ChannelSettings }>('/api/channel-settings', { signal })).settings,
     enabled,
+  });
+}
+export function useChannelFileStorage() {
+  return useQuery({
+    queryKey: ['channels', 'file-storage'],
+    queryFn: async ({ signal }) => (await requestJson<{ files: ChannelFileStorage }>('/api/channel-settings', { signal })).files,
   });
 }
 

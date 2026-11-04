@@ -1178,7 +1178,7 @@ export function DroneFilesDock({
       ? visibleEntries.filter((candidate) => selectedPaths.has(candidate.path))
       : [entry];
     event.dataTransfer.effectAllowed = 'copyLink';
-    setFsEntriesDragData(event.dataTransfer, droneId, dragged.map((candidate) => ({ path: candidate.path, directory: candidate.kind === 'directory' })));
+    setFsEntriesDragData(event.dataTransfer, droneId, dragged.map((candidate) => ({ path: candidate.path, directory: candidate.kind === 'directory' })), String(homePath ?? ''));
     event.dataTransfer.setData('text/plain', dragged.map((candidate) => candidate.path).join('\n'));
   };
 

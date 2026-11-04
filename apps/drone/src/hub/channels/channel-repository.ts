@@ -14,6 +14,7 @@ import type {
   ChannelMessageMention,
   ChannelMessageRecord,
   ChannelMessageAttachment,
+  ChannelMessageLink,
 } from './channel-model';
 import { USER_HANDLE, directChannelKey, userDirectChannelKey } from './channel-model';
 
@@ -98,14 +99,25 @@ export const CHANNEL_MIGRATIONS: readonly HubDatabaseMigration[] = [
       connection.exec(`ALTER TABLE channel_messages ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]';`);
     },
   },
+  {
+    version: 4,
+    name: 'message links',
+    migrate(connection) {
+      connection.exec(`ALTER TABLE channel_messages ADD COLUMN links_json TEXT NOT NULL DEFAULT '[]';`);
+    },
+  },
 ];
 
 export type ChannelSettings = {
   /** New rooms let their members message each other directly. */
   directMessagesByDefault: boolean;
+  /** What files sent and linked in all channels may take together, in bytes. */
+  filesQuotaBytes: number;
 };
 
-const DEFAULT_CHANNEL_SETTINGS: ChannelSettings = { directMessagesByDefault: true };
+export const DEFAULT_CHANNEL_FILES_QUOTA_BYTES = 5 * 1024 ** 3;
+
+const DEFAULT_CHANNEL_SETTINGS: ChannelSettings = { directMessagesByDefault: true, filesQuotaBytes: DEFAULT_CHANNEL_FILES_QUOTA_BYTES };
 
 type ChannelRow = {
   id: string;
@@ -151,6 +163,7 @@ type MessageRow = {
   mentions_user: number;
   via_chat: number;
   attachments_json?: string;
+  links_json?: string;
 };
 
 export type ChannelSummaryRecord = Channel & {
@@ -168,6 +181,7 @@ export type NewChannelMessage = {
   mentionsUser: boolean;
   viaChat?: boolean;
   attachments?: ChannelMessageAttachment[];
+  links?: ChannelMessageLink[];
   /** Direct channels with the user: the user's message now waits for an answer; an agent's settles it. */
   tracksReply?: boolean;
   /**
@@ -458,6 +472,28 @@ export class ChannelRepository {
     });
   }
 
+  /** The files each channel's messages keep (attachments and link copies), by content id, for the files sweep. */
+  keptFileBlobs(): Map<string, Set<string>> {
+    return this.database.read((connection) => {
+      const out = new Map<string, Set<string>>();
+      for (const row of connection.prepare('SELECT id FROM channels').all() as Array<{ id: string }>) out.set(row.id, new Set());
+      const rows = connection
+        .prepare(`SELECT channel_id, attachments_json, links_json FROM channel_messages WHERE attachments_json != '[]' OR links_json != '[]'`)
+        .all() as Array<{ channel_id: string; attachments_json: string; links_json: string }>;
+      for (const row of rows) {
+        const kept = out.get(row.channel_id) ?? new Set<string>();
+        out.set(row.channel_id, kept);
+        try {
+          for (const attachment of JSON.parse(row.attachments_json) as ChannelMessageAttachment[]) if (attachment?.blob) kept.add(attachment.blob);
+          for (const link of JSON.parse(row.links_json) as ChannelMessageLink[]) if (link?.copy?.blob) kept.add(link.copy.blob);
+        } catch {
+          // A broken row keeps nothing.
+        }
+      }
+      return out;
+    });
+  }
+
   readSettings(): ChannelSettings {
     return this.database.read((connection) => {
       const rows = connection.prepare('SELECT key, value_json FROM channel_settings').all() as Array<{
@@ -469,6 +505,7 @@ export class ChannelRepository {
         try {
           const value = JSON.parse(row.value_json);
           if (row.key === 'directMessagesByDefault' && typeof value === 'boolean') settings.directMessagesByDefault = value;
+          if (row.key === 'filesQuotaBytes' && Number.isSafeInteger(value) && value > 0) settings.filesQuotaBytes = value;
         } catch {
           // A broken value keeps the default.
         }
@@ -704,8 +741,8 @@ export class ChannelRepository {
           INSERT INTO channel_messages (
             id, channel_id, seq, created_at, author_kind, author_chat_id, author_drone_id,
             author_chat_name, author_drone_name, text, reply_to_id, mentions_json, mentions_user, via_chat,
-            attachments_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            attachments_json, links_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
         )
         .run(
@@ -724,6 +761,7 @@ export class ChannelRepository {
           input.mentionsUser ? 1 : 0,
           input.viaChat ? 1 : 0,
           JSON.stringify(input.attachments ?? []),
+          JSON.stringify(input.links ?? []),
         );
       // The user has read everything up to their own message.
       connection
@@ -915,6 +953,13 @@ function messageFromRow(row: MessageRow): ChannelMessageRecord {
   } catch {
     attachments = [];
   }
+  let links: ChannelMessageLink[] = [];
+  try {
+    const parsed = JSON.parse(row.links_json ?? '[]');
+    if (Array.isArray(parsed)) links = parsed;
+  } catch {
+    links = [];
+  }
   return {
     id: row.id,
     channelId: row.channel_id,
@@ -933,6 +978,7 @@ function messageFromRow(row: MessageRow): ChannelMessageRecord {
     text: row.text,
     replyToId: row.reply_to_id,
     attachments,
+    links,
     mentions,
     mentionsUser: Boolean(row.mentions_user),
     viaChat: Boolean(row.via_chat),

@@ -85,12 +85,12 @@ export const workspacePort: TopicWorkspacePort = {
 type StoredAccessReader = (chat: { droneId: string; chatName: string }) => unknown;
 
 export function accessPort(
-  workspaces: Pick<AgentChatWorkspaces, 'reconcileAccess' | 'accessById'>,
+  workspaces: Pick<AgentChatWorkspaces, 'reconcileAccess' | 'accessById'> & Partial<Pick<AgentChatWorkspaces, 'grantsFor'>>,
   readStoredAccess?: StoredAccessReader,
 ): TopicAccessPort {
   return {
     reconcile: async (chat, workspaceId, decide) => {
-      await workspaces.reconcileAccess({ droneId: chat.droneId, chatName: chat.chatName }, userWorkspaceTargetId(workspaceId), decide);
+      await workspaces.reconcileAccess({ droneId: chat.droneId, chatName: chat.chatName }, userWorkspaceTargetId(workspaceId), decide, { kind: 'hub', reason: 'a Topic it is in' });
     },
     accessByWorkspace: async (chat) => {
       // The saved selection is what the chat has: reading it builds no catalog and makes no home or first selection.
@@ -101,6 +101,17 @@ export function accessPort(
       for (const [targetId, permissions] of byTarget) {
         const id = workspaceIdOfTarget(targetId);
         if (id) out.set(id, permissions);
+      }
+      return out;
+    },
+    grantedByWorkspace: async (chat) => {
+      const out = new Map<string, string>();
+      if (!workspaces.grantsFor) return out;
+      const grants = await workspaces.grantsFor({ droneId: chat.droneId, chatName: chat.chatName }).catch(() => ({}));
+      for (const [targetId, grant] of Object.entries(grants)) {
+        const id = workspaceIdOfTarget(targetId);
+        if (!id) continue;
+        out.set(id, grant.by.kind === 'chat' ? `given by ${grant.by.label}` : grant.by.kind === 'user' ? 'given by you' : `given for ${grant.by.reason}`);
       }
       return out;
     },
@@ -122,7 +133,7 @@ function storedAccessById(value: unknown): Map<string, { read: boolean; write: b
 export function setUpTopics(input: {
   router: HubRouter;
   channels: ChannelService | null;
-  workspaces: Pick<AgentChatWorkspaces, 'reconcileAccess' | 'accessById'>;
+  workspaces: Pick<AgentChatWorkspaces, 'reconcileAccess' | 'accessById'> & Partial<Pick<AgentChatWorkspaces, 'grantsFor'>>;
   resolveChats: (chatIds: string[]) => Map<string, ChannelChatLocation>;
   changeRequests?: () => TopicChangeRequestRecord[];
   chats?: TopicChatPort;

@@ -1,3 +1,4 @@
+import { WorkspaceGrantLog, type WorkspaceGrantEntry } from '../src/hub/assistant/workspace-grant-log';
 import { afterEach, describe, expect, test } from 'bun:test';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -38,6 +39,7 @@ function fixture(options: { homes?: boolean; native?: string[]; files?: Record<s
   const stored = new Map<string, ChatWorkspaceAccess>();
   const key = (chat: AgentChat) => `${chat.droneId}/${chat.chatName}`;
   const calls: Array<{ id: string; tool: string; args: Record<string, unknown> }> = [];
+  const grantLog: WorkspaceGrantEntry[] = [];
   const workspaces = new AgentChatWorkspaces(
     {
       workspaceInventory: async () => ({ drones, hostWorkspaces: buildHostWorkspaces(drones, [], [], await homes.list()) }),
@@ -73,8 +75,9 @@ function fixture(options: { homes?: boolean; native?: string[]; files?: Record<s
       native: async (chat) => Boolean(options.native?.includes(key(chat))),
     },
     homes,
+    new WorkspaceGrantLog({ read: async () => [...grantLog], write: async (entries) => { grantLog.splice(0, grantLog.length, ...entries); } }),
   );
-  return { workspaces, stored, calls, directory, renamed };
+  return { workspaces, stored, calls, directory, renamed, grantLog };
 }
 
 describe('agent chat workspaces', () => {
@@ -172,8 +175,9 @@ describe('agent chat workspaces', () => {
       catalog.revision,
     );
     expect((await workspaces.list(chat)).workspaces.map(({ id, link }) => ({ id, link }))).toEqual([
-      { id: 'drone:box', link: 'workspace://box/' },
-      { id: 'drone:other', link: 'workspace://other/' },
+      // By id, which every chat resolves the same way and which survives renames.
+      { id: 'drone:box', link: 'workspace://drone:box/' },
+      { id: 'drone:other', link: 'workspace://drone:other/' },
     ]);
 
     await workspaces.run(chat, 'read_file', { path: 'workspace://other/docs/a%20b.txt#L3' });
@@ -380,6 +384,28 @@ describe('granting workspace access', () => {
     await workspaces.save(one, { targets: [catalog.access.targets[0]], defaultTargetId: 'drone:box' }, catalog.revision);
     expect((await workspaces.catalog(two)).access.targets.find((target) => target.id === home)?.write).toBe(true);
     await expect(workspaces.grant(one, two, { workspace: home, read: true })).rejects.toThrow('This chat has no workspace');
+  });
+
+  test('grants made for someone are recorded per chat and workspace; the user\'s own choices are not', async () => {
+    const { workspaces, grantLog } = fixture({ homes: true });
+    const home = chatHomeTargetId('c-box');
+    await workspaces.grant(one, two, { workspace: 'default home (box)', write: true });
+    expect(await workspaces.grantsFor(two)).toEqual({
+      [home]: expect.objectContaining({ by: { kind: 'chat', label: 'default', chatId: 'c-box' }, read: true, write: true, execute: false }),
+    });
+    // The same again changes nothing, so nothing new is written.
+    await workspaces.grant(one, two, { workspace: 'default home (box)', write: true });
+    expect(grantLog).toHaveLength(1);
+    // The Hub's grants say what for; taking access away is not a grant.
+    await workspaces.reconcileAccess(two, 'drone:box', () => ({ read: true, write: false, execute: false }), { kind: 'hub', reason: 'a Topic it is in' });
+    expect((await workspaces.grantsFor(two))['drone:box']?.by).toEqual({ kind: 'hub', reason: 'a Topic it is in' });
+    await workspaces.reconcileAccess(two, 'drone:box', () => null, { kind: 'hub', reason: 'a Topic it is in' });
+    expect(grantLog).toHaveLength(2);
+    // The user's picker saves are theirs: not listed.
+    const catalog = await workspaces.catalog(two);
+    await workspaces.save(two, catalog.access, catalog.revision);
+    expect(grantLog).toHaveLength(2);
+    expect(await workspaces.grantsFor(one)).toEqual({});
   });
 });
 

@@ -1,3 +1,4 @@
+import { chatMentionIds } from '../mentions/chat-mentions';
 import crypto from 'node:crypto';
 
 import {
@@ -1308,6 +1309,7 @@ export class SqliteChangeRequestRepository implements ChangeRequestRepository {
         body: comment.body,
         author: comment.author,
         threadChatIds: threadChatIds(connection, comment.threadId),
+        mentionedChatIds: chatMentionIds(comment.body),
       };
       appendChangeRequestOutboxEvent(connection, {
         ...createChangeRequestDomainEvent(request, 'change_request.comment.created', comment.createdAt),
@@ -1402,6 +1404,8 @@ export class SqliteChangeRequestRepository implements ChangeRequestRepository {
           previousBody: before.body,
           author: comment.author,
           threadChatIds: threadChatIds(connection, before.thread_id),
+          // Only chats the edit newly mentions: one mentioned before heard about it then.
+          mentionedChatIds: chatMentionIds(patch.body).filter((id) => !chatMentionIds(before.body).includes(id)),
         },
       });
     });

@@ -459,6 +459,8 @@ export class ResourceSubscriptionService {
      * request's own chat or a person. Change request agents get these.
      */
     changeRequestRepliesOnly?: boolean;
+    /** Issue and change request subscriptions: only comments that mention the subscriber. */
+    mentionsOnly?: boolean;
   }): Promise<{ created: boolean; subscription: ResourceSubscription; idle?: boolean }> {
     const subscriber = normalizeSubscriber(input.subscriber);
     const resource = normalizeResource(input.provider, input.resourceType, input.resourceId);
@@ -537,9 +539,11 @@ export class ResourceSubscriptionService {
               droneId: changeRequestResource.droneId,
               stateVersion: changeRequestResource.stateVersion,
               ...(input.changeRequestRepliesOnly ? { repliesOnly: true } : {}),
+              ...(input.mentionsOnly ? { mentionsOnly: true } : {}),
             },
           }
         : {}),
+      ...(input.mentionsOnly && resource.resourceType === 'issue' ? { resourceConfig: { mentionsOnly: true } } : {}),
       ...(workspaceConfig ? { resourceConfig: workspaceConfig } : {}),
       // Resubscribing without one keeps the settle time it has.
       ...(settleMs !== undefined ? { settleMs } : {}),
@@ -563,6 +567,31 @@ export class ResourceSubscriptionService {
       ...result, subscription: this.withResourceLabel(result.subscription),
       ...(idle === undefined ? {} : { idle }),
     };
+  }
+
+  /**
+   * A chat mentioned in an issue's or change request's comment hears about mentions there: subscribed to them unless it
+   * already has a subscription to that issue or request (which hears them anyway). Nothing for a closed request.
+   */
+  async subscribeToMentions(input: {
+    subscriber: ResourceSubscriptionSubscriber;
+    resourceType: 'issue' | 'change_request';
+    resourceId: string;
+  }): Promise<{ created: boolean }> {
+    const existing = this.deps.repository
+      .list(input.subscriber.chatId, true)
+      .find((item) => item.provider === 'drone-hub' && item.resourceType === input.resourceType && item.resourceId === input.resourceId);
+    if (existing && (existing.status === 'active' || existing.status === 'paused')) return { created: false };
+    const result = await this.subscribe({
+      subscriber: input.subscriber,
+      provider: 'drone-hub',
+      resourceType: input.resourceType,
+      resourceId: input.resourceId,
+      events: input.resourceType === 'issue' ? ['issue.comment.created'] : ['change_request.comment.created', 'change_request.comment.edited'],
+      intent: 'You were mentioned in a comment here. Read it and answer in its thread if it asks something of you.',
+      mentionsOnly: true,
+    });
+    return { created: result.created };
   }
 
   listCustomEvents(input: { query?: string; after?: string; limit?: number }) {

@@ -218,6 +218,12 @@ export class CompanionWorkspaceService {
     return targets.find((target) => target.descriptor.id === workspaceId)?.transfer?.source;
   }
 
+  /** One selected workspace's file writer (chunked, checking Write on every call): for the Hub to save a file a chat asks for. */
+  async fileDestination(runId: string, reader: string, workspaceId: string) {
+    const { targets } = await this.buildTargets(runId, () => {}, undefined, undefined, reader);
+    return targets.find((target) => target.descriptor.id === workspaceId)?.transfer?.destination;
+  }
+
   private async buildTargets(
     runId: string,
     assertActive: () => void,

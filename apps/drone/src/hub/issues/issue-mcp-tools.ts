@@ -1,3 +1,4 @@
+import { attachmentsSchema } from '../message-files/attachment-schema';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
@@ -49,6 +50,7 @@ export function registerIssueMcpTools(
         description: z.string().max(50_000).optional().describe('Markdown. Mention other issues as I-12.'),
         scope: scopeSchema.optional(),
         assignee: z.string().optional().describe("'user' (the default), 'me', or a chat id."),
+        attachments: attachmentsSchema.describe('Files from your workspaces to copy into the issue\'s home; the description shows each (images inline).'),
       },
     },
     async (args) => toolResult(await post('/api/issues', args)),
@@ -126,7 +128,7 @@ export function registerIssueMcpTools(
     {
       title: 'Comment on issue',
       description:
-        'Add a comment to an issue: a new thread, or (replyTo: a thread or comment id from get_issue) a reply. With edit (a comment id) it changes your own comment instead; with resolve (a thread id) it resolves or reopens that thread.',
+        'Add a comment to an issue: a new thread, or (replyTo: a thread or comment id from get_issue) a reply. Mention a chat as @drone/chat (its drone and chat name, as list_chats shows them): it hears about the comment. With edit (a comment id) it changes your own comment instead; with resolve (a thread id) it resolves or reopens that thread.',
       inputSchema: {
         issue: issueRef,
         body: z.string().max(20_000).optional(),
@@ -134,13 +136,14 @@ export function registerIssueMcpTools(
         edit: z.string().optional().describe('Your comment to change, by id.'),
         resolve: z.string().optional().describe('A thread to resolve, by id.'),
         resolved: z.boolean().optional().describe('With resolve: false reopens the thread.'),
+        attachments: attachmentsSchema.describe('Files from your workspaces to copy into the issue\'s home; the comment shows each (images inline).'),
       },
     },
     async (args) => {
       const number = issueNumber(args.issue);
       if (args.resolve) return toolResult(await post(`/api/issues/${number}/threads/${encodeURIComponent(args.resolve)}/resolve`, { resolved: args.resolved !== false }));
       if (args.edit) return toolResult(await post(`/api/issues/${number}/comments/${encodeURIComponent(args.edit)}`, { body: args.body }));
-      return toolResult(await post(`/api/issues/${number}/comments`, { body: args.body, replyTo: args.replyTo ?? null }));
+      return toolResult(await post(`/api/issues/${number}/comments`, { body: args.body, replyTo: args.replyTo ?? null, ...(args.attachments?.length ? { attachments: args.attachments } : {}) }));
     },
   );
 

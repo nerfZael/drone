@@ -73,6 +73,8 @@ export type ArchiveSearchHit = { turn: number; snippet: string };
 export type ArchiveStorage = {
   transcripts: { chats: number; drones: number; turns: number; originalBytes: number; storedBytes: number; fileBytes: number };
   homes: { count: number; bytes: number; files: number };
+  /** Deleted channels: their messages stay; their files can be purged. */
+  channels: { count: number; messages: number; fileBytes: number; files: number };
 };
 
 export type ArchiveHomeEntry = { name: string; path: string; kind: 'file' | 'directory'; bytes: number | null };
@@ -142,7 +144,50 @@ const ARCHIVE_MIGRATIONS: readonly HubDatabaseMigration[] = [
       `);
     },
   },
+  {
+    version: 2,
+    name: 'archived channels',
+    migrate(connection) {
+      connection.exec(`
+        CREATE TABLE archived_channels (
+          channel_id TEXT NOT NULL PRIMARY KEY,
+          kind TEXT NOT NULL,
+          name TEXT NOT NULL,
+          created_at TEXT,
+          deleted_at TEXT NOT NULL,
+          message_count INTEGER NOT NULL,
+          members_json TEXT NOT NULL,
+          messages BLOB NOT NULL,
+          file_bytes INTEGER NOT NULL,
+          files INTEGER NOT NULL,
+          archived_at TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
+
+/** A deleted channel as the archive keeps it: its messages, members, and the files they sent and linked. */
+export type ArchiveChannelInput = {
+  channelId: string;
+  kind: string;
+  name: string;
+  createdAt: string | null;
+  deletedAt: string;
+  members: unknown[];
+  messages: unknown[];
+};
+
+export type ArchivedChannelSummary = {
+  channelId: string;
+  kind: string;
+  name: string;
+  createdAt: string | null;
+  deletedAt: string;
+  messageCount: number;
+  fileBytes: number;
+  files: number;
+};
 
 const CHAT_ID = /^[A-Za-z0-9_-]{1,128}$/;
 const HOME_FILE_READ_LIMIT = 512 * 1024;
@@ -468,6 +513,8 @@ export class ArchiveStore {
     const drones = db.prepare('SELECT COUNT(*) AS count FROM archived_drones').get() as any;
     const homes = db.prepare(`SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS bytes, COALESCE(SUM(files), 0) AS files
       FROM archived_chat_homes`).get() as any;
+    const channels = db.prepare(`SELECT COUNT(*) AS count, COALESCE(SUM(message_count), 0) AS messages,
+      COALESCE(SUM(file_bytes), 0) AS bytes, COALESCE(SUM(files), 0) AS files FROM archived_channels`).get() as any;
     const fileBytes = ['', '-wal', '-shm'].reduce((total, suffix) => {
       try {
         return total + fs.statSync(`${this.databasePath}${suffix}`).size;
@@ -485,7 +532,96 @@ export class ArchiveStore {
         fileBytes,
       },
       homes: { count: Number(homes.count), bytes: Number(homes.bytes), files: Number(homes.files) },
+      channels: { count: Number(channels.count), messages: Number(channels.messages), fileBytes: Number(channels.bytes), files: Number(channels.files) },
     };
+  }
+
+  get channelFilesDirectory(): string {
+    return path.join(this.root, 'channel-files');
+  }
+
+  /**
+   * Keeps a deleted channel: its messages (gzipped) and members here, and its files folder moved beside them, so what
+   * was said and sent there can still be read. Returns the bytes of files taken.
+   */
+  async archiveChannel(input: ArchiveChannelInput, folder: string | null): Promise<{ fileBytes: number; files: number }> {
+    if (!CHAT_ID.test(input.channelId)) throw new Error(`Invalid channel id: ${input.channelId}`);
+    let size = { bytes: 0, files: 0 };
+    if (folder) {
+      size = await directorySize(folder);
+      const target = path.join(this.channelFilesDirectory, input.channelId);
+      await fs.promises.mkdir(this.channelFilesDirectory, { recursive: true });
+      await fs.promises.rm(target, { recursive: true, force: true });
+      try {
+        await fs.promises.rename(folder, target);
+      } catch (error: any) {
+        if (error?.code !== 'EXDEV') throw error;
+        await fs.promises.cp(folder, target, { recursive: true, verbatimSymlinks: true });
+        await fs.promises.rm(folder, { recursive: true, force: true });
+      }
+    }
+    this.db().prepare(`INSERT OR REPLACE INTO archived_channels
+      (channel_id, kind, name, created_at, deleted_at, message_count, members_json, messages, file_bytes, files, archived_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+      input.channelId,
+      input.kind,
+      input.name,
+      input.createdAt,
+      input.deletedAt,
+      input.messages.length,
+      JSON.stringify(input.members),
+      zlib.gzipSync(JSON.stringify(input.messages)),
+      size.bytes,
+      size.files,
+      new Date().toISOString(),
+    );
+    return { fileBytes: size.bytes, files: size.files };
+  }
+
+  listChannels(): ArchivedChannelSummary[] {
+    return (this.db().prepare(`SELECT channel_id, kind, name, created_at, deleted_at, message_count, file_bytes, files
+      FROM archived_channels ORDER BY deleted_at DESC`).all() as any[]).map((row) => ({
+      channelId: row.channel_id,
+      kind: row.kind,
+      name: row.name,
+      createdAt: row.created_at,
+      deletedAt: row.deleted_at,
+      messageCount: Number(row.message_count),
+      fileBytes: Number(row.file_bytes),
+      files: Number(row.files),
+    }));
+  }
+
+  readChannel(channelId: string): (ArchivedChannelSummary & { members: unknown[]; messages: unknown[] }) | null {
+    const row = this.db().prepare('SELECT * FROM archived_channels WHERE channel_id = ?').get(channelId) as any;
+    if (!row) return null;
+    return {
+      channelId: row.channel_id,
+      kind: row.kind,
+      name: row.name,
+      createdAt: row.created_at,
+      deletedAt: row.deleted_at,
+      messageCount: Number(row.message_count),
+      fileBytes: Number(row.file_bytes),
+      files: Number(row.files),
+      members: JSON.parse(row.members_json),
+      messages: JSON.parse(zlib.gunzipSync(row.messages).toString('utf8')),
+    };
+  }
+
+  /** Deletes archived channels' files; their messages stay. Returns what was freed. */
+  async purgeChannelFiles(): Promise<{ count: number; bytes: number; files: number }> {
+    const { count, fileBytes, files } = this.storage().channels;
+    this.db().prepare('UPDATE archived_channels SET file_bytes = 0, files = 0').run();
+    const doomed = `${this.channelFilesDirectory}.purging-${process.pid}-${Date.now()}`;
+    try {
+      await fs.promises.rename(this.channelFilesDirectory, doomed);
+    } catch (error: any) {
+      if (error?.code !== 'ENOENT') throw error;
+      return { count, bytes: fileBytes, files };
+    }
+    await fs.promises.rm(doomed, { recursive: true, force: true });
+    return { count, bytes: fileBytes, files };
   }
 
   /**
