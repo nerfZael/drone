@@ -62,7 +62,10 @@ export function routeComposerFocus(
 
   // A surface with one composer of its own (a channel): clicking anywhere in it makes that composer the target,
   // so Q records and S sends there rather than in the drone's chat.
-  const composerScope = target.closest<HTMLElement>(COMPOSER_SCOPE_SELECTOR);
+  // Dockview focuses a window's content container just after a click inside it: that is still working in the
+  // window's channel, not leaving it for the main chat.
+  const composerScope = target.closest<HTMLElement>(COMPOSER_SCOPE_SELECTOR)
+    ?? (target.matches('.dv-content-container') ? target.querySelector<HTMLElement>(COMPOSER_SCOPE_SELECTOR) : null);
   if (composerScope) composerScope.setAttribute('data-composer-scope-active', 'true');
   if (composerScope && !target.closest(COMPOSER_SELECTOR)) {
     const scoped = composerScope.querySelector<HTMLElement>(COMPOSER_SELECTOR);

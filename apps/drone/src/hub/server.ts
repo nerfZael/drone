@@ -409,6 +409,7 @@ import {
 import { ResourceSubscriptionRepository } from './subscriptions/resource-subscription-repository';
 import { ResourceSubscriptionService } from './subscriptions/resource-subscription-service';
 import { ChannelRepository } from './channels/channel-repository';
+import { channelMessagePreviewText } from './channels/channel-model';
 import { ChannelService } from './channels/channel-service';
 import { registerChannelRoutes } from './channels/channel-routes';
 import { registerChangeRequestFeature } from './change-requests/register-change-request-feature';
@@ -6399,6 +6400,8 @@ async function startDroneHubApiServerWithLifecycle(
       ? new ChannelService({
           repository: channelRepository,
           subscriptions: resourceSubscriptionService,
+          // What an agent attaches comes from its own workspaces, read with its access as its file tools do.
+          readChatFile: (chat, file, maxBytes) => agentChatWorkspaces.readFile(chat, file, maxBytes),
           appendEventInTransaction: (connection, event) =>
             resourceSubscriptionRepository.appendEventInTransaction(connection, event),
           resolveChats: (chatIds) => resourceSubscriptionRepository.resolveChatResources(chatIds),
@@ -6412,7 +6415,7 @@ async function startDroneHubApiServerWithLifecycle(
               channelId: channel.id,
               channelName: channel.name,
               channelKind: channel.directWithUser ? 'user_direct' : channel.kind,
-              body: message.text.slice(0, 500),
+              body: channelMessagePreviewText(message).slice(0, 500),
             }),
           deliveryStates: (eventIds) => resourceSubscriptionRepository.eventDeliveryStates(eventIds),
           readChatStatus: (location) => readIdleStatus(location),

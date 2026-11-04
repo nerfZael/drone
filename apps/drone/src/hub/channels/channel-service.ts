@@ -16,6 +16,7 @@ import {
   directChannelRunLength,
   channelSubscriptionModeFromEvents,
   normalizeChannelMessageText,
+  channelMessagePreviewText,
   normalizeChannelName,
   normalizeChannelSubscriptionMode,
   parseChannelMentions,
@@ -27,10 +28,20 @@ import {
   type ChannelMemberRecord,
   type ChannelMessageAuthor,
   type ChannelMessageMention,
+  type ChannelMessageAttachment,
   type ChannelMessageRecord,
   type ChannelSubscriptionMode,
 } from './channel-model';
 import { ReplyAlreadySettledError, type ChannelRepository, type ChannelSettings } from './channel-repository';
+import {
+  CHANNEL_ATTACHMENT_LIMITS,
+  attachmentFromBytes,
+  channelAttachmentKind,
+  discardChannelAttachments,
+  readChannelAttachment,
+  removeChannelAttachments,
+  storeChannelAttachments,
+} from './channel-attachments';
 
 export class ChannelError extends Error {
   constructor(
@@ -83,6 +94,18 @@ export type ChannelMessageView = {
   viaChat?: boolean;
   /** The user's messages in a direct channel with an agent: whether the agent has it yet. */
   delivery?: 'waiting' | 'delivered' | 'failed';
+  /** Files sent with it: the Hub UI loads `url`; agents read them with read_channel_attachment. */
+  attachments?: ChannelAttachmentView[];
+};
+
+export type ChannelAttachmentView = {
+  name: string;
+  /** Names it in read_channel_attachment, and in `url`. */
+  fileName: string;
+  mime: string;
+  size: number;
+  kind: 'image' | 'text' | 'file';
+  url: string;
 };
 
 export type ChannelSummaryView = {
@@ -123,6 +146,14 @@ export type ChannelMentionNotification = {
 
 export type ChannelServiceDependencies = {
   repository: ChannelRepository;
+  /** Where message attachments are kept; the Hub's data folder unless given (tests). */
+  attachmentsRoot?: string;
+  /** A file from one of a chat's workspaces, read with that chat's access: what an agent attaches. */
+  readChatFile?: (
+    chat: { droneId: string; chatName: string },
+    file: { workspace?: string; path: string },
+    maxBytes: number,
+  ) => Promise<{ name: string; bytes: Buffer }>;
   subscriptions: Pick<
     ResourceSubscriptionService,
     'setChannelSubscription' | 'channelSubscriptions' | 'cancelChannelSubscriptions'
@@ -271,6 +302,7 @@ export class ChannelService {
     if (blocker) throw new ChannelError(409, blocker);
     await this.deps.subscriptions?.cancelChannelSubscriptions(channel.id);
     await this.repository.deleteChannel(channel.id);
+    await removeChannelAttachments(channel.id, this.deps.attachmentsRoot);
     await this.topicHooks?.channelDeleted(channel.id).catch((error) =>
       this.deps.log?.('warn', 'a deleted channel is still listed in its Topic', { channelId: channel.id, error: String(error) }));
     hubChangeEvents.emitChannelsChange(null);
@@ -341,14 +373,14 @@ export class ChannelService {
    */
   async sendDirectMessage(
     actor: Extract<ChannelActor, { kind: 'chat' }>,
-    input: { to: unknown; text: unknown; replyTo?: unknown },
+    input: { to: unknown; text: unknown; replyTo?: unknown; attachments?: unknown },
   ): Promise<{ channel: { id: string; name: string }; message: ChannelMessageView; warning?: string }> {
     let subscribeWarning: string | null = null;
     if (isUserRef(input.to)) {
       const self = this.deps.resolveChats([actor.chatId]).get(actor.chatId);
       if (!self) throw new ChannelError(403, 'this chat is not known to the Hub');
       const { channel, warning } = await this.ensureUserDirect(self);
-      const message = await this.postMessage(actor, channel.id, { text: input.text, replyTo: input.replyTo });
+      const message = await this.postMessage(actor, channel.id, { text: input.text, replyTo: input.replyTo, attachments: input.attachments });
       return { channel: { id: channel.id, name: `@${USER_HANDLE}` }, message, ...(warning ? { warning } : {}) };
     }
     const target = this.resolveDirectTarget(actor.chatId, input.to);
@@ -385,7 +417,7 @@ export class ChannelService {
         hubChangeEvents.emitChannelsChange(null);
       }
     }
-    const message = await this.postMessage(actor, channel.id, { text: input.text, replyTo: input.replyTo });
+    const message = await this.postMessage(actor, channel.id, { text: input.text, replyTo: input.replyTo, attachments: input.attachments });
     return {
       channel: { id: channel.id, name: `@${target.handle}` },
       message,
@@ -665,6 +697,42 @@ export class ChannelService {
     return { channelId: channel.id, subscription: mode };
   }
 
+  private async agentAttachments(author: Extract<ChannelMessageAuthor, { kind: 'chat' }>, refs: unknown[]) {
+    if (!this.deps.readChatFile) throw new Error('attaching files is unavailable here');
+    if (refs.length > CHANNEL_ATTACHMENT_LIMITS.count) throw new Error(`attach at most ${CHANNEL_ATTACHMENT_LIMITS.count} files`);
+    const out = [];
+    let total = 0;
+    for (const ref of refs) {
+      const file = typeof ref === 'string' ? { path: ref } : (ref ?? {}) as { path?: unknown; workspace?: unknown; name?: unknown };
+      const path = String(file.path ?? '').trim();
+      if (!path) throw new Error('each attachment needs a path in one of your workspaces');
+      const read = await this.deps.readChatFile(
+        { droneId: author.droneId, chatName: author.chatName },
+        { path, ...(typeof file.workspace === 'string' && file.workspace.trim() ? { workspace: file.workspace.trim() } : {}) },
+        CHANNEL_ATTACHMENT_LIMITS.bytesEach,
+      );
+      total += read.bytes.length;
+      if (total > CHANNEL_ATTACHMENT_LIMITS.bytesTotal) throw new Error(`attachments are at most ${CHANNEL_ATTACHMENT_LIMITS.bytesTotal} bytes together`);
+      const name = typeof file.name === 'string' && file.name.trim() ? file.name.trim() : read.name;
+      out.push(attachmentFromBytes(name, read.bytes));
+    }
+    return out;
+  }
+
+  /** One attachment's bytes, for the user or a member chat that may read the channel. */
+  async readAttachment(actor: ChannelActor, channelId: string, messageId: string, fileName: string) {
+    const channel = this.requireChannel(channelId);
+    if (actor.kind === 'chat') {
+      const member = this.requireMember(channel.id, actor);
+      if (!member.canRead) throw new ChannelError(403, 'read access to this channel is turned off for this chat');
+    }
+    const message = this.repository.getMessage(channel.id, messageId);
+    if (!message) throw new ChannelError(404, 'that message is not in this channel');
+    const found = await readChannelAttachment(channel.id, message.attachments, fileName, this.deps.attachmentsRoot);
+    if (!found) throw new ChannelError(404, `no attachment ${fileName} on that message`);
+    return { ...found, kind: channelAttachmentKind(found.attachment) };
+  }
+
   readMessages(
     actor: ChannelActor,
     channelId: string,
@@ -702,7 +770,7 @@ export class ChannelService {
   async postMessage(
     actor: ChannelActor,
     channelId: string,
-    input: { text: unknown; replyTo?: unknown; mentions?: unknown },
+    input: { text: unknown; replyTo?: unknown; mentions?: unknown; attachments?: unknown },
   ): Promise<ChannelMessageView> {
     const channel = this.requireChannel(channelId);
     let author: ChannelMessageAuthor;
@@ -735,9 +803,10 @@ export class ChannelService {
     } else {
       author = { kind: 'user' };
     }
+    const hasAttachments = Array.isArray(input.attachments) && input.attachments.length > 0;
     let text: string;
     try {
-      text = normalizeChannelMessageText(input.text);
+      text = normalizeChannelMessageText(input.text, { allowEmpty: hasAttachments });
     } catch (error) {
       throw new ChannelError(400, error instanceof Error ? error.message : String(error));
     }
@@ -745,6 +814,16 @@ export class ChannelService {
     const replyTo = replyToId ? this.repository.getMessage(channel.id, replyToId) : null;
     if (replyToId && !replyTo) throw new ChannelError(404, 'the message to reply to is not in this channel');
     if (channel.directWithUser && author.kind === 'user') await this.requireAgentListening(channel);
+    let attachments: ChannelMessageAttachment[] = [];
+    if (hasAttachments) {
+      try {
+        // An agent names files in its workspaces; the Hub reads them with its access. The user's arrive as bytes.
+        const raw = author.kind === 'chat' ? await this.agentAttachments(author, input.attachments as unknown[]) : input.attachments;
+        attachments = await storeChannelAttachments(channel.id, raw, this.deps.attachmentsRoot);
+      } catch (error) {
+        throw new ChannelError(400, error instanceof Error ? error.message : String(error));
+      }
+    }
 
     const members = this.repository.listMembers(channel.id);
     const handles = this.memberHandles(members);
@@ -772,24 +851,31 @@ export class ChannelService {
       mentionedChatIds: [...mentionedChatIds],
     };
     const appendEvent = this.deps.appendEventInTransaction;
-    const message = await this.repository.appendMessage(
-      {
-        channelId: channel.id,
-        author,
-        text,
-        replyToId: replyTo?.id ?? null,
-        mentions,
-        mentionsUser,
-        tracksReply: channel.directWithUser,
-      },
-      appendEvent
-        ? (connection, stored) => {
-            for (const event of this.messageEvents(channel, stored, replyTo, handles, routing)) {
-              appendEvent(connection, event);
+    let message: ChannelMessageRecord;
+    try {
+      message = await this.repository.appendMessage(
+        {
+          channelId: channel.id,
+          author,
+          text,
+          replyToId: replyTo?.id ?? null,
+          mentions,
+          mentionsUser,
+          tracksReply: channel.directWithUser,
+          attachments,
+        },
+        appendEvent
+          ? (connection, stored) => {
+              for (const event of this.messageEvents(channel, stored, replyTo, handles, routing)) {
+                appendEvent(connection, event);
+              }
             }
-          }
-        : undefined,
-    );
+          : undefined,
+      );
+    } catch (error) {
+      await discardChannelAttachments(channel.id, attachments, this.deps.attachmentsRoot);
+      throw error;
+    }
     hubChangeEvents.emitChannelsChange(channel.id, 'messages');
     reportIssueMentions(text, {
       sourceKind: 'channel',
@@ -876,10 +962,22 @@ export class ChannelService {
           ? {
               id: replyTo.id,
               author: eventAuthor(replyTo.author, handles),
-              text: preview(replyTo.text, REPLY_PREVIEW_CHARS),
+              text: preview(channelMessagePreviewText(replyTo), REPLY_PREVIEW_CHARS),
             }
           : null,
         mentions: message.mentions.map((mention) => `@${mention.handle}`),
+        // Files sent with it: read each with read_channel_attachment (this channel, this message id, its fileName).
+        ...(message.attachments.length
+          ? {
+              attachments: message.attachments.map((attachment) => ({
+                name: attachment.name,
+                fileName: attachment.fileName,
+                mime: attachment.mime,
+                size: attachment.size,
+                kind: channelAttachmentKind(attachment),
+              })),
+            }
+          : {}),
       },
       routing,
     };
@@ -1019,11 +1117,12 @@ export class ChannelService {
         createdAt: message.createdAt,
         author: authorView(message.author),
         text: message.text,
-        replyTo: reply ? { id: reply.id, author: authorView(reply.author), text: preview(reply.text, REPLY_PREVIEW_CHARS) } : null,
+        replyTo: reply ? { id: reply.id, author: authorView(reply.author), text: preview(channelMessagePreviewText(reply), REPLY_PREVIEW_CHARS) } : null,
         mentions: message.mentions,
         mentionsUser: message.mentionsUser,
         ...(message.viaChat ? { viaChat: true } : {}),
         ...(delivery ? { delivery } : {}),
+        ...(message.attachments.length ? { attachments: attachmentViews(channelId, message) } : {}),
       };
     });
   }
@@ -1218,4 +1317,15 @@ function optionalSeq(raw: unknown, name: string): number | undefined {
   const value = Number(raw);
   if (!Number.isFinite(value) || value < 0) throw new ChannelError(400, `${name} must be a message sequence number`);
   return Math.floor(value);
+}
+
+function attachmentViews(channelId: string, message: ChannelMessageRecord): ChannelAttachmentView[] {
+  return message.attachments.map((attachment) => ({
+    name: attachment.name,
+    fileName: attachment.fileName,
+    mime: attachment.mime,
+    size: attachment.size,
+    kind: channelAttachmentKind(attachment),
+    url: `/api/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(message.id)}/attachments/${encodeURIComponent(attachment.fileName)}`,
+  }));
 }

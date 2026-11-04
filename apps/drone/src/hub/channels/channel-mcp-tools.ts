@@ -8,6 +8,7 @@ type ChatIdentity = { chatId: string; droneId: string; chatName: string };
 export const CHANNEL_MCP_TOOL_NAMES = [
   'list_channels',
   'read_channel_messages',
+  'read_channel_attachment',
   'send_channel_message',
   'send_direct_message',
   'list_channel_members',
@@ -16,13 +17,31 @@ export const CHANNEL_MCP_TOOL_NAMES = [
   'set_channel_subscription',
 ] as const;
 
-export const CHANNEL_READ_ONLY_MCP_TOOL_NAMES = ['list_channels', 'read_channel_messages', 'list_channel_members'] as const;
+export const CHANNEL_READ_ONLY_MCP_TOOL_NAMES = ['list_channels', 'read_channel_messages', 'read_channel_attachment', 'list_channel_members'] as const;
 
 const channelSchema = z
   .string()
   .min(1)
   .max(200)
   .describe('Channel ID, or the channel name (with or without #) among your channels.');
+
+const attachmentsSchema = z
+  .array(
+    z.union([
+      z.string().min(1).max(4000),
+      z.object({
+        path: z.string().min(1).max(4000).describe('The file, relative to the workspace root, or a workspace:// link.'),
+        workspace: z.string().min(1).max(400).optional().describe('Workspace id or name (list_workspaces); your default workspace if left out.'),
+        name: z.string().min(1).max(200).optional().describe('The name to show; the file name if left out.'),
+      }),
+    ]),
+  )
+  .max(8)
+  .optional()
+  .describe(
+    'Files to send with the message, from your workspaces (list_workspaces): a path or workspace:// link, or { path, workspace }. ' +
+      'Readers see images inline and other files as attachments to open; up to 8 files, 6 MB each.',
+  );
 
 const memberSchema = z.union([
   z.string().min(1).max(400).describe('A chat ID or drone/chat; when removing, also a member @handle.'),
@@ -48,6 +67,42 @@ export function registerChannelMcpTools(
   const post = (path: string, body: Record<string, unknown>) =>
     requestJson(path, { method: 'POST', body: JSON.stringify({ ...body, actor: input.chat() }) });
   const channelPath = (channel: string) => `/api/channels/${encodeURIComponent(channel)}`;
+
+  server.registerTool(
+    'read_channel_attachment',
+    {
+      title: 'Read channel attachment',
+      description:
+        'Read a file sent with a channel or direct message: a message lists them under attachments (name, fileName, mime, kind). Images come back as images, text files as text; other files are named only.',
+      inputSchema: {
+        channel: channelSchema,
+        messageId: z.string().min(1).max(200).describe('The id of the message the file was sent with.'),
+        fileName: z.string().min(1).max(200).describe("The attachment's fileName (or name) as the message lists it."),
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (args) => {
+      const result = await requestJson(
+        `${channelPath(args.channel)}/messages/${encodeURIComponent(args.messageId)}/attachments/${encodeURIComponent(args.fileName)}/content?${actorQuery()}`,
+        { method: 'GET' },
+      );
+      const attachment = result?.attachment ?? {};
+      const label = `${attachment.name ?? args.fileName} (${attachment.mime ?? 'unknown type'}, ${attachment.size ?? '?'} bytes)`;
+      if (typeof result?.dataBase64 === 'string') {
+        return {
+          content: [
+            { type: 'image' as const, data: result.dataBase64, mimeType: String(attachment.mime ?? 'image/png') },
+            { type: 'text' as const, text: label },
+          ],
+        };
+      }
+      if (typeof result?.text === 'string') {
+        const note = result?.note ? ` ${result.note}` : '';
+        return { content: [{ type: 'text' as const, text: `${label}${note}\n\n${result.text}` }] };
+      }
+      return toolResult({ attachment, note: result?.note });
+    },
+  );
 
   server.registerTool(
     'list_channels',
@@ -90,9 +145,10 @@ export function registerChannelMcpTools(
         'Post a markdown message to a channel as this chat. Needs send access. Mention members with @handle in the text (list_channel_members shows handles) and the user with @user; mentions also accepts handles. replyTo answers a specific message by ID; replying to a message notifies its author like a mention. Members subscribed to mentions are woken by mentions and replies; members subscribed to all messages are woken by every message. Your own messages never wake you.',
       inputSchema: {
         channel: channelSchema,
-        text: z.string().min(1).max(20_000),
+        text: z.string().max(20_000).describe('The message. May be empty when it carries attachments.'),
         replyTo: z.string().min(1).max(200).optional().describe('ID of the message this answers.'),
         mentions: z.array(z.string().min(1).max(400)).max(100).optional().describe('Member handles (with or without @) or "user".'),
+        attachments: attachmentsSchema,
       },
     },
     async (args) =>
@@ -101,6 +157,7 @@ export function registerChannelMcpTools(
           text: args.text,
           ...(args.replyTo ? { replyTo: args.replyTo } : {}),
           ...(args.mentions ? { mentions: args.mentions } : {}),
+          ...(args.attachments?.length ? { attachments: args.attachments } : {}),
         }),
       ),
   );
@@ -116,8 +173,9 @@ export function registerChannelMcpTools(
         'Do not send messages that only acknowledge.',
       inputSchema: {
         to: z.string().min(1).max(400).describe('"user" for your user, or a chat: its @handle from directMessageContacts, drone/chat, or chat ID.'),
-        text: z.string().min(1).max(20_000),
+        text: z.string().max(20_000).describe('The message. May be empty when it carries attachments.'),
         replyTo: z.string().min(1).max(200).optional().describe('ID of the direct message this answers.'),
+        attachments: attachmentsSchema,
       },
     },
     async (args) =>
@@ -126,6 +184,7 @@ export function registerChannelMcpTools(
           to: args.to,
           text: args.text,
           ...(args.replyTo ? { replyTo: args.replyTo } : {}),
+          ...(args.attachments?.length ? { attachments: args.attachments } : {}),
         }),
       ),
   );

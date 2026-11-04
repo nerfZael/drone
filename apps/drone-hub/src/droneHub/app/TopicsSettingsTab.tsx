@@ -5,6 +5,7 @@ import { requestJson } from '../http';
 import { subscribeCanvasTopics, useCanvasTopicsStore } from '../canvas/canvas-topics-store';
 import { deleteTopicForever, restoreTopic } from '../topics/topic-actions';
 import { SettingsSection } from './SettingsSurface';
+import { useAgentOpenStore } from '../topics/topic-context-store';
 import { subscribeTopicSettings, topicsApi, useTopicRevision, useTopicSettingsStore, type TopicAccessLevel } from '../topics/topics-api';
 
 const LEVELS = [
@@ -41,6 +42,7 @@ export function TopicsSettingsTab() {
           label="Show topics"
           description="The Topics section in the sidebar, topic pages, and topics in the Channels window. Turned off, topics stay as they are and the canvas still shows them."
         />
+        <AgentOpenRow />
       </SettingsSection>
       <SettingsSection
         title="Workspace access for new members"
@@ -144,6 +146,29 @@ function TopicTrashSection() {
       ) : null}
       {error ? <p role="alert" className="text-sm text-[var(--red)]">{error}</p> : null}
     </SettingsSection>
+  );
+}
+
+const AGENT_OPEN_OPTIONS = [
+  { value: 'chat' as const, label: 'Its chat' },
+  { value: 'messages' as const, label: 'Your messages' },
+];
+
+/** What clicking an agent in a topic opens, for agents not switched by hand (Chat | Messages in the pane's tab). */
+function AgentOpenRow() {
+  const value = useAgentOpenStore((state) => state.defaultTarget);
+  const setDefault = useAgentOpenStore((state) => state.setDefault);
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-3">
+        <span className="min-w-0 flex-1 text-13 text-[var(--fg-secondary)]">Clicking an agent opens</span>
+        <UiSegmentedControl label="Clicking an agent opens" value={value} options={AGENT_OPEN_OPTIONS} onValueChange={setDefault} />
+      </div>
+      <p className="text-12 text-[var(--muted)]">
+        Its chat, to prompt it, or your direct messages with it, which it reads between turns. An agent you switch with
+        Chat | Messages in the chat pane's tab keeps that choice.
+      </p>
+    </div>
   );
 }
 

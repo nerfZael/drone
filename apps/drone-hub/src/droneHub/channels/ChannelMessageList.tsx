@@ -4,7 +4,9 @@ import { MarkdownMessage } from '../chat/MarkdownMessage';
 import { copyText } from '../app/clipboard';
 import { IconCopy } from '../chat/icons';
 import { UiSpinner } from '../../ui/components';
-import type { ChannelAuthor, ChannelMember, ChannelMessage } from './channels-api';
+import { SidebarContextMenu } from '../app/SidebarContextMenu';
+import type { ChannelAttachment, ChannelAuthor, ChannelMember, ChannelMessage } from './channels-api';
+import { formatBytes } from '../app/selected-drone-workspace-utils';
 import { formatClockTime, formatLongDay } from '../app/date-format';
 import { authorDisplay, avatarInitial, avatarTone, groupChannelMessages, plainPreview, sharedDroneName, type AvatarTone } from './channel-presentation';
 import { IconArrowDown, IconCheckSmall, IconHash, IconReply } from './channel-icons';
@@ -79,21 +81,95 @@ function dayLabel(at: string): string {
   return formatLongDay(date, today);
 }
 
-function AuthorName({ author, onOpenChat }: { author: ChannelAuthor; onOpenChat: (droneId: string, chatName: string) => void }) {
+function AuthorName({ author, onOpenChat, onMessageChat }: {
+  author: ChannelAuthor;
+  onOpenChat: (droneId: string, chatName: string) => void;
+  onMessageChat?: (droneId: string, chatName: string, chatId: string) => void;
+}) {
   const display = authorDisplay(author);
+  const [menu, setMenu] = React.useState<{ x: number; y: number } | null>(null);
   if (author.kind === 'user') {
     return <span className="shrink-0 font-[var(--weight-semibold)]" style={{ color: authorColor(author) }}>You</span>;
   }
+  const label = display.drone ? `${display.drone} / ${display.name}` : display.name;
   return (
-    <button
-      type="button"
-      className="min-w-0 truncate text-left font-[var(--weight-semibold)] hover:underline"
-      style={{ color: authorColor(author) }}
-      title={`Open ${display.drone ? `${display.drone} / ${display.name}` : display.name}`}
-      onClick={() => onOpenChat(author.droneId, author.chatName)}
-    >
-      {display.name}
-    </button>
+    <>
+      <button
+        type="button"
+        className="min-w-0 truncate text-left font-[var(--weight-semibold)] hover:underline"
+        style={{ color: authorColor(author) }}
+        title={onMessageChat ? `${label}: open its chat or message it` : `Open ${label}`}
+        onClick={(event) => {
+          // With somewhere to message it, the name offers both: its chat, or your messages with it.
+          if (onMessageChat) setMenu({ x: event.clientX, y: event.clientY });
+          else onOpenChat(author.droneId, author.chatName);
+        }}
+      >
+        {display.name}
+      </button>
+      {menu && onMessageChat ? (
+        <SidebarContextMenu
+          x={menu.x}
+          y={menu.y}
+          label={display.name}
+          onClose={() => setMenu(null)}
+          items={[
+            { id: 'open', label: 'Open chat', onSelect: () => onOpenChat(author.droneId, author.chatName) },
+            { id: 'message', label: 'Message directly', onSelect: () => onMessageChat(author.droneId, author.chatName, author.chatId) },
+          ]}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** Files sent with a message: images shown, other files as chips. Each opens the stored file. */
+function MessageAttachments({ attachments }: { attachments: readonly ChannelAttachment[] }) {
+  if (!attachments.length) return null;
+  const images = attachments.filter((attachment) => attachment.kind === 'image');
+  const files = attachments.filter((attachment) => attachment.kind !== 'image');
+  return (
+    <div className="mt-1.5 flex flex-col gap-1.5" data-channel-attachments="">
+      {images.length ? (
+        <div className="flex flex-wrap items-start gap-1.5">
+          {images.map((attachment) => (
+            <a
+              key={attachment.fileName}
+              href={attachment.url}
+              target="_blank"
+              rel="noreferrer"
+              title={`${attachment.name} · ${formatBytes(attachment.size)}`}
+              className="block overflow-hidden rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--panel-alt)]"
+            >
+              <img src={attachment.url} alt={attachment.name} loading="lazy" className="block max-h-60 max-w-[min(24rem,100%)] object-contain" />
+            </a>
+          ))}
+        </div>
+      ) : null}
+      {files.length ? (
+        <div className="flex flex-wrap gap-1.5">
+          {files.map((attachment) => (
+            <a
+              key={attachment.fileName}
+              href={attachment.url}
+              target="_blank"
+              rel="noreferrer"
+              {...(attachment.kind === 'file' ? { download: attachment.name } : {})}
+              title={attachment.kind === 'text' ? `Open ${attachment.name}` : `Save ${attachment.name}`}
+              className="inline-flex h-8 max-w-[18rem] items-center gap-2 rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--panel-alt)] px-2.5 text-12 text-[var(--fg-secondary)] hover:border-[var(--border)] hover:text-[var(--fg)]"
+            >
+              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" aria-hidden="true">
+                <path d="M4 1.75h5l3 3v9.5H4z" />
+                <path d="M9 1.75v3h3" />
+                {attachment.kind === 'text' ? <path d="M6 8h4M6 10.5h4" strokeLinecap="round" /> : null}
+              </svg>
+              <span className="min-w-0 truncate">{attachment.name}</span>
+              <span className="shrink-0 text-11 tabular-nums text-[var(--muted-dim)]">{formatBytes(attachment.size)}</span>
+            </a>
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -159,6 +235,8 @@ type Props = {
   tintMentions?: boolean;
   /** Shown under the newest message, such as whether an agent has your message yet. */
   footer?: React.ReactNode;
+  /** Shown beside one message's time (or at the end of its text, when it has no header): your newest one's delivery. */
+  messageStatus?: { messageId: string; node: React.ReactNode } | null;
   channelCreatedAt: string | null;
   messages: ChannelMessage[];
   members: ChannelMember[];
@@ -169,6 +247,8 @@ type Props = {
   firstUnreadSeq: number | null;
   onReply: (message: ChannelMessage) => void;
   onOpenChat: (droneId: string, chatName: string) => void;
+  /** Your direct messages with an author; with it, clicking an author's name offers its chat or messages. */
+  onMessageChat?: (droneId: string, chatName: string, chatId: string) => void;
   emptyState: React.ReactNode;
 };
 
@@ -185,6 +265,7 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
   intro,
   tintMentions = true,
   footer,
+  messageStatus = null,
   channelCreatedAt,
   messages,
   members,
@@ -194,6 +275,7 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
   firstUnreadSeq,
   onReply,
   onOpenChat,
+  onMessageChat,
   emptyState,
 }: Props) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
@@ -360,13 +442,14 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
                   <div className="min-w-0 max-w-[52rem] flex-1 pb-0.5">
                     {showHeader ? (
                       <div className="flex min-w-0 items-baseline gap-2 text-13 leading-5">
-                        <AuthorName author={message.author} onOpenChat={onOpenChat} />
+                        <AuthorName author={message.author} onOpenChat={onOpenChat} onMessageChat={onMessageChat} />
                         {display.drone && !sharedDrone ? (
                           <span className="min-w-0 truncate text-11 text-[var(--muted)]">{display.drone}</span>
                         ) : null}
                         <span className="shrink-0 text-11 tabular-nums text-[var(--muted-dim)]" title={fullTime}>
                           {time}
                         </span>
+                        {messageStatus?.messageId === message.id ? messageStatus.node : null}
                         {message.viaChat ? (
                           <span
                             className="shrink-0 text-11 text-[var(--muted-dim)]"
@@ -377,9 +460,19 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
                         ) : null}
                       </div>
                     ) : null}
-                    <div className="dh-channel-message-body min-w-0 text-[length:var(--chat-font-size,14px)] leading-relaxed text-[var(--fg)]">
-                      <MarkdownMessage text={message.text} textMentionLinks={mentionLinks} onOpenTextMention={openMention} />
-                    </div>
+                    {!showHeader && messageStatus?.messageId === message.id ? (
+                      <div className="flex min-w-0 items-end gap-2">
+                        <div className="dh-channel-message-body min-w-0 text-[length:var(--chat-font-size,14px)] leading-relaxed text-[var(--fg)]">
+                          <MarkdownMessage text={message.text} textMentionLinks={mentionLinks} onOpenTextMention={openMention} />
+                        </div>
+                        <span className="shrink-0 pb-1">{messageStatus.node}</span>
+                      </div>
+                    ) : message.text.trim() ? (
+                      <div className="dh-channel-message-body min-w-0 text-[length:var(--chat-font-size,14px)] leading-relaxed text-[var(--fg)]">
+                        <MarkdownMessage text={message.text} textMentionLinks={mentionLinks} onOpenTextMention={openMention} />
+                      </div>
+                    ) : null}
+                    {message.attachments?.length ? <MessageAttachments attachments={message.attachments} /> : null}
                   </div>
                 </div>
                 <div className={`pointer-events-none absolute right-4 z-10 flex ${showHeader ? '-top-2' : '-top-4'} items-center gap-px rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--panel-raised)] p-0.5 opacity-0 shadow-[var(--shadow-menu)] group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100`}>

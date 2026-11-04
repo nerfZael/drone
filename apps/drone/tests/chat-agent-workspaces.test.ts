@@ -14,7 +14,7 @@ afterEach(() => {
 });
 
 /** Chats with ids get homes in a temporary folder: `box/default` is chat `c-box`, and so on. */
-function fixture(options: { homes?: boolean; native?: string[] } = {}) {
+function fixture(options: { homes?: boolean; native?: string[]; files?: Record<string, Buffer> } = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'chat-homes-'));
   temporary.push(directory);
   const ids: Record<string, string> = { 'box/default': 'c-box', 'other/default': 'c-other', 'local/default': 'c-local' };
@@ -44,6 +44,17 @@ function fixture(options: { homes?: boolean; native?: string[] } = {}) {
       executeAuthorizedWorkspaceTool: async (id, call, authorize) => {
         await authorize();
         calls.push({ id, tool: call.tool, args: call.args });
+        // Files by `<drone>:<path>`, for the transfer reads a file attachment uses.
+        const file = options.files?.[`${id}:${String(call.args.path ?? '')}`];
+        if (call.tool === 'transfer_stat') {
+          if (!file) throw new Error('no such file');
+          return { type: 'file', size: file.length, mtimeMs: 0 } as any;
+        }
+        if (call.tool === 'transfer_read') {
+          const offset = Number(call.args.offset), length = Number(call.args.length);
+          const bytes = file!.subarray(offset, offset + length);
+          return { dataBase64: bytes.toString('base64'), bytes: bytes.length } as any;
+        }
         return { content: [{ type: 'text', text: `${call.tool} in ${id}` }], details: {} };
       },
     },
@@ -123,6 +134,31 @@ describe('agent chat workspaces', () => {
       { id: 'drone:box', write: true },
       { id: 'drone:other', write: false },
     ]);
+  });
+
+  test('reads a file the chat names (an attachment it sends) only from a workspace it may read', async () => {
+    const report = Buffer.from('# Render report\nAll clips decode.\n');
+    const big = Buffer.alloc(3 * 1024 * 1024 + 17, 7);
+    const { workspaces, calls } = fixture({ files: { 'box:out/report.md': report, 'box:big.bin': big, 'other:secret.txt': Buffer.from('no') } });
+    const chat = { droneId: 'box', chatName: 'default' };
+
+    // Its default workspace, by path or by workspace link; read in chunks through the guarded transfer reader.
+    expect((await workspaces.readFile(chat, { path: 'out/report.md' }, 1024)).bytes.equals(report)).toBe(true);
+    expect((await workspaces.readFile(chat, { path: 'out/report.md', workspace: 'drone:box' }, 1024)).name).toBe('report.md');
+    const large = await workspaces.readFile(chat, { path: 'big.bin' }, 6 * 1024 * 1024);
+    expect(large.bytes.equals(big)).toBe(true);
+    expect(calls.filter((call) => call.tool === 'transfer_read').length).toBeGreaterThan(3);
+
+    // Not a workspace it has, too large, or not there: refused.
+    await expect(workspaces.readFile(chat, { path: 'secret.txt', workspace: 'drone:other' }, 1024)).rejects.toThrow('has no workspace');
+    await expect(workspaces.readFile(chat, { path: 'big.bin' }, 1024)).rejects.toThrow('at most 1024 bytes');
+    await expect(workspaces.readFile(chat, { path: 'missing.txt' }, 1024)).rejects.toThrow();
+
+    // Once the user takes its read access away, it cannot attach from there.
+    const catalog = await workspaces.catalog(chat);
+    await workspaces.save(chat, { targets: [], defaultTargetId: null }, catalog.revision);
+    await expect(workspaces.readFile(chat, { path: 'out/report.md', workspace: 'drone:box' }, 1024)).rejects.toThrow('has no workspace');
+    await expect(workspaces.readFile(chat, { path: 'out/report.md' }, 1024)).rejects.toThrow('no default workspace');
   });
 
   test('lists a link for each workspace, and tools follow workspace links as paths', async () => {

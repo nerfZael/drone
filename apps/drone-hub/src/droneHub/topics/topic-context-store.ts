@@ -6,7 +6,7 @@ import { useCanvasTopicsStore } from '../canvas/canvas-topics-store';
 import { useTopicsEnabled } from './topics-api';
 
 const CURRENT_TOPIC_KEY = profileStorageKey('droneHub.topics.current');
-const CHANNEL_SLOT_KEY = profileStorageKey('droneHub.topics.channelSlot');
+const MAIN_PANE_VIEW_KEY = profileStorageKey('droneHub.topics.mainPaneView');
 
 function read(key: string): string | null {
   try {
@@ -82,44 +82,92 @@ export function useCurrentTopicWorkspaceIds(): string[] {
   return React.useMemo(() => (topic ? topicWorkspaceBrowseIds({ owners }, topic) : []), [owners, topic]);
 }
 
-export type ChannelSlot = { channelId: string; topicId: string | null; chatKey: string };
+/**
+ * What shows in the main chat pane instead of the selected chat: a Topic's channel, or your direct messages with an
+ * agent. It is its own view, not tied to whichever chat is selected underneath, so the Hub settling the selection
+ * (a drone opening at its last chat) cannot hide it. Opening a chat or a drone ends it.
+ */
+export type MainPaneView =
+  | { kind: 'channel'; channelId: string; topicId: string | null }
+  | { kind: 'messages'; chatId: string; droneId: string; chatName: string };
 
-const readSlot = (): ChannelSlot | null => {
+const readView = (): MainPaneView | null => {
   try {
-    const raw = JSON.parse(read(CHANNEL_SLOT_KEY) ?? 'null');
-    return raw && typeof raw.channelId === 'string' && typeof raw.chatKey === 'string'
-      ? { channelId: raw.channelId, topicId: typeof raw.topicId === 'string' ? raw.topicId : null, chatKey: raw.chatKey }
-      : null;
+    const raw = JSON.parse(read(MAIN_PANE_VIEW_KEY) ?? 'null');
+    if (raw?.kind === 'channel' && typeof raw.channelId === 'string') {
+      return { kind: 'channel', channelId: raw.channelId, topicId: typeof raw.topicId === 'string' ? raw.topicId : null };
+    }
+    if (raw?.kind === 'messages' && typeof raw.chatId === 'string' && typeof raw.droneId === 'string' && typeof raw.chatName === 'string') {
+      return { kind: 'messages', chatId: raw.chatId, droneId: raw.droneId, chatName: raw.chatName };
+    }
+    return null;
   } catch {
     return null;
   }
 };
 
-/**
- * A channel shown where the chat shows, over the chat that was open (`chatKey`). Opening any chat takes it away; so
- * does the workspace moving to another chat, since the key then no longer matches.
- */
-export const useChannelSlotStore = create<{ slot: ChannelSlot | null; set: (slot: ChannelSlot | null) => void }>()((set) => ({
-  slot: readSlot(),
-  set: (slot) => {
-    write(CHANNEL_SLOT_KEY, slot ? JSON.stringify(slot) : null);
-    set({ slot });
+export const useMainPaneViewStore = create<{ view: MainPaneView | null; set: (view: MainPaneView | null) => void }>()((set) => ({
+  view: readView(),
+  set: (view) => {
+    write(MAIN_PANE_VIEW_KEY, view ? JSON.stringify(view) : null);
+    set({ view });
   },
 }));
 
-export const chatSlotKey = (droneId: string, chatName: string | null | undefined) => `${droneId}\u0000${String(chatName ?? '').trim() || 'default'}`;
-
-export function closeChannelSlot(): void {
-  if (useChannelSlotStore.getState().slot) useChannelSlotStore.getState().set(null);
+export function closeMainPaneView(): void {
+  if (useMainPaneViewStore.getState().view) useMainPaneViewStore.getState().set(null);
 }
 
-export function showChannelInSlot(slot: ChannelSlot): void {
-  useChannelSlotStore.getState().set(slot);
+export function showInMainPane(view: MainPaneView): void {
+  useMainPaneViewStore.getState().set(view);
 }
 
-/** The channel to show in place of the chat `droneId`/`chatName`, if one is open over it. */
-export function useChannelInSlot(droneId: string, chatName: string | null | undefined): ChannelSlot | null {
+/** The view in the chat pane's place, if any. A channel shows only while Topics are on; messages always. */
+export function useMainPaneView(): MainPaneView | null {
   const enabled = useTopicsEnabled();
-  const slot = useChannelSlotStore((state) => state.slot);
-  return enabled && slot && slot.chatKey === chatSlotKey(droneId, chatName) ? slot : null;
+  const view = useMainPaneViewStore((state) => state.view);
+  if (!view) return null;
+  return view.kind === 'channel' && !enabled ? null : view;
+}
+
+export type AgentOpenTarget = 'chat' | 'messages';
+const AGENT_OPEN_DEFAULT_KEY = profileStorageKey('droneHub.agents.openDefault');
+const AGENT_OPEN_BY_CHAT_KEY = profileStorageKey('droneHub.agents.openByChat');
+
+const readByChat = (): Record<string, AgentOpenTarget> => {
+  try {
+    const raw = JSON.parse(read(AGENT_OPEN_BY_CHAT_KEY) ?? '{}');
+    return Object.fromEntries(Object.entries(raw ?? {}).filter(([, value]) => value === 'chat' || value === 'messages')) as Record<string, AgentOpenTarget>;
+  } catch {
+    return {};
+  }
+};
+
+/**
+ * What a click on an agent opens: its chat or your messages with it. Each agent remembers the one you last switched
+ * it to (Chat | Messages in the pane's tab); agents never switched follow the default (Settings → Topics).
+ */
+export const useAgentOpenStore = create<{
+  defaultTarget: AgentOpenTarget;
+  byChat: Record<string, AgentOpenTarget>;
+  setDefault: (target: AgentOpenTarget) => void;
+  remember: (chatId: string, target: AgentOpenTarget) => void;
+}>()((set) => ({
+  defaultTarget: read(AGENT_OPEN_DEFAULT_KEY) === 'messages' ? 'messages' : 'chat',
+  byChat: readByChat(),
+  setDefault: (target) => {
+    write(AGENT_OPEN_DEFAULT_KEY, target);
+    set({ defaultTarget: target });
+  },
+  remember: (chatId, target) => set((state) => {
+    if (!chatId || state.byChat[chatId] === target) return state;
+    const byChat = { ...state.byChat, [chatId]: target };
+    write(AGENT_OPEN_BY_CHAT_KEY, JSON.stringify(byChat));
+    return { byChat };
+  }),
+}));
+
+export function agentOpenTarget(chatId: string | null | undefined): AgentOpenTarget {
+  const state = useAgentOpenStore.getState();
+  return (chatId && state.byChat[chatId]) || state.defaultTarget;
 }

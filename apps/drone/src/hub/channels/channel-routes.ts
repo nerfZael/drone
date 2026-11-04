@@ -7,6 +7,8 @@ import { ChannelError, type ChannelChatRef, type ChannelService } from './channe
  * member chat). Agent requests name their chat in `actor`; channel paths then also accept the
  * channel's name among that chat's channels.
  */
+const ATTACHMENT_TEXT_LIMIT = 200_000;
+
 export function registerChannelRoutes(
   router: HubRouter,
   service: ChannelService | null,
@@ -42,7 +44,7 @@ export function registerChannelRoutes(
   })));
   router.post('/api/channel-direct-messages', handle(async ({ actor, body }) => {
     if (actor.kind !== 'chat') throw new ChannelError(400, 'direct messages are between agent chats; the user writes in the conversation');
-    return service!.sendDirectMessage(actor, { to: body?.to, text: body?.text, replyTo: body?.replyTo });
+    return service!.sendDirectMessage(actor, { to: body?.to, text: body?.text, replyTo: body?.replyTo, attachments: body?.attachments });
   }));
   router.post('/api/channels', handle(async ({ actor, body }) => ({ channel: await service!.createChannel(actor, body?.name) })));
   router.get('/api/channels/:id', handle(({ actor, params }) => service!.getChannel(actor, channelId(actor, params.id!))));
@@ -79,8 +81,46 @@ export function registerChannelRoutes(
       text: body?.text,
       replyTo: body?.replyTo,
       mentions: body?.mentions,
+      attachments: body?.attachments,
     }),
   })));
+  // An attachment as a file, for the Hub UI (images inline, other files to open or save).
+  router.get('/api/channels/:id/messages/:messageId/attachments/:fileName', async (context) => {
+    if (!service) return context.json(503, { ok: false, error: 'channels require the Hub database' });
+    try {
+      const actor = readActor(actorFromQuery(context.url), resolveChat);
+      const found = await service.readAttachment(actor, channelId(actor, context.params.id!), context.params.messageId!, context.params.fileName!);
+      const safeName = found.attachment.name.replace(/["\\\r\n]/g, '_');
+      context.res.writeHead(200, {
+        // Text is shown as plain text whatever it is (an attached HTML file shows its source, never runs).
+        'content-type': found.kind === 'text' ? 'text/plain; charset=utf-8' : found.attachment.mime || 'application/octet-stream',
+        'content-length': String(found.bytes.length),
+        'content-disposition': `${found.kind === 'file' ? 'attachment' : 'inline'}; filename="${safeName}"`,
+        'cache-control': 'private, max-age=31536000, immutable',
+        'x-content-type-options': 'nosniff',
+        // An attached HTML or SVG file is shown as a file, never run in the Hub's origin.
+        'content-security-policy': "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox",
+      });
+      context.res.end(found.bytes);
+    } catch (error) {
+      const status = error instanceof ChannelError ? error.status : 400;
+      context.json(status, { ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+  // The same for agents (read_channel_attachment): text as text, images as base64 to show the model.
+  router.get('/api/channels/:id/messages/:messageId/attachments/:fileName/content', handle(async ({ actor, params }) => {
+    const found = await service!.readAttachment(actor, channelId(actor, params.id!), params.messageId!, params.fileName!);
+    const { attachment, bytes, kind } = found;
+    const meta = { name: attachment.name, fileName: attachment.fileName, mime: attachment.mime, size: attachment.size, kind };
+    if (kind === 'text') {
+      // A long log or dump is cut, not handed whole into the reader's context.
+      const text = bytes.toString('utf8');
+      if (text.length <= ATTACHMENT_TEXT_LIMIT) return { attachment: meta, text };
+      return { attachment: meta, text: text.slice(0, ATTACHMENT_TEXT_LIMIT), note: `Cut at ${ATTACHMENT_TEXT_LIMIT} of ${text.length} characters.` };
+    }
+    if (kind === 'image') return { attachment: meta, dataBase64: bytes.toString('base64') };
+    return { attachment: meta, note: 'A binary file: its bytes are not shown. Ask the user for what it holds, or for it in a format you can read.' };
+  }));
   router.get('/api/channels/:id/members', handle(({ actor, params }) => ({
     members: service!.listMembers(actor, channelId(actor, params.id!)),
   })));

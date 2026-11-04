@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { getHubDatabase, closeHubDatabase } from '../../src/host/hub-database';
+import { droneRootPath } from '../../src/host/paths';
 import { getPromptQueueRepository } from '../../src/host/prompt-queue-repository';
 import { createInProcessDroneHubMcpClient } from '../../src/hub/assistant/in-process-drone-hub-mcp';
 import { HubRouter } from '../../src/hub/hub-router';
@@ -109,6 +110,8 @@ async function withChannelsHarness(run: (h: any) => Promise<void>) {
       log: () => {},
     });
     const notifications: ChannelMentionNotification[] = [];
+    // Each chat's workspace files, as the Hub reads them for an agent's attachments (with that chat's access).
+    const chatFiles = new Map<string, Map<string, Buffer>>();
     const chatStatus: { current: { idle: boolean; latest: any } } = { current: { idle: false, latest: null } };
     const channels = new ChannelService({
       repository: channelRepository,
@@ -119,6 +122,12 @@ async function withChannelsHarness(run: (h: any) => Promise<void>) {
       deliveryStates: (ids) => repository.eventDeliveryStates(ids),
       readChatStatus: async () => chatStatus.current,
       promptsAfter: (location, since) => repository.countPromptsAfter(location.droneId, location.chatName, since),
+      readChatFile: async (chat, file, maxBytes) => {
+        const bytes = chatFiles.get(chat.droneId)?.get(file.path);
+        if (!bytes) throw new Error(`This chat cannot read ${file.path}.`);
+        if (bytes.length > maxBytes) throw new Error('too large');
+        return { name: file.path.split('/').pop()!, bytes };
+      },
     });
     const router = new HubRouter(
       (res, status, body) => {
@@ -161,7 +170,7 @@ async function withChannelsHarness(run: (h: any) => Promise<void>) {
       await service!.tick();
     };
 
-    await run({ alpha, beta, gamma, delta, repository, channelRepository, service, notifications, ui, call, callRaw, pending, deliver, changes, settings, clients, channels, chatStatus, database });
+    await run({ alpha, beta, gamma, delta, repository, channelRepository, service, notifications, ui, call, callRaw, pending, deliver, changes, settings, clients, channels, chatStatus, database, chatFiles });
   } finally {
     offChanges();
     for (const client of clients) await client.close();
@@ -526,5 +535,134 @@ test('the user and an agent message each other directly, and replies left in the
     // It is a fixed pair: no members join, and agents never pause in it.
     assert.equal((await ui('POST', `/api/channels/${summary.id}/members`, { members: [{ chatId: beta.chatId }] })).status, 400);
     assert.equal((await callRaw(1, 'read_channel_messages', { channel: summary.id })).isError, true);
+  });
+});
+
+test('files sent with channel messages reach member agents, who read them back; the channel takes them when deleted', async () => {
+  await withChannelsHarness(async ({ alpha, delta, ui, call, callRaw, pending, deliver, clients }) => {
+    const tools = (await clients[0]!.listTools()).tools;
+    assert.equal(tools.find((tool: any) => tool.name === 'read_channel_attachment')?.annotations?.readOnlyHint, true);
+
+    const created = await ui('POST', '/api/channels', { name: 'design' });
+    const channelId = created.json.channel.id as string;
+    await ui('POST', `/api/channels/${channelId}/members`, { members: [{ chatId: alpha.chatId }] });
+
+    // A message needs text or files.
+    assert.equal((await ui('POST', `/api/channels/${channelId}/messages`, { text: '  ' })).status, 400);
+
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const notes = 'Clip order: intro, b-roll, outro.\n';
+    const sent = await ui('POST', `/api/channels/${channelId}/messages`, {
+      text: '@alpha the mockup and notes',
+      attachments: [
+        { name: 'mockup.png', mime: 'image/png', size: Buffer.from(png, 'base64').length, dataBase64: png },
+        { name: 'notes.txt', mime: 'text/plain', size: Buffer.byteLength(notes), dataBase64: Buffer.from(notes).toString('base64') },
+        { name: 'cut.zip', mime: 'application/zip', size: 4, dataBase64: Buffer.from([1, 2, 3, 4]).toString('base64') },
+      ],
+    });
+    assert.equal(sent.status, 200, JSON.stringify(sent.json));
+    const message = sent.json.message;
+    assert.deepEqual(message.attachments.map((attachment: any) => [attachment.name, attachment.kind, attachment.size]), [
+      ['mockup.png', 'image', 70],
+      ['notes.txt', 'text', Buffer.byteLength(notes)],
+      ['cut.zip', 'file', 4],
+    ]);
+    assert.equal(
+      message.attachments[0].url,
+      `/api/channels/${channelId}/messages/${message.id}/attachments/${message.attachments[0].fileName}`,
+    );
+    // Files alone are a message too.
+    const filesOnly = await ui('POST', `/api/channels/${channelId}/messages`, {
+      text: '',
+      attachments: [{ name: 'later.txt', mime: 'text/plain', size: 2, dataBase64: Buffer.from('hi').toString('base64') }],
+    });
+    assert.equal(filesOnly.status, 200, JSON.stringify(filesOnly.json));
+    assert.equal(filesOnly.json.message.text, '');
+    // A reply quotes a file-only message by its files.
+    const reply = await ui('POST', `/api/channels/${channelId}/messages`, { text: 'got it', replyTo: filesOnly.json.message.id });
+    assert.equal(reply.json.message.replyTo.text, 'Sent a file: later.txt');
+    // Whether a file reads as text is decided by its bytes, not the type the sender gave.
+    const typed = await ui('POST', `/api/channels/${channelId}/messages`, {
+      text: 'two more',
+      attachments: [
+        { name: 'build.log', mime: 'application/octet-stream', size: 6, dataBase64: Buffer.from('ok\nok\n').toString('base64') },
+        { name: 'blob.txt', mime: 'text/plain', size: 3, dataBase64: Buffer.from([0, 255, 1]).toString('base64') },
+      ],
+    });
+    assert.deepEqual(typed.json.message.attachments.map((attachment: any) => attachment.kind), ['text', 'file']);
+
+    // The mentioned agent is told about the files and how to read them.
+    await deliver();
+    const prompt = pending(alpha)[0]!;
+    assert.match(prompt, /mockup\.png/);
+    assert.match(prompt, /notes\.txt/);
+    assert.match(prompt, /read_channel_attachment/);
+
+    // It sees them in the history, and reads each: the image as an image, the text as text, the zip named only.
+    const history = await call(0, 'read_channel_messages', { channel: channelId });
+    assert.deepEqual(history.messages[0].attachments.map((attachment: any) => attachment.fileName), message.attachments.map((attachment: any) => attachment.fileName));
+    const image = await callRaw(0, 'read_channel_attachment', { channel: channelId, messageId: message.id, fileName: message.attachments[0].fileName });
+    assert.notEqual(image.isError, true, JSON.stringify(image));
+    const imagePart = (image.content as any[]).find((part) => part.type === 'image');
+    assert.equal(imagePart.data, png);
+    assert.equal(imagePart.mimeType, 'image/png');
+    const text = await callRaw(0, 'read_channel_attachment', { channel: '#design', messageId: message.id, fileName: 'notes.txt' });
+    assert.match((text.content as any[])[0].text, /Clip order: intro, b-roll, outro\./);
+    const zip = await call(0, 'read_channel_attachment', { channel: channelId, messageId: message.id, fileName: 'cut.zip' });
+    assert.equal(zip.attachment.kind, 'file');
+    assert.match(zip.note, /binary file/);
+
+    // Only members read them.
+    assert.equal((await callRaw(3, 'read_channel_attachment', { channel: channelId, messageId: message.id, fileName: 'notes.txt' })).isError, true);
+    void delta;
+
+    // Deleting the channel deletes its files.
+    const folder = droneRootPath('channel-attachments', channelId);
+    assert.ok(fs.existsSync(folder), `missing ${folder}`);
+    await ui('DELETE', `/api/channels/${channelId}`);
+    assert.equal(fs.existsSync(folder), false);
+  });
+});
+
+test('agents attach files from their own workspaces to channel and direct messages', async () => {
+  await withChannelsHarness(async ({ alpha, beta, ui, call, callRaw, pending, deliver, chatFiles }) => {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    const report = Buffer.from('# Render report\nAll 400 clips decode in 1.2 s.\n');
+    chatFiles.set(alpha.droneId, new Map([['shots/frame.png', png], ['out/report.md', report]]));
+
+    const created = await ui('POST', '/api/channels', { name: 'renders' });
+    const channelId = created.json.channel.id as string;
+    await ui('POST', `/api/channels/${channelId}/members`, { members: [{ chatId: alpha.chatId }, { chatId: beta.chatId }] });
+
+    // alpha attaches a frame and its report by path; beta, mentioned, is told and reads them back.
+    const sent = await call(0, 'send_channel_message', {
+      channel: channelId,
+      text: '@beta frame and report from the render',
+      attachments: ['shots/frame.png', { path: 'out/report.md' }],
+    });
+    assert.deepEqual(sent.message.attachments.map((attachment: any) => [attachment.name, attachment.kind, attachment.size]), [
+      ['frame.png', 'image', png.length],
+      ['report.md', 'text', report.length],
+    ]);
+    await deliver();
+    assert.match(pending(beta)[0]!, /frame\.png/);
+    const image = await callRaw(1, 'read_channel_attachment', { channel: channelId, messageId: sent.message.id, fileName: 'frame.png' });
+    assert.equal((image.content as any[]).find((part) => part.type === 'image').data, png.toString('base64'));
+    const text = await callRaw(1, 'read_channel_attachment', { channel: channelId, messageId: sent.message.id, fileName: 'report.md' });
+    assert.match((text.content as any[])[0].text, /All 400 clips decode/);
+
+    // The user sees them on the message.
+    const history = await ui('GET', `/api/channels/${channelId}/messages`);
+    assert.deepEqual(history.json.messages.at(-1).attachments.map((attachment: any) => attachment.kind), ['image', 'text']);
+
+    // A file the chat cannot read is refused, and nothing is posted.
+    const refused = await callRaw(0, 'send_channel_message', { channel: channelId, text: 'and this', attachments: ['../beta/secret.txt'] });
+    assert.equal(refused.isError, true);
+    assert.equal((await ui('GET', `/api/channels/${channelId}/messages`)).json.messages.length, 1);
+
+    // Files alone, to the user directly.
+    const direct = await call(0, 'send_direct_message', { to: 'user', text: '', attachments: [{ path: 'shots/frame.png', name: 'final-frame.png' }] });
+    assert.equal(direct.message.text, '');
+    assert.deepEqual(direct.message.attachments.map((attachment: any) => attachment.name), ['final-frame.png']);
   });
 });

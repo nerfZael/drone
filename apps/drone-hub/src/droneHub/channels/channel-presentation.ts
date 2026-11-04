@@ -112,6 +112,14 @@ export function plainPreview(text: string): string {
     .trim();
 }
 
+/** A reply quote for a message: its text, or the files it sent when it has no text. */
+export function messagePreview(message: { text: string; attachments?: readonly { name: string }[] }): string {
+  const text = plainPreview(message.text);
+  if (text || !message.attachments?.length) return text;
+  const names = message.attachments.map((attachment) => attachment.name).join(', ');
+  return message.attachments.length === 1 ? `Sent a file: ${names}` : `Sent ${message.attachments.length} files: ${names}`;
+}
+
 export function subscriptionLabel(mode: ChannelMember['subscription'], paused = false): string {
   const label = mode === 'all' ? 'Every message' : mode === 'mentions' ? 'Mentions and replies' : 'Not subscribed';
   return paused ? `${label} (paused while the chat is in the trash)` : label;

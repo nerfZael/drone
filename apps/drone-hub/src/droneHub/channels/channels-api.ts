@@ -75,7 +75,11 @@ export type ChannelMessage = {
   viaChat?: boolean;
   /** Your messages to an agent: whether it has them yet. */
   delivery?: 'waiting' | 'delivered' | 'failed';
+  /** Files sent with it; `url` loads one. */
+  attachments?: ChannelAttachment[];
 };
+
+export type ChannelAttachment = { name: string; fileName: string; mime: string; size: number; kind: 'image' | 'text' | 'file'; url: string };
 
 export type ChannelDetail = {
   channel: { id: string; name: string; lastSeq: number; userLastReadSeq: number; createdAt: string };
@@ -99,8 +103,15 @@ export const createChannel = async (name: string) =>
 export const renameChannel = (channelId: string, name: string) => post(`${path(channelId)}/rename`, { name });
 export const deleteChannel = (channelId: string) => requestJson(path(channelId), { method: 'DELETE' });
 export const markChannelRead = (channelId: string, seq: number) => post(`${path(channelId)}/read`, { seq });
-export const sendChannelMessage = async (channelId: string, text: string, replyTo: string | null) =>
-  (await post<{ message: ChannelMessage }>(`${path(channelId)}/messages`, { text, ...(replyTo ? { replyTo } : {}) })).message;
+/** A file to send with a message: as the chat composers attach them, with the bytes inline. */
+export type ChannelAttachmentUpload = { name: string; mime: string; size: number; dataBase64: string };
+
+export const sendChannelMessage = async (channelId: string, text: string, replyTo: string | null, attachments: ChannelAttachmentUpload[] = []) =>
+  (await post<{ message: ChannelMessage }>(`${path(channelId)}/messages`, {
+    text,
+    ...(replyTo ? { replyTo } : {}),
+    ...(attachments.length ? { attachments } : {}),
+  })).message;
 export const addChannelMembers = (channelId: string, members: ChannelChatRef[]) =>
   post<{ added: ChannelMember[]; alreadyMembers: string[]; subscriptionErrors?: Array<{ chatId: string; error: string }> }>(
     `${path(channelId)}/members`,

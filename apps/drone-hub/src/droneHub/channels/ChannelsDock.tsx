@@ -25,7 +25,7 @@ import {
   type ChannelMessage,
   type ChannelSummary,
 } from './channels-api';
-import { markChannelBeingRead, messageChatInChannels, useChannelsUiStore } from './channels-ui-store';
+import { markChannelBeingRead, messageChatInChannels, useChannelsUiStore, warnDirectMessageFailed } from './channels-ui-store';
 import { useDroneHubUiStore } from '../app/use-drone-hub-ui-store';
 import { ChannelAvatar, ChannelMessageList } from './ChannelMessageList';
 import { ChannelComposer, channelDraftKey } from './ChannelComposer';
@@ -39,7 +39,9 @@ import { chooseTopicFor } from '../topics/TopicChooser';
 import { TopicChannelNewAgent } from '../topics/TopicChannelNewAgent';
 import { openTopicPage } from '../topics/topic-page-store';
 import { useCurrentTopic } from '../topics/topic-context-store';
+import { topicMemberChatIds } from '@drone/hub-model';
 import { MentionCount } from './MentionCount';
+import { useActiveComposer } from '../chat/ActiveComposerContext';
 
 type Props = {
   droneById: Readonly<Record<string, DroneSummary>>;
@@ -48,7 +50,13 @@ type Props = {
    * Shows one Topic's channels only (its page's Channels tab): no direct messages, and New channel makes one of the
    * Topic's.
    */
-  topicFilter?: { topicId: string; channelIds: ReadonlySet<string>; createChannel: (name: string) => Promise<{ id: string }> } | null;
+  topicFilter?: {
+    topicId: string;
+    channelIds: ReadonlySet<string>;
+    /** The Topic's agents: conversations between two of them show too, under Between agents. */
+    memberChatIds?: ReadonlySet<string>;
+    createChannel: (name: string) => Promise<{ id: string }>;
+  } | null;
   /** A Channels window: while the workspace is in a Topic, it shows that Topic's channels, with a switch to all. */
   followCurrentTopic?: boolean;
 };
@@ -389,7 +397,7 @@ function ChannelList({
           );
         })}
         {creating ? <NameInput initial="" placeholder="New channel name" onSubmit={onCreate} onCancel={onCancelCreate} /> : null}
-        {topicOnly ? null : (<>
+        {topicOnly ? null : (
         <div className="pt-4">
           <div className="mx-2 flex h-7 items-center gap-1 pl-2.5 pr-0.5">
             <span className="min-w-0 flex-1 truncate text-11 font-[var(--weight-semibold)] text-[var(--muted)]">Direct messages</span>
@@ -424,6 +432,8 @@ function ChannelList({
             </p>
           ) : null}
         </div>
+        )}
+        {/* In a Topic: the conversations between two of its agents. */}
         {direct.length ? (
           <div className="pt-3">
             <button
@@ -454,7 +464,6 @@ function ChannelList({
             </div>
           </div>
         ) : null}
-        </>)}
       </div>
     </nav>
   );
@@ -672,26 +681,43 @@ function UserDirectHeader({
   );
 }
 
-/** Under your newest message to an agent: whether it has it yet. */
+/** Where your newest message to an agent is: sending, waiting, delivered, being worked on, or failed. */
+function DeliveryIcon({ state }: { state: 'sending' | 'waiting' | 'delivered' | 'working' | 'failed' }) {
+  const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
+  if (state === 'failed') {
+    return <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true" {...stroke}><circle cx="8" cy="8" r="5.75" /><path d="M8 5v3.5M8 11h.01" /></svg>;
+  }
+  if (state === 'sending' || state === 'waiting') {
+    return <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true" {...stroke}><circle cx="8" cy="8" r="5.75" /><path d="M8 5v3.25l2 1.25" /></svg>;
+  }
+  if (state === 'working') {
+    // Two ticks: it has the message, and is on it.
+    return <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true" {...stroke}><path d="m1.75 8.5 2.75 2.75 5.5-6" /><path d="m7.75 11.25 5.5-6" /></svg>;
+  }
+  return <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true" {...stroke}><path d="m3.5 8.5 3 3 6-6.5" /></svg>;
+}
+
+/** Beside your newest message's time: an icon for where it is, the words on hover (and spelled out when it failed). */
 function DeliveryStatus({ message, agentName, working }: { message: ChannelMessage; agentName: string; working: boolean }) {
   if (message.author.kind !== 'user' || !message.delivery) return null;
-  const text =
-    message.delivery === 'failed'
-      ? `Couldn't deliver to ${agentName}. Try again, or write in its chat.`
-      : message.delivery === 'delivered'
-        ? working
-          ? `${agentName} has it and is working`
-          : 'Delivered'
-        : working
-          ? `Waiting: ${agentName} is busy and gets it when it can`
-          : 'Sending…';
+  const state = message.delivery === 'failed'
+    ? 'failed'
+    : message.delivery === 'delivered'
+      ? working ? 'working' : 'delivered'
+      : working ? 'waiting' : 'sending';
+  const text = {
+    failed: `Couldn't deliver to ${agentName}. Try again, or write in its chat.`,
+    working: `${agentName} has it and is working`,
+    delivered: `Delivered to ${agentName}`,
+    waiting: `Waiting: ${agentName} is busy and gets it when it can`,
+    sending: 'Sending…',
+  }[state];
+  const tone = { failed: 'text-[var(--red)]', working: 'text-[var(--accent)]', delivered: 'text-[var(--muted)]', waiting: 'text-[var(--yellow)]', sending: 'text-[var(--muted-dim)]' }[state];
   return (
-    <div
-      className={`px-5 pb-1 pl-[4.25rem] text-11 ${message.delivery === 'failed' ? 'text-[var(--red)]' : 'text-[var(--muted)]'}`}
-      role="status"
-    >
-      {text}
-    </div>
+    <span className={`inline-flex shrink-0 items-center gap-1 self-center text-11 ${tone}`} title={text} role="status" aria-label={text}>
+      <DeliveryIcon state={state} />
+      {state === 'failed' ? <span>Not delivered</span> : null}
+    </span>
   );
 }
 
@@ -807,6 +833,7 @@ function ChannelView({
   onCloseMembers,
   listToggle,
   onRename,
+  onMessageChat,
 }: {
   channel: ChannelSummary;
   droneById: Props['droneById'];
@@ -817,6 +844,8 @@ function ChannelView({
   onCloseMembers: () => void;
   listToggle: React.ReactNode;
   onRename?: () => void;
+  /** Your messages with an author; by default they open in the Channels window. */
+  onMessageChat?: (droneId: string, chatName: string, chatId: string) => void;
 }) {
   const rootRef = React.useRef<HTMLDivElement>(null);
   const refresh = useRefreshChannels();
@@ -932,6 +961,12 @@ function ChannelView({
   const openChatRef = React.useRef(onOpenChat);
   openChatRef.current = onOpenChat;
   const stableOpenChat = React.useCallback<typeof onOpenChat>((...args) => openChatRef.current(...args), []);
+  const messageChatRef = React.useRef(onMessageChat);
+  messageChatRef.current = onMessageChat;
+  const stableMessageChat = React.useCallback((droneId: string, chatName: string, chatId: string) => {
+    if (messageChatRef.current) messageChatRef.current(droneId, chatName, chatId);
+    else void messageChatInChannels(droneId, chatName).catch(warnDirectMessageFailed);
+  }, []);
   // The list hands over a new channel object on every refresh; the members only matter by value.
   const directMembersKey = JSON.stringify(channel.directMembers ?? []);
   const directMembers = React.useMemo(
@@ -994,8 +1029,10 @@ function ChannelView({
   // Memoized like the other list props, so the message list does not re-render with every parent render.
   const newest = messages[messages.length - 1];
   const agentWorking = Boolean(agent && workingChatIds.has(agent.chatId));
-  const deliveryFooter = React.useMemo(
-    () => (withUser && newest ? <DeliveryStatus message={newest} agentName={agentName} working={agentWorking} /> : null),
+  const deliveryStatus = React.useMemo(
+    () => (withUser && newest && newest.author.kind === 'user' && newest.delivery
+      ? { messageId: newest.id, node: <DeliveryStatus message={newest} agentName={agentName} working={agentWorking} /> }
+      : null),
     [agentName, agentWorking, newest, withUser],
   );
   const loadError = detail.error ?? latest.error;
@@ -1041,7 +1078,7 @@ function ChannelView({
             label={label}
             intro={intro}
             tintMentions={!withUser}
-            footer={deliveryFooter}
+            messageStatus={deliveryStatus}
             channelCreatedAt={detail.data?.channel.createdAt ?? channel.createdAt}
             messages={messages}
             members={members}
@@ -1051,6 +1088,7 @@ function ChannelView({
             firstUnreadSeq={firstUnreadSeq}
             onReply={setReplyTo}
             onOpenChat={stableOpenChat}
+            onMessageChat={stableMessageChat}
             emptyState={emptyState}
           />
         )}
@@ -1063,8 +1101,8 @@ function ChannelView({
           members={members.filter((member) => member.available)}
           replyTo={replyTo}
           onCancelReply={() => setReplyTo(null)}
-          onSend={async (text, replyToId) => {
-            await sendChannelMessage(channel.id, text, replyToId);
+          onSend={async (text, replyToId, attachments) => {
+            await sendChannelMessage(channel.id, text, replyToId, attachments);
             setReplyTo(null);
             setFirstUnreadSeq(null);
             refresh(channel.id);
@@ -1103,11 +1141,13 @@ const NO_MEMBERS: never[] = [];
  * One channel where a chat shows (a Topic's channel opened from the sidebar), with the chat's reading width. Closing
  * it shows the chat again.
  */
-export function ChannelSlotPane({ channelId, droneById, onOpenChat, onClose }: {
+export function ChannelSlotPane({ channelId, droneById, onOpenChat, onMessageChat, onClose, closeLabel = 'Close the channel and show the chat' }: {
   channelId: string;
   droneById: Props['droneById'];
   onOpenChat: Props['onOpenChat'];
+  onMessageChat?: (droneId: string, chatName: string, chatId: string) => void;
   onClose: () => void;
+  closeLabel?: string;
 }) {
   const rootRef = React.useRef<HTMLDivElement>(null);
   const width = useElementWidth(rootRef);
@@ -1117,13 +1157,24 @@ export function ChannelSlotPane({ channelId, droneById, onOpenChat, onClose }: {
   const [membersOverlayOpen, setMembersOverlayOpen] = React.useState(false);
   const membersOverlay = width < 920;
   const channel = (list.data ?? []).find((item) => item.id === channelId) ?? null;
+  // Opened in the chat's place, its composer takes Q, W, E, S and Tab at once, as the chat's did.
+  const focusComposer = useActiveComposer().focusComposer;
+  const shown = Boolean(channel);
+  React.useEffect(() => {
+    if (!shown) return;
+    const frame = requestAnimationFrame(() => {
+      const id = rootRef.current?.querySelector<HTMLElement>('[data-active-composer-id]')?.dataset.activeComposerId;
+      if (id) focusComposer(id);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [channelId, focusComposer, shown]);
   const close = (
     <button
       type="button"
       onClick={onClose}
       className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-medium)] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg)]"
-      title="Close the channel and show the chat"
-      aria-label="Close channel"
+      title={closeLabel}
+      aria-label={closeLabel}
     >
       <IconClose className="h-3.5 w-3.5" />
     </button>
@@ -1141,6 +1192,7 @@ export function ChannelSlotPane({ channelId, droneById, onOpenChat, onClose }: {
           onToggleMembers={() => (membersOverlay ? setMembersOverlayOpen((open) => !open) : setMembersOpen(!membersOpen))}
           onCloseMembers={() => (membersOverlay ? setMembersOverlayOpen(false) : setMembersOpen(false))}
           listToggle={close}
+          onMessageChat={onMessageChat}
         />
       ) : list.isLoading ? (
         <UiPaneState kind="loading" title="Loading channel…" />
@@ -1163,7 +1215,8 @@ export function ChannelsDock({ droneById, onOpenChat, topicFilter: givenTopicFil
   const followedFilter = React.useMemo(() => {
     if (!following || !topicOnly) return null;
     const channelIds = new Set(Object.entries(channelOwners).filter(([, topicId]) => topicId === following.id).map(([channelId]) => channelId));
-    return { topicId: following.id, channelIds, createChannel: (name: string) => topicsApi.createChannel(following.id, name) };
+    const memberChatIds = new Set(topicMemberChatIds(following));
+    return { topicId: following.id, channelIds, memberChatIds, createChannel: (name: string) => topicsApi.createChannel(following.id, name) };
   }, [channelOwners, following, topicOnly]);
   const topicFilter = givenTopicFilter ?? followedFilter;
   const scope: TopicScope | null = following ? { topicName: following.name, topicOnly, setTopicOnly } : null;
@@ -1186,16 +1239,23 @@ export function ChannelsDock({ droneById, onOpenChat, topicFilter: givenTopicFil
   const compactList = width < 600;
   const membersOverlay = width < 920;
   const allChannels = list.data ?? [];
-  const channels = topicFilter ? allChannels.filter((channel) => topicFilter.channelIds.has(channel.id)) : allChannels;
+  const inTopic = React.useCallback((channel: ChannelSummary) => {
+    if (!topicFilter) return true;
+    if (topicFilter.channelIds.has(channel.id)) return true;
+    const members = topicFilter.memberChatIds;
+    return Boolean(members && channel.kind === 'direct' && !channel.directWithUser && channel.directMembers?.length
+      && channel.directMembers.every((member) => members.has(member.chatId)));
+  }, [topicFilter]);
+  const channels = topicFilter ? allChannels.filter(inTopic) : allChannels;
   const selected = channels.find((channel) => channel.id === selectedId) ?? null;
 
   // A deleted or unknown selection falls back to the first channel.
   React.useEffect(() => {
     if (!list.data || selected) return;
-    const shown = topicFilter ? list.data.filter((channel) => topicFilter.channelIds.has(channel.id)) : list.data;
+    const shown = topicFilter ? list.data.filter(inTopic) : list.data;
     const first = (shown.find((channel) => channel.kind !== 'direct') ?? shown[0])?.id ?? null;
     if (first !== selectedId) select(first);
-  }, [list.data, select, selected, selectedId, topicFilter]);
+  }, [inTopic, list.data, select, selected, selectedId, topicFilter]);
 
   const create = async (name: string) => {
     const channel = topicFilter ? await topicFilter.createChannel(name) : await createChannel(name);

@@ -27,10 +27,24 @@ import { TopicDropTarget } from './TopicDropTarget';
 import { IconLinked, IconTopic } from './TopicChip';
 import { IconHash } from '../channels/channel-icons';
 import { MentionCount } from '../channels/MentionCount';
-import { chatSlotKey, setCurrentTopic, showChannelInSlot, useChannelSlotStore } from './topic-context-store';
+import { setCurrentTopic, showInMainPane, useMainPaneView } from './topic-context-store';
+import { openAgent } from './agent-open';
+import { findUserDirectChannel } from './ChannelInChatSlot';
+import { agentConversationsAmong } from './agent-conversations';
+import { directTitle } from '../channels/ChannelsDock';
 
 const FOLDED_KEY = 'drone-hub:topics:folded';
 const SECTION_FOLDED_KEY = 'drone-hub:topics:section-folded';
+const BETWEEN_OPEN_KEY = 'drone-hub:topics:between-agents-open';
+
+function readBetweenOpen(): Record<string, boolean> {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(BETWEEN_OPEN_KEY) ?? '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch {
+    return {};
+  }
+}
 
 function readSectionFolded(): boolean {
   try {
@@ -47,6 +61,14 @@ function readFolded(): Record<string, boolean> {
   } catch {
     return {};
   }
+}
+
+function IconMessage() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" className="h-3.5 w-3.5" aria-hidden="true">
+      <path d="M2.75 4.25a1.5 1.5 0 0 1 1.5-1.5h7.5a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H7l-2.75 2.5v-2.5h0a1.5 1.5 0 0 1-1.5-1.5v-5Z" />
+    </svg>
+  );
 }
 
 function IconPlus() {
@@ -90,16 +112,27 @@ export function TopicsSidebarSection() {
   const channels = useChannelList();
   const confirm = useAppConfirmDialog();
   const [folded, setFolded] = React.useState<Record<string, boolean>>(() => (typeof window === 'undefined' ? {} : readFolded()));
+  // Between agents starts folded under each Topic.
+  const [betweenOpen, setBetweenOpen] = React.useState<Record<string, boolean>>(() => (typeof window === 'undefined' ? {} : readBetweenOpen()));
+  const toggleBetween = (topicId: string) => setBetweenOpen((current) => {
+    const next = { ...current, [topicId]: !current[topicId] };
+    try {
+      window.localStorage.setItem(BETWEEN_OPEN_KEY, JSON.stringify(next));
+    } catch {
+      // Remembered only where storage works.
+    }
+    return next;
+  });
   const [sectionFolded, setSectionFolded] = React.useState<boolean>(() => readSectionFolded());
   const [menu, setMenu] = React.useState<{ x: number; y: number; topic: CanvasTopic } | null>(null);
   const [chatMenu, setChatMenu] = React.useState<{ x: number; y: number; topic: CanvasTopic; chatId: string; droneId: string; chatName: string; owned: boolean } | null>(null);
   const [renaming, setRenaming] = React.useState<string | null>(null);
   const [creating, setCreating] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const channelSlot = useChannelSlotStore((state) => state.slot);
-  const selectedKey = selectedChat ? chatSlotKey(selectedChat.droneId, selectedChat.chatName) : null;
-  // The channel showing in the chat's place, if any: then that channel's row is the selected one, not the chat's.
-  const shownChannelId = !openTopicId && channelSlot && channelSlot.chatKey === selectedKey ? channelSlot.channelId : null;
+  // A channel or messages shown in the chat's place is what is selected, not the chat under it.
+  const paneView = useMainPaneView();
+  const shownChannelId = !openTopicId && paneView?.kind === 'channel' ? paneView.channelId : null;
+  const messagesChatId = !openTopicId && paneView?.kind === 'messages' ? paneView.chatId : null;
 
   // F2 renames a Topic like it renames the selected chat or drone; see topicF2Target.
   React.useEffect(() => {
@@ -171,33 +204,30 @@ export function TopicsSidebarSection() {
   ];
 
   /**
-   * Opens a Topic's channel where the chat shows: over the open chat when it is the Topic's, else over the Topic's
-   * first chat. A Topic with no chats, and nothing open, shows the channel on its page.
+   * Opens a Topic's channel where the chat shows. The drone under it is the open chat's when that chat is the Topic's,
+   * else the Topic's first chat's, so the tool windows are the Topic's. A Topic with no chats, and nothing open, shows
+   * the channel on its page.
    */
   const openChannel = (topic: CanvasTopic, channelId: string) => {
     setCurrentTopic(topic.id);
     const memberIds = topicMemberChatIds(topic);
     const selectedId = selectedChat ? drones.find((drone) => drone.id === selectedChat.droneId)?.chatIds?.[selectedChat.chatName] ?? null : null;
-    let over = selectedChat && selectedId && memberIds.includes(selectedId) ? selectedChat : null;
-    if (!over) {
+    let hosted = Boolean(selectedChat && selectedId && memberIds.includes(selectedId));
+    if (!hosted) {
       const first = memberIds
         .map((chatId) => ({ chatId, found: findChatById(drones, chatId) }))
         .filter((member) => member.found)
         .sort((a, b) => Number(owners.chats[b.chatId] === topic.id) - Number(owners.chats[a.chatId] === topic.id))[0]?.found;
-      if (first) {
-        openChat(first.drone.id, first.chatName);
-        over = { droneId: first.drone.id, chatName: first.chatName };
-      } else if (selectedChat) {
-        over = selectedChat;
-      }
+      if (first) openChat(first.drone.id, first.chatName);
+      hosted = Boolean(first || selectedChat);
     }
-    if (!over) {
+    if (!hosted) {
       useChannelsUiStore.getState().select(channelId);
       openTopicPage(topic.id, 'channels');
       return;
     }
     closeTopicPage();
-    showChannelInSlot({ channelId, topicId: topic.id, chatKey: chatSlotKey(over.droneId, over.chatName) });
+    showInMainPane({ kind: 'channel', channelId, topicId: topic.id });
   };
 
   return (
@@ -253,6 +283,10 @@ export function TopicsSidebarSection() {
           .map((chatId) => ({ chatId, found: findChatById(drones, chatId), owned: owners.chats[chatId] === topic.id }))
           .filter((member) => member.found)
           .sort((a, b) => Number(b.owned) - Number(a.owned));
+        const conversations = agentConversationsAmong(channels.data, new Set(members.map((member) => member.chatId)));
+        const conversationsOpen = betweenOpen[topic.id] === true;
+        const conversationMentions = conversations.reduce((total, channel) => total + channel.mentionCount, 0);
+        const conversationActivity = conversations.some((channel) => !channel.userMuted && channel.unreadCount > 0);
         const topicChannels = ownedBy(owners, 'channels', topic.id)
           .map((channelId) => (channels.data ?? []).find((channel) => channel.id === channelId))
           .filter((channel): channel is NonNullable<typeof channel> => Boolean(channel))
@@ -357,20 +391,24 @@ export function TopicsSidebarSection() {
                   const approval = (drone.approvalChats ?? []).includes(chatName);
                   const state = sidebarChatDisplayState(drone, busy, approval, (drone.queuedChats ?? []).includes(chatName));
                   const label = sidebarDroneStateLabel(state, unread);
+                  const direct = findUserDirectChannel(channels.data, chatId);
+                  const directUnread = Boolean(direct && !direct.userMuted && (direct.unreadCount > 0 || direct.mentionCount > 0));
+                  const showingMessages = messagesChatId === chatId;
+                  const agent = { droneId: drone.id, chatName, chatId };
                   return (
+                    <div key={chatId} className="group/agent relative">
                     <button
-                      key={chatId}
                       type="button"
                       onClick={() => {
                         setCurrentTopic(topic.id);
-                        openChat(drone.id, chatName);
+                        openAgent(openChat, agent);
                       }}
                       onContextMenu={(event) => {
                         event.preventDefault();
                         event.stopPropagation();
                         setChatMenu({ x: event.clientX, y: event.clientY, topic, chatId, droneId: drone.id, chatName, owned });
                       }}
-                      className={`relative flex items-center gap-1 rounded border text-left transition-colors ${density.chatRow} ${sidebarChatRowTone({ selected: !openTopicId && !shownChannelId && selectedChat?.droneId === drone.id && selectedChat.chatName === chatName })} `}
+                      className={`relative flex items-center gap-1 rounded border text-left transition-colors ${density.chatRow} ${sidebarChatRowTone({ selected: showingMessages || (!openTopicId && !paneView && selectedChat?.droneId === drone.id && selectedChat.chatName === chatName) })} w-full pr-1`}
                       title={`${chatName} · ${drone.name}${owned ? '' : ' · linked'}`}
                       aria-label={`${topic.name} / ${chatName}`}
                     >
@@ -378,11 +416,68 @@ export function TopicsSidebarSection() {
                         <SidebarItemStateIndicator state={state} unread={unread} showReadyAnchor />
                       </span>
                       <span className={sidebarChatLabelClass}>{chatName}</span>
-                      {owned ? null : <IconLinked />}
-                      <RuntimeIcon runtime={drone.runtime} />
+                      {/* The message button takes this place on hover, and stays while there are unread messages. */}
+                      <span className={`flex shrink-0 items-center gap-1 ${directUnread || showingMessages ? 'invisible' : 'group-hover/agent:invisible'}`}>
+                        {owned ? null : <IconLinked />}
+                        <RuntimeIcon runtime={drone.runtime} />
+                      </span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCurrentTopic(topic.id);
+                        openAgent(openChat, agent, 'messages');
+                      }}
+                      className={`absolute right-1 top-1/2 h-5 w-5 -translate-y-1/2 items-center justify-center rounded hover:bg-[var(--hover)] hover:text-[var(--fg)] ${
+                        directUnread || showingMessages ? 'inline-flex' : 'hidden group-hover/agent:inline-flex'
+                      } ${showingMessages ? 'text-[var(--accent)]' : 'text-[var(--muted)]'}`}
+                      title={directUnread ? `Unread messages from ${chatName}` : `Message ${chatName} directly`}
+                      aria-label={`Message ${chatName} directly`}
+                    >
+                      <IconMessage />
+                      {directUnread ? <span className="absolute right-0 top-0 h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" /> : null}
+                    </button>
+                    </div>
                   );
                 })}
+                {conversations.length ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => toggleBetween(topic.id)}
+                      aria-expanded={conversationsOpen}
+                      className={`flex items-center gap-1 rounded text-left text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg-secondary)] ${density.chatRow}`}
+                      title="Conversations between two of this topic's agents. You can read and write in them."
+                      data-topic-between-agents={topic.id}
+                    >
+                      <span className={sidebarChatStateClass} aria-hidden="true">
+                        <IconChevron open={conversationsOpen} />
+                      </span>
+                      <span className={`${sidebarChatLabelClass} text-[var(--muted)]`}>Between agents</span>
+                      {!conversationsOpen && conversationMentions > 0 ? (
+                        <MentionCount count={conversationMentions} />
+                      ) : !conversationsOpen && conversationActivity ? (
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--muted)]" title="New messages between agents" role="img" aria-label="New messages between agents" />
+                      ) : (
+                        <span className="shrink-0 tabular-nums text-11 text-[var(--muted-dim)]">{conversations.length}</span>
+                      )}
+                    </button>
+                    {conversationsOpen ? conversations.map((channel) => (
+                      <button
+                        key={channel.id}
+                        type="button"
+                        onClick={() => openChannel(topic, channel.id)}
+                        className={`relative flex items-center gap-1 rounded border pl-3 text-left transition-colors ${density.chatRow} ${sidebarChatRowTone({ selected: shownChannelId === channel.id })}`}
+                        title={`${directTitle(channel)}: their direct messages`}
+                        aria-label={`${topic.name} / ${directTitle(channel)}`}
+                        data-topic-conversation-row={channel.id}
+                      >
+                        <span className={`${sidebarChatLabelClass} ${channel.unreadCount > 0 && !channel.userMuted ? 'text-[var(--fg)]' : ''}`}>{directTitle(channel)}</span>
+                        {channel.mentionCount > 0 ? <MentionCount count={channel.mentionCount} /> : null}
+                      </button>
+                    )) : null}
+                  </>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -400,7 +495,8 @@ export function TopicsSidebarSection() {
           label={chatMenu.chatName}
           onClose={() => setChatMenu(null)}
           items={[
-            { id: 'open', label: 'Open chat', onSelect: () => openChat(chatMenu.droneId, chatMenu.chatName) },
+            { id: 'open', label: 'Open chat', onSelect: () => openAgent(openChat, chatMenu, 'chat') },
+            { id: 'message', label: 'Message directly', onSelect: () => openAgent(openChat, chatMenu, 'messages') },
             {
               id: 'new-agent',
               label: 'New agent from this chat…',
