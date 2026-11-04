@@ -242,7 +242,7 @@ describe('OpenedDroneFilePanel', () => {
     expect(html).toContain('referrerPolicy="no-referrer"');
     expect(html).toContain('camera');
     expect(html).toContain('clipboard-read');
-    expect(html).toContain('Isolated preview: scripts run; network, storage, and DroneHub access are blocked.');
+    expect(html).toContain('Isolated preview: local images and inline scripts work');
     expect(html).toContain('Content-Security-Policy');
     expect(html).toContain('connect-src');
     expect(html).toContain('window.previewRan');
