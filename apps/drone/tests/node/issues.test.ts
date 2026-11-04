@@ -149,6 +149,9 @@ test('issues: mentions of I-12 in other issues, comments and outside text are re
     assert.deepEqual(recorded, [1, 2]);
     const mentions = service.detail(1).mentions.map((mention) => `${mention.sourceKind}:${mention.sourceLabel}`).sort();
     assert.deepEqual(mentions, ['channel:#timeline', 'issue-comment:I-2 comment', 'issue:I-2']);
+    // A deleted channel message leaves the backlinks.
+    await service.forgetMentions('channel', 'msg-1');
+    assert.deepEqual(service.detail(1).mentions.map((mention) => mention.sourceKind).sort(), ['issue', 'issue-comment']);
   });
 });
 

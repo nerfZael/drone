@@ -84,6 +84,10 @@ export function registerChannelRoutes(
       attachments: body?.attachments,
     }),
   })));
+  router.delete('/api/channels/:id/messages/:messageId', handle(async ({ actor, params }) => {
+    await service!.deleteMessage(actor, channelId(actor, params.id!), String(params.messageId ?? ''));
+    return {};
+  }));
   // An attachment as a file, for the Hub UI (images inline, other files to open or save).
   router.get('/api/channels/:id/messages/:messageId/attachments/:fileName', async (context) => {
     if (!service) return context.json(503, { ok: false, error: 'channels require the Hub database' });

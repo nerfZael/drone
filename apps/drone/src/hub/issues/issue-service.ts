@@ -358,6 +358,11 @@ export class IssueService {
     return found;
   }
 
+  /** A source of mentions is gone (a deleted channel message): it leaves the backlinks. */
+  async forgetMentions(sourceKind: string, sourceId: string): Promise<void> {
+    if (await this.deps.repository.forgetMentions(sourceKind, sourceId)) hubChangeEvents.emitIssuesChange();
+  }
+
   // ------------------------------------------------------------------------------------------------ homes
 
   /** Tells subscriptions what happened; a failure is logged, never the caller's. */

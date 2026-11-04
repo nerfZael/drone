@@ -117,6 +117,9 @@ async function withChannelsHarness(run: (h: any) => Promise<void>) {
       repository: channelRepository,
       subscriptions: service,
       appendEventInTransaction: (connection, event) => repository.appendEventInTransaction(connection, event),
+      withdrawMessageEventsInTransaction: (connection, messageId) => {
+        repository.withdrawChannelMessageEventsInTransaction(connection, messageId);
+      },
       resolveChats: (ids) => repository.resolveChatResources(ids),
       notifyUserMention: (notification) => notifications.push(notification),
       deliveryStates: (ids) => repository.eventDeliveryStates(ids),
@@ -664,5 +667,47 @@ test('agents attach files from their own workspaces to channel and direct messag
     const direct = await call(0, 'send_direct_message', { to: 'user', text: '', attachments: [{ path: 'shots/frame.png', name: 'final-frame.png' }] });
     assert.equal(direct.message.text, '');
     assert.deepEqual(direct.message.attachments.map((attachment: any) => attachment.name), ['final-frame.png']);
+  });
+});
+
+test('the user deletes a channel message: it leaves the history with its files, and agents not yet told never are', async () => {
+  await withChannelsHarness(async ({ alpha, ui, call, pending, deliver, channels }) => {
+    const created = await ui('POST', '/api/channels', { name: 'cleanup' });
+    const channelId = created.json.channel.id as string;
+    await ui('POST', `/api/channels/${channelId}/members`, { members: [{ chatId: alpha.chatId }] });
+    const kept = (await ui('POST', `/api/channels/${channelId}/messages`, { text: 'keep this' })).json.message;
+    const note = 'oops';
+    const sent = await ui('POST', `/api/channels/${channelId}/messages`, {
+      text: '@alpha wrong paste',
+      replyTo: kept.id,
+      attachments: [{ name: 'oops.txt', mime: 'text/plain', size: 4, dataBase64: Buffer.from(note).toString('base64') }],
+    });
+    const message = sent.json.message;
+    // The channel's files: this message's only.
+    const folder = droneRootPath('channel-attachments', channelId);
+    assert.equal(fs.readdirSync(folder).length, 1);
+    const reply = (await ui('POST', `/api/channels/${channelId}/messages`, { text: 'about that', replyTo: message.id })).json.message;
+    assert.equal(reply.replyTo.id, message.id);
+
+    // Agents can't delete messages.
+    await assert.rejects(channels.deleteMessage({ kind: 'chat', chatId: alpha.chatId, droneId: alpha.droneId, chatName: alpha.chatName }, channelId, message.id), /Only the user/);
+
+    // Deleted before alpha was told: it never hears of it.
+    const deleted = await ui('DELETE', `/api/channels/${channelId}/messages/${message.id}`);
+    assert.equal(deleted.status, 200, JSON.stringify(deleted.json));
+    assert.deepEqual(fs.readdirSync(folder), []);
+    await deliver();
+    assert.equal(pending(alpha).some((prompt: string) => prompt.includes('wrong paste')), false);
+
+    // Gone from the history; the reply keeps its text and loses the quote.
+    const history = await call(0, 'read_channel_messages', { channel: channelId });
+    const texts = history.messages.map((item: any) => item.text);
+    assert.deepEqual(texts.includes('@alpha wrong paste'), false);
+    assert.ok(texts.includes('keep this'));
+    const page = await ui('GET', `/api/channels/${channelId}/messages`);
+    assert.equal(page.json.messages.find((item: any) => item.id === reply.id).replyTo, null);
+
+    // A second delete, or one in another channel, finds nothing.
+    assert.equal((await ui('DELETE', `/api/channels/${channelId}/messages/${message.id}`)).status, 404);
   });
 });

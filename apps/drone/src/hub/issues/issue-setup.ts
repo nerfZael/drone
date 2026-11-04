@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { setIssueMentionHook } from './issue-hooks';
+import { setIssueMentionForgetHook, setIssueMentionHook } from './issue-hooks';
 import { homeTopicId, isFullTopic, type CanvasTopicsState, type IssueScope } from '@drone/hub-model';
 import type { HubDatabase } from '../../host/hub-database';
 import type { HubRouter } from '../hub-router';
@@ -88,5 +88,6 @@ export function setUpIssues(input: {
     }
     return service.recordMentions(text, mention);
   });
+  setIssueMentionForgetHook((sourceKind, sourceId) => service.forgetMentions(sourceKind, sourceId));
   return service;
 }
