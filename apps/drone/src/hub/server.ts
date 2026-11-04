@@ -411,6 +411,8 @@ import { ResourceSubscriptionService } from './subscriptions/resource-subscripti
 import { ChannelRepository } from './channels/channel-repository';
 import { channelMessagePreviewText } from './channels/channel-model';
 import { UserWorkspaceFiles } from './message-files/user-workspace-files';
+import { readAgentAttachments } from './message-files/agent-attachments';
+import { saveFilesIntoHome } from './message-files/home-files';
 import { ChannelService } from './channels/channel-service';
 import { registerChannelRoutes } from './channels/channel-routes';
 import { registerChangeRequestFeature } from './change-requests/register-change-request-feature';
@@ -6183,6 +6185,12 @@ async function startDroneHubApiServerWithLifecycle(
       await changeRequestHomeKeeper.follow({ ...event.request, number: event.requestNumber });
     },
     grantAuthorHome: (request) => changeRequestHomeKeeper.follow(request),
+    attachFiles: async (chatId, refs, root) => {
+      const chat = resourceSubscriptionRepository?.resolveChatResource(chatId);
+      if (!chat) throw new Error('That chat is in the trash or deleted.');
+      const files = await readAgentAttachments(refs, (file, maxBytes) => agentChatWorkspaces.readFile(chat, file, maxBytes));
+      return saveFilesIntoHome(root, files);
+    },
     log: hubLog,
   });
   registerBackgroundResource('change request events', changeRequestFeature.stop);

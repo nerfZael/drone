@@ -67,7 +67,7 @@ import { registerCurrentWorktreeTool } from './mcp-worktree-tools';
 import { registerCanvasTopicTools } from './mcp-canvas-topic-tools';
 import { registerIssueMcpTools } from './issues/issue-mcp-tools';
 import { topicsEnabledForAgents } from './topics/topic-hooks';
-import { CHANNEL_READ_ONLY_MCP_TOOL_NAMES, registerChannelMcpTools } from './channels/channel-mcp-tools';
+import { CHANNEL_READ_ONLY_MCP_TOOL_NAMES, attachmentsSchema, registerChannelMcpTools } from './channels/channel-mcp-tools';
 import type { WorkspaceToolDefinition } from './assistant/workspace-tool-definitions';
 import { isHiddenDroneEntry } from './hidden-drones';
 import { createHttpHubServices, type HubServices } from './application/hub-services';
@@ -3681,6 +3681,7 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
           .describe('Existing chat name. Chat resource IDs are not accepted.')
           .optional(),
         message: z.string(),
+        attachments: attachmentsSchema,
         deliveryMode: z
           .enum(['queue', 'asap'])
           .describe(
@@ -3716,10 +3717,22 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
         // Subscribe before the prompt starts so the first run's idle event is not missed.
         if (created) subscription = await subscribeCreatorToCreatedChat(context, created.chatId, args);
       }
+      // Attached files are read with the sending chat's own access, before anything is sent.
+      let attachments: unknown[] = [];
+      if (args.attachments?.length) {
+        if (!sender) throw new Error('attachments are sent from a chat\'s workspaces; this connection is not a chat');
+        const read = await requestJson(
+          `/api/drones/${encodeURIComponent(sender.droneId)}/chats/${encodeURIComponent(sender.chatName)}/workspaces/attachments`,
+          { method: 'POST', body: JSON.stringify({ files: args.attachments }) },
+          60_000,
+        );
+        attachments = Array.isArray(read?.attachments) ? read.attachments : [];
+      }
       // The prompt endpoint validates canonical existence with requireExistingChat.
       // Sidebar listings deliberately omit side/workflow chats and cannot validate recipients.
       const body = {
         prompt: args.message,
+        ...(attachments.length ? { attachments } : {}),
         submissionSource: 'assistant-tool',
         deliveryMode: args.deliveryMode ?? 'queue',
         ...(sender ? { sentBy: sender } : {}),

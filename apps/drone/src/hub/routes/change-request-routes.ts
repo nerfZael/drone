@@ -3,6 +3,7 @@ import type { ServerResponse } from 'node:http';
 import fs from 'node:fs/promises';
 import { ChangeRequestError } from '../change-requests/change-request-error';
 import { changeRequestHomes, changeRequestHomeTargetId } from '../change-requests/change-request-homes';
+import { withFiles } from '../message-files/home-files';
 import { guessImageMimeType, guessVideoMimeType } from '../filesystem-media';
 import type { ChangeRequestGithubMirrorService } from '../change-requests/change-request-github-mirror-service';
 import type { ChangeRequestService } from '../change-requests/change-request-service';
@@ -25,6 +26,8 @@ type ChangeRequestRouteDependencies = {
   subscribeAuthorChat?: (request: ChangeRequestView) => Promise<void>;
   /** Gives the request's own chat its home before the request is answered, so it can write there at once. */
   grantAuthorHome?: (request: ChangeRequestView) => Promise<void>;
+  /** Files a chat attaches to a comment, saved into the request's home: the Markdown that shows them. */
+  attachFiles?: (chatId: string, refs: unknown[], root: string) => Promise<string>;
 };
 
 export function registerChangeRequestRoutes(
@@ -343,10 +346,24 @@ export function registerChangeRequestRoutes(
 
   route.post('/api/change-requests/:requestNumber/comments', async ({ params, readJson, json }) => {
     const body = await readJson<Record<string, unknown>>();
+    const actor = requestActor(body.actor);
+    let text = String(body.body ?? '');
+    // Files a chat attaches go into the request's home; the comment gets an image or link for each.
+    if (Array.isArray(body.attachments) && body.attachments.length) {
+      if (actor.kind !== 'chat' || !actor.id || !deps.attachFiles) {
+        throw new ChangeRequestError('Attachments are files from a chat\'s workspaces.');
+      }
+      const record = service().record(params.requestNumber);
+      const homes = changeRequestHomes();
+      if (record.status !== 'open' && !(await homes.exists(record.number)) && (await homes.archivedRoot(record.number))) {
+        throw new ChangeRequestError('This request\'s home is archived; link the files instead of attaching them.');
+      }
+      text = withFiles(text, await deps.attachFiles(actor.id, body.attachments, await homes.ensure(record.number)));
+    }
     const result = await service().addComment(
       params.requestNumber,
       {
-        body: String(body.body ?? ''),
+        body: text,
         path: optionalString(body.path),
         side: body.side === 'old' ? 'old' : body.side === 'new' ? 'new' : undefined,
         startLine: typeof body.startLine === 'number' ? body.startLine : undefined,
@@ -354,7 +371,7 @@ export function registerChangeRequestRoutes(
         revision: typeof body.revision === 'number' ? body.revision : undefined,
         replyTo: optionalString(body.replyTo),
       },
-      requestActor(body.actor),
+      actor,
     );
     json(201, { ok: true, ...result });
   });

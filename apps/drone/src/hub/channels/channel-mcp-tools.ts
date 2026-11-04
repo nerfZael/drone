@@ -1,3 +1,4 @@
+import { attachmentsSchema } from '../message-files/attachment-schema';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
@@ -25,23 +26,6 @@ const channelSchema = z
   .max(200)
   .describe('Channel ID, or the channel name (with or without #) among your channels.');
 
-const attachmentsSchema = z
-  .array(
-    z.union([
-      z.string().min(1).max(4000),
-      z.object({
-        path: z.string().min(1).max(4000).describe('The file, relative to the workspace root, or a workspace:// link.'),
-        workspace: z.string().min(1).max(400).optional().describe('Workspace id or name (list_workspaces); your default workspace if left out.'),
-        name: z.string().min(1).max(200).optional().describe('The name to show; the file name if left out.'),
-      }),
-    ]),
-  )
-  .max(8)
-  .optional()
-  .describe(
-    'Files to send with the message, from your workspaces (list_workspaces): a path or workspace:// link, or { path, workspace }. ' +
-      'Readers see images inline and other files as attachments to open; up to 8 files, 6 MB each.',
-  );
 
 const memberSchema = z.union([
   z.string().min(1).max(400).describe('A chat ID or drone/chat; when removing, also a member @handle.'),
@@ -263,3 +247,5 @@ export function registerChannelMcpTools(
     async (args) => toolResult(await post(`${channelPath(args.channel)}/subscription`, { mode: args.mode })),
   );
 }
+
+export { attachmentsSchema };

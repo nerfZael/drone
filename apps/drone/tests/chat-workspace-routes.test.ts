@@ -28,6 +28,10 @@ describe('agent chat workspace routes', () => {
         },
         home: async (chat) =>
           chat.chatName === 'none' ? null : { id: 'host:chat-home-x', path: '/homes/x', access: { read: true, write: true, execute: false } },
+        readFile: async (chat, file) => {
+          if (file.path === 'notes.md') return { name: 'notes.md', bytes: Buffer.from('# Notes\n') };
+          throw new Error(`This chat cannot read ${file.path}.`);
+        },
         grant: async (from, to, request) => {
           grants.push({ from, to, request });
           if (request.workspace === 'nope') throw new Error('This chat has no workspace "nope". See list_workspaces.');
@@ -118,5 +122,16 @@ describe('agent chat workspace routes', () => {
       home: { id: 'host:chat-home-x', path: '/homes/x', access: { read: true, write: true, execute: false } },
     });
     expect(await (await fetch(`${base}/a/chats/none/workspaces/home`)).json()).toEqual({ ok: true, home: null });
+  });
+
+  test('reads the files a chat attaches to a message, with its own access, refusing all for one it cannot read', async () => {
+    const ok = await post('/a/chats/default/workspaces/attachments', { files: ['notes.md'] });
+    expect(ok.status).toBe(200);
+    const body = await ok.json();
+    expect(body.attachments.map((item: any) => [item.name, item.mime, item.size])).toEqual([['notes.md', 'text/plain', 8]]);
+    expect(Buffer.from(body.attachments[0].dataBase64, 'base64').toString()).toBe('# Notes\n');
+    const refused = await post('/a/chats/default/workspaces/attachments', { files: ['notes.md', 'secret.md'] });
+    expect(refused.status).toBe(400);
+    expect((await refused.json()).error).toContain('cannot read secret.md');
   });
 });

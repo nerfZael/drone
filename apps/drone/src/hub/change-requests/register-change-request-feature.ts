@@ -24,6 +24,7 @@ export type RegisterChangeRequestFeatureDependencies = Omit<
   /** Subscribes a request's own chat to it, for requests made from the Hub UI. */
   subscribeAuthorChat?: (request: ChangeRequestView) => Promise<void>;
   grantAuthorHome?: (request: ChangeRequestView) => Promise<void>;
+  attachFiles?: (chatId: string, refs: unknown[], root: string) => Promise<string>;
   log: (level: 'info' | 'warn', message: string, details?: Record<string, unknown>) => void;
 };
 
@@ -110,6 +111,7 @@ export function registerChangeRequestFeature(
     subscribeToChanges,
     subscribeAuthorChat: dependencies.subscribeAuthorChat,
     grantAuthorHome: dependencies.grantAuthorHome,
+    attachFiles: dependencies.attachFiles,
   });
   // Follow branch: new commits on a followed request's source become a revision once the branch is quiet.
   let following: Promise<void> | null = null;

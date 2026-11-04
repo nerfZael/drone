@@ -3,6 +3,7 @@ import type { HubRouteContext, HubRouter } from '../hub-router';
 import { IssueError, type IssueService } from './issue-service';
 import { actorKey } from './issue-repository';
 import type { IssueHomes } from './issue-homes';
+import { withFiles } from '../message-files/home-files';
 
 const MAX_READ_BYTES = 512 * 1024;
 
@@ -10,7 +11,15 @@ const MAX_READ_BYTES = 512 * 1024;
  * Issues API, for the Hub's apps (as the user) and the DroneHub MCP server (as an agent chat, named in `actor` or the
  * actorChatId query).
  */
-export function registerIssueRoutes(router: HubRouter, deps: { service: IssueService; homes: IssueHomes }): void {
+export function registerIssueRoutes(
+  router: HubRouter,
+  deps: {
+    service: IssueService;
+    homes: IssueHomes;
+    /** Files a chat attaches, saved into the issue's home: the Markdown that shows them. */
+    attachFiles?: (chatId: string, refs: unknown[], root: string) => Promise<string>;
+  },
+): void {
   const { service } = deps;
   const handle =
     (run: (context: HubRouteContext & { body: any; actor: IssueActor }) => Promise<unknown> | unknown) =>
@@ -40,6 +49,15 @@ export function registerIssueRoutes(router: HubRouter, deps: { service: IssueSer
     return value.startsWith('chat:') ? value : `chat:${value}`;
   };
 
+  // Files a chat attaches go into the issue's home; the text gets an image or link for each. The user's are pasted
+  // or dropped into the home by the UI before sending.
+  const attached = async (issueNumber: number, body: unknown, refs: unknown, actor: IssueActor): Promise<string> => {
+    const text = String(body ?? '');
+    if (!Array.isArray(refs) || refs.length === 0) return text;
+    if (actor.kind !== 'chat' || !deps.attachFiles) throw new IssueError(400, 'Attachments are files from a chat\'s workspaces.');
+    return withFiles(text, await deps.attachFiles(actor.id, refs, await deps.homes.ensure(issueNumber)));
+  };
+
   router.get('/api/issues', handle(({ url, actor }) => {
     const params = url.searchParams;
     const statuses = String(params.get('status') ?? '').split(',').filter((value): value is IssueStatus => (ISSUE_STATUSES as readonly string[]).includes(value));
@@ -55,9 +73,13 @@ export function registerIssueRoutes(router: HubRouter, deps: { service: IssueSer
     });
   }));
 
-  router.post('/api/issues', handle(async ({ body, actor }) => ({
-    issue: await service.create({ title: body?.title, description: body?.description, scope: body?.scope, assignee: body?.assignee }, actor),
-  })));
+  router.post('/api/issues', handle(async ({ body, actor }) => {
+    const issue = await service.create({ title: body?.title, description: body?.description, scope: body?.scope, assignee: body?.assignee }, actor);
+    if (!Array.isArray(body?.attachments) || !body.attachments.length) return { issue };
+    // The files go into the new issue's home, then into its description.
+    const description = await attached(issue.number, body?.description, body.attachments, actor);
+    return { issue: await service.update(issue.number, { description }, actor) };
+  }));
 
   router.post('/api/issues/bulk', handle(async ({ body, actor }) => {
     if (actor.kind !== 'user') throw new IssueError(403, 'Only the user changes several issues at once.');
@@ -82,7 +104,11 @@ export function registerIssueRoutes(router: HubRouter, deps: { service: IssueSer
   }));
 
   router.post('/api/issues/:number/comments', handle(async ({ params, body, actor }) =>
-    await service.comment(number(params.number), { body: body?.body, replyTo: body?.replyTo ?? null }, actor)));
+    await service.comment(
+      number(params.number),
+      { body: await attached(number(params.number), body?.body, body?.attachments, actor), replyTo: body?.replyTo ?? null },
+      actor,
+    )));
   router.post('/api/issues/:number/comments/:commentId', handle(async ({ params, body, actor }) => {
     await service.editComment(number(params.number), String(params.commentId), body?.body, actor);
   }));

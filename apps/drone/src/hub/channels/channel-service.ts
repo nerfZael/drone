@@ -35,7 +35,6 @@ import {
 } from './channel-model';
 import { ReplyAlreadySettledError, type ChannelRepository, type ChannelSettings } from './channel-repository';
 import {
-  CHANNEL_ATTACHMENT_LIMITS,
   attachmentFromBytes,
   channelAttachmentKind,
   describeFileBytes,
@@ -46,6 +45,7 @@ import {
 } from './channel-attachments';
 import { extractWorkspaceLinks, sha256Hex, snapshotLinks, MESSAGE_LINK_COPY_MAX_BYTES } from '../message-files/message-links';
 import type { WorkspaceFileRead } from '../message-files/workspace-file-read';
+import { readAgentAttachments } from '../message-files/agent-attachments';
 
 export class ChannelError extends Error {
   constructor(
@@ -768,25 +768,9 @@ export class ChannelService {
   }
 
   private async agentAttachments(author: Extract<ChannelMessageAuthor, { kind: 'chat' }>, refs: unknown[]) {
-    if (!this.deps.readChatFile) throw new Error('attaching files is unavailable here');
-    if (refs.length > CHANNEL_ATTACHMENT_LIMITS.count) throw new Error(`attach at most ${CHANNEL_ATTACHMENT_LIMITS.count} files`);
-    const out = [];
-    let total = 0;
-    for (const ref of refs) {
-      const file = typeof ref === 'string' ? { path: ref } : (ref ?? {}) as { path?: unknown; workspace?: unknown; name?: unknown };
-      const path = String(file.path ?? '').trim();
-      if (!path) throw new Error('each attachment needs a path in one of your workspaces');
-      const read = await this.deps.readChatFile(
-        { droneId: author.droneId, chatName: author.chatName },
-        { path, ...(typeof file.workspace === 'string' && file.workspace.trim() ? { workspace: file.workspace.trim() } : {}) },
-        CHANNEL_ATTACHMENT_LIMITS.bytesEach,
-      );
-      total += read.bytes.length;
-      if (total > CHANNEL_ATTACHMENT_LIMITS.bytesTotal) throw new Error(`attachments are at most ${CHANNEL_ATTACHMENT_LIMITS.bytesTotal} bytes together`);
-      const name = typeof file.name === 'string' && file.name.trim() ? file.name.trim() : read.name;
-      out.push(attachmentFromBytes(name, read.bytes));
-    }
-    return out;
+    const readChatFile = this.deps.readChatFile;
+    if (!readChatFile) throw new Error('attaching files is unavailable here');
+    return readAgentAttachments(refs, (file, maxBytes) => readChatFile({ droneId: author.droneId, chatName: author.chatName }, file, maxBytes));
   }
 
   /** One attachment's bytes, for the user or a member chat that may read the channel. */

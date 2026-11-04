@@ -1,3 +1,4 @@
+import { attachmentsSchema } from '../message-files/attachment-schema';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 
@@ -480,6 +481,7 @@ export function registerChangeRequestMcpTools(
         endLine: z.number().int().positive().optional(),
         revision: z.number().int().positive().optional(),
         replyTo: z.string().optional(),
+        attachments: attachmentsSchema.describe('Files from your workspaces to copy into the request\'s home; the comment shows each (images inline).'),
       },
     },
     async (args) => {

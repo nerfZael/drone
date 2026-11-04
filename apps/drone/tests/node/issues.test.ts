@@ -189,3 +189,56 @@ test('issues: changes become subscription events on the issue, its scope and all
   assert.equal(created.providerContent.actorChatId, 'a');
   assert.match(created.summary, /logged I-1: Watch me/);
 });
+
+test('issues: files an agent attaches are copied into the home and shown in the text; the user cannot attach this way', async () => {
+  await withIssues(async ({ service, homes }) => {
+    const { HubRouter } = await import('../../src/hub/hub-router');
+    const { registerIssueRoutes } = await import('../../src/hub/issues/issue-routes');
+    const { readAgentAttachments } = await import('../../src/hub/message-files/agent-attachments');
+    const { saveFilesIntoHome } = await import('../../src/hub/message-files/home-files');
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+    const files = new Map([['shots/bug.png', png], ['logs/run.log', Buffer.from('boom\n')]]);
+    const router = new HubRouter(
+      (res, status, body) => {
+        (res as any).result = { status, body };
+      },
+      async (req) => JSON.parse((req as any).body ?? '{}'),
+    );
+    registerIssueRoutes(router, {
+      service,
+      homes,
+      attachFiles: async (_chatId, refs, root) =>
+        saveFilesIntoHome(root, await readAgentAttachments(refs, async (file) => {
+          const bytes = files.get(file.path);
+          if (!bytes) throw new Error(`This chat cannot read ${file.path}.`);
+          return { name: file.path.split('/').pop()!, bytes };
+        })),
+    });
+    const call = async (pathname: string, body: unknown) => {
+      const res: any = {};
+      await router.handle({ method: 'POST', body: JSON.stringify(body) } as any, res, new URL(`http://hub${pathname}`));
+      return res.result as { status: number; body: any };
+    };
+
+    const created = await call('/api/issues', {
+      title: 'Crash on load',
+      description: 'It crashes.',
+      attachments: ['shots/bug.png'],
+      actor: { chatId: 'a' },
+    });
+    assert.equal(created.status, 200, JSON.stringify(created.body));
+    const number = created.body.issue.number as number;
+    assert.equal(created.body.issue.description, 'It crashes.\n\n![bug.png](bug.png)');
+    assert.ok(fs.existsSync(path.join(homes.root(number), 'bug.png')));
+
+    // A comment's files go beside the first, never over it.
+    const comment = await call(`/api/issues/${number}/comments`, { body: 'Log:', attachments: ['logs/run.log', 'shots/bug.png'], actor: { chatId: 'a' } });
+    assert.equal(comment.status, 200, JSON.stringify(comment.body));
+    const thread = service.detail(number).threads.at(-1)!;
+    assert.equal(thread.comments[0]!.body, 'Log:\n\n[run.log](run.log)\n![bug-2.png](bug-2.png)');
+
+    // One the chat cannot read refuses the comment; the user pastes files in the UI instead.
+    assert.equal((await call(`/api/issues/${number}/comments`, { body: 'x', attachments: ['nope.txt'], actor: { chatId: 'a' } })).status, 400);
+    assert.equal((await call(`/api/issues/${number}/comments`, { body: 'x', attachments: ['logs/run.log'] })).status, 400);
+  });
+});

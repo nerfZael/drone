@@ -1,3 +1,4 @@
+import { readAgentAttachments } from '../message-files/agent-attachments';
 import type { HubRouter } from '../hub-router';
 import type { AgentChat, AgentChatWorkspaces } from '../assistant/chat-agent-workspaces';
 import { resolveCanonicalDroneOrPendingForReadRef } from '../drone-lifecycle-service';
@@ -12,7 +13,7 @@ export const AGENT_CHAT_WORKSPACE_LIST_TOOL = 'list_workspaces';
  */
 export function registerChatWorkspaceRoutes(
   router: HubRouter,
-  workspaces: Pick<AgentChatWorkspaces, 'catalog' | 'save' | 'list' | 'run' | 'grant' | 'home'>,
+  workspaces: Pick<AgentChatWorkspaces, 'catalog' | 'save' | 'list' | 'run' | 'grant' | 'home' | 'readFile'>,
   resolveChat: (params: Readonly<Record<string, string>>) => Promise<AgentChat> = resolveStoredChat,
 ) {
   const statusOf = (error: any) => (typeof error?.status === 'number' ? error.status : 400);
@@ -72,6 +73,19 @@ export function registerChatWorkspaceRoutes(
       json(200, { ok: true, result: { ...result, drone: to.droneId, chat: to.chatName } });
     } catch (error: any) {
       json(200, { ok: true, error: error?.message ?? String(error) });
+    }
+  });
+
+  // Files a chat attaches to a message it sends another chat (send_message), read with its own access: as the
+  // attachments a prompt carries. A file it cannot read refuses them all.
+  router.post('/api/drones/:drone/chats/:chat/workspaces/attachments', async ({ params, readJson, json, fail }) => {
+    try {
+      const body = await readJson<{ files?: unknown }>();
+      const chat = await resolveChat(params);
+      const refs = Array.isArray(body?.files) ? body.files : [];
+      json(200, { ok: true, attachments: await readAgentAttachments(refs, (file, maxBytes) => workspaces.readFile(chat, file, maxBytes)) });
+    } catch (error: any) {
+      fail(statusOf(error), error?.message ?? String(error));
     }
   });
 
