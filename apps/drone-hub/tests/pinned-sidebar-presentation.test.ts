@@ -30,7 +30,9 @@ describe('desktop pinned drone presentation', () => {
     expect(viewPropsSource).toContain('allDrones: drones,');
     expect(appModelSource).toContain('for (const droneId of pinnedDroneIds)');
     expect(appModelSource).toContain('selectableIds.add(droneId)');
-    expect(appModelSource).toContain('retainedDroneIds: pinnedDroneIds');
+    // Pinned drones stay selectable outside the open repo, and so does the drone of a chat opened explicitly.
+    expect(appModelSource).toContain('retainedDroneIds: retainedSelectionDroneIds');
+    expect(appModelSource).toContain('[...pinnedDroneIds, explicitlyOpenedDroneId] : pinnedDroneIds');
     expect(sidebarSource).toContain(
       "(drone) => String(drone.repoPath ?? '').trim() === repoPath",
     );
