@@ -860,3 +860,35 @@ test('agents save a message\'s files into their own workspaces, never over a fil
     assert.match((readonly.content as any[])[0].text, /cannot write to workspace readonly/);
   });
 });
+
+test('a chat mentioned in an issue comment hears about mentions there, and only those', async () => {
+  await withChannelsHarness(async ({ alpha, beta, service, pending, deliver }) => {
+    const { chatMentionIds, normalizeChatMentions } = await import('../../src/hub/mentions/chat-mentions');
+    const issue = { number: 7, title: 'Flaky render', status: 'open', scope: { kind: 'profile' }, createdBy: 'user', assignee: 'user', updatedAt: new Date().toISOString() };
+    const comment = (body: string, id: string) => ({
+      kind: 'comment',
+      issue,
+      actor: { kind: 'chat', id: alpha.chatId, label: 'alpha' },
+      at: new Date().toISOString(),
+      comment: { commentId: id, threadId: `t-${id}`, body, replyTo: null, mentionedChatIds: chatMentionIds(body) },
+    }) as any;
+
+    // `@drone/chat` becomes a link to the chat; code and unknown chats stay as written.
+    const text = normalizeChatMentions('@drone-beta/default can you look? not `@drone-beta/default` nor @nobody/x', (drone, chat) =>
+      drone === 'drone-beta' && chat === 'default' ? { chatId: beta.chatId, chatName: 'default' } : null);
+    assert.equal(text, '[@default](chat://chat-beta) can you look? not `@drone-beta/default` nor @nobody/x');
+    assert.deepEqual(chatMentionIds(text), [beta.chatId]);
+
+    assert.deepEqual(await service!.subscribeToMentions({ subscriber: beta, resourceType: 'issue', resourceId: '7' }), { created: true });
+    // Subscribed already: nothing new.
+    assert.deepEqual(await service!.subscribeToMentions({ subscriber: beta, resourceType: 'issue', resourceId: '7' }), { created: false });
+
+    await service!.publishIssue(comment('Starting on the renderer.', 'c1'));
+    await service!.publishIssue(comment(text, 'c2'));
+    await deliver();
+    const prompts = pending(beta);
+    assert.equal(prompts.length, 1);
+    assert.match(prompts[0]!, /can you look\?/);
+    assert.doesNotMatch(prompts[0]!, /Starting on the renderer/);
+  });
+});

@@ -7,6 +7,7 @@ import {
 import { DesktopHighlightedCodeBlock } from './DesktopHighlightedCodeBlock';
 import { linkifyIssueReferences, openIssueLink } from '../issues/issue-links';
 import { linkifyChangeRequestReferences, openChangeRequestLink } from '../messages/change-request-links';
+import { openChatMentionLink } from '../messages/chat-mention-links';
 import { openWorkspaceLink } from '../workspaces/workspace-links';
 
 /** A workspace link opens in the File Explorer and editor, wherever it is shown. */
@@ -24,11 +25,11 @@ export function MarkdownMessage(props: MarkdownMessageProps) {
   const text = React.useMemo(() => linkifyChangeRequestReferences(linkifyIssueReferences(props.text)), [props.text]);
   const { onOpenLink, onOpenFileReference } = props;
   const openLink = React.useCallback(
-    (href: string) => openIssueLink(href) || openChangeRequestLink(href) || Boolean(onOpenLink?.(href)),
+    (href: string) => openIssueLink(href) || openChangeRequestLink(href) || openChatMentionLink(href) || Boolean(onOpenLink?.(href)),
     [onOpenLink],
   );
   // Only where a link handler is wanted: one was given, or the text has issue or request links.
-  const handler = onOpenLink || text !== props.text ? openLink : undefined;
+  const handler = onOpenLink || text !== props.text || text.includes('](chat://') ? openLink : undefined;
   return (
     <SharedMarkdownMessage
       {...props}

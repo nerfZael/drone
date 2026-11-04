@@ -1109,6 +1109,7 @@ export class ResourceSubscriptionRepository {
       if (isOwnChangeRequestComment(row, event)) continue;
       if (isOwnIssueChange(row, event)) continue;
       if (!changeRequestReplyReachesSubscriber(row, event)) continue;
+      if (!mentionReachesSubscriber(row, event)) continue;
       if (
         event.resourceType === 'custom_event' &&
         !customEventMatchesSource(parseObject(row.resource_config_json), event)
@@ -1859,11 +1860,29 @@ function changeRequestReplyReachesSubscriber(row: SubscriptionRow, event: Resour
   }
   if (event.providerContent.status !== 'open') return false;
   const comment = plainObject(event.providerContent.comment);
+  // A mention reaches it in any thread, from anyone.
+  if (mentionedInComment(row, event)) return true;
   const threadChatIds = Array.isArray(comment.threadChatIds) ? comment.threadChatIds : [];
   if (!threadChatIds.includes(row.subscriber_chat_id)) return false;
   const author = plainObject(comment.author);
   if (author.kind === 'user') return true;
   return author.kind === 'chat' && typeof author.id === 'string' && author.id === event.providerContent.requestChatId;
+}
+
+/** The comment in an issue's or change request's event mentions the subscriber. */
+function mentionedInComment(row: SubscriptionRow, event: ResourceEvent): boolean {
+  const comment = plainObject(event.providerContent.comment);
+  return Array.isArray(comment.mentionedChatIds) && comment.mentionedChatIds.includes(row.subscriber_chat_id);
+}
+
+/**
+ * A mentions subscription (made when a chat is first mentioned in an issue or a change request) hears only comments
+ * and edits that mention it.
+ */
+function mentionReachesSubscriber(row: SubscriptionRow, event: ResourceEvent): boolean {
+  if (parseObject(row.resource_config_json).mentionsOnly !== true) return true;
+  if (event.resourceType !== 'change_request' && event.resourceType !== 'issue') return true;
+  return mentionedInComment(row, event);
 }
 
 function plainObject(value: unknown): Record<string, unknown> {

@@ -5,6 +5,7 @@ import { actorKey } from './issue-repository';
 import type { IssueHomes } from './issue-homes';
 import { withFiles } from '../message-files/home-files';
 import { recordMessageLinks } from '../message-files/message-link-hooks';
+import { prepareChatMentions } from '../mentions/chat-mention-hooks';
 
 const MAX_READ_BYTES = 512 * 1024;
 
@@ -80,13 +81,16 @@ export function registerIssueRoutes(
     return notes.length ? { notes } : {};
   };
 
+  const authorChatId = (actor: IssueActor) => (actor.kind === 'chat' ? actor.id : null);
+
   router.post('/api/issues', handle(async ({ body, actor }) => {
     let issue = await service.create({ title: body?.title, description: body?.description, scope: body?.scope, assignee: body?.assignee }, actor);
-    if (Array.isArray(body?.attachments) && body.attachments.length) {
-      // The files go into the new issue's home, then into its description.
-      const description = await attached(issue.number, body?.description, body.attachments, actor);
-      issue = await service.update(issue.number, { description }, actor);
-    }
+    // The files go into the new issue's home, and mentions become links to their chats, then into its description.
+    let description = Array.isArray(body?.attachments) && body.attachments.length
+      ? await attached(issue.number, body?.description, body.attachments, actor)
+      : String(body?.description ?? '');
+    description = await prepareChatMentions(description, { kind: 'issue', number: issue.number }, authorChatId(actor));
+    if (description !== String(body?.description ?? '')) issue = await service.update(issue.number, { description }, actor);
     return { issue, ...(await links(issue.number, 'description', issue.description, actor)) };
   }));
 
@@ -109,18 +113,26 @@ export function registerIssueRoutes(
   router.post('/api/issues/:number', handle(async ({ params, body, actor }) => {
     const patch: Record<string, unknown> = {};
     for (const field of ['title', 'description', 'status', 'scope', 'assignee'] as const) if (body?.[field] !== undefined) patch[field] = body[field];
+    if (typeof patch.description === 'string') {
+      patch.description = await prepareChatMentions(patch.description, { kind: 'issue', number: number(params.number) }, authorChatId(actor));
+    }
     const issue = await service.update(number(params.number), patch, actor);
     return { issue, ...(body?.description !== undefined ? await links(issue.number, 'description', issue.description, actor) : {}) };
   }));
 
   router.post('/api/issues/:number/comments', handle(async ({ params, body, actor }) => {
-    const text = await attached(number(params.number), body?.body, body?.attachments, actor);
+    const text = await prepareChatMentions(
+      await attached(number(params.number), body?.body, body?.attachments, actor),
+      { kind: 'issue', number: number(params.number) },
+      authorChatId(actor),
+    );
     const result = await service.comment(number(params.number), { body: text, replyTo: body?.replyTo ?? null }, actor);
     return { ...result, ...(await links(number(params.number), result.commentId, text, actor)) };
   }));
   router.post('/api/issues/:number/comments/:commentId', handle(async ({ params, body, actor }) => {
-    await service.editComment(number(params.number), String(params.commentId), body?.body, actor);
-    await links(number(params.number), String(params.commentId), body?.body, actor);
+    const text = await prepareChatMentions(String(body?.body ?? ''), { kind: 'issue', number: number(params.number) }, authorChatId(actor));
+    await service.editComment(number(params.number), String(params.commentId), text, actor);
+    await links(number(params.number), String(params.commentId), text, actor);
   }));
   router.post('/api/issues/:number/comments/:commentId/delete', handle(async ({ params, actor }) => {
     await service.deleteComment(number(params.number), String(params.commentId), actor);

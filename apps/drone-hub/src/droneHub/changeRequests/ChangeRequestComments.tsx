@@ -2,6 +2,9 @@ import React from 'react';
 import { ComposerHomeContext, uploadToHome, type ThingHome } from '../homes/home-attachments';
 import { ChatInput, type ChatSendPayload } from '../chat/ChatInput';
 import { LinkedFiles, type LinkedFilesSource } from '../channels/MessageFiles';
+import { MentionAutocomplete, type MentionOption } from '../messages/MentionAutocomplete';
+import { chatMentionLink } from '../messages/chat-mention-links';
+import { useTopicsContext } from '../topics/TopicsContext';
 import type {
   ChangeRequestActor,
   ChangeRequestComment,
@@ -92,7 +95,24 @@ export function CommentComposer({
   const [error, setError] = React.useState<string | null>(null);
   const contextHome = React.useContext(ComposerHomeContext);
   const target = home === undefined ? contextHome : home;
+  const { droneById } = useTopicsContext();
+  // Any agent chat can be mentioned: the mention is a link to it, and it hears of the comment if it is subscribed
+  // (a mention subscribes it to this thing's mentions when it is not).
+  const mentionOptions = React.useCallback((query: string): MentionOption[] => {
+    const q = query.toLowerCase();
+    const out: MentionOption[] = [];
+    for (const drone of Object.values(droneById)) {
+      for (const [chatName, chatId] of Object.entries(drone.chatIds ?? {})) {
+        if (!chatId) continue;
+        const haystack = `${chatName} ${drone.name}`.toLowerCase();
+        if (q && !haystack.split(/[\s/]+/).some((word) => word.startsWith(q)) && !haystack.includes(q)) continue;
+        out.push({ key: chatId, label: chatName, detail: drone.name, insert: chatMentionLink(chatName, chatId) });
+      }
+    }
+    return out.sort((a, b) => Number(!a.label.toLowerCase().startsWith(q)) - Number(!b.label.toLowerCase().startsWith(q)) || a.label.localeCompare(b.label)).slice(0, 8);
+  }, [droneById]);
   return (
+    <MentionAutocomplete draft={body} setDraft={setBody} options={mentionOptions} title="Chats">
     <div
       data-composer-scope=""
       data-comment-composer=""
@@ -138,6 +158,7 @@ export function CommentComposer({
         }}
       />
     </div>
+    </MentionAutocomplete>
   );
 }
 

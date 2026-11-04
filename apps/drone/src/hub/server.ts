@@ -413,6 +413,7 @@ import { channelMessagePreviewText } from './channels/channel-model';
 import { UserWorkspaceFiles } from './message-files/user-workspace-files';
 import { MessageLinkService, MessageLinkStore } from './message-files/message-link-store';
 import { setMessageLinkRecorder } from './message-files/message-link-hooks';
+import { setChatMentionHooks } from './mentions/chat-mention-hooks';
 import { registerMessageLinkRoutes } from './message-files/message-link-routes';
 import { readAgentAttachments } from './message-files/agent-attachments';
 import { saveFilesIntoHome } from './message-files/home-files';
@@ -6477,6 +6478,25 @@ async function startDroneHubApiServerWithLifecycle(
     });
     registerMessageLinkRoutes(apiRouter, { service: messageLinks, resolveChat: chatById });
   }
+  // Mentions of chats in issue and change request comments: `@drone/chat` becomes a link to the chat, and a mentioned
+  // chat hears about mentions there (subscribed to them unless it already follows that issue or request).
+  setChatMentionHooks({
+    resolve: async (droneRef, chatName) => {
+      const resolved = await resolveCanonicalDroneOrPendingForReadRef(droneRef);
+      if (!resolved || resolved.kind !== 'real') return null;
+      const chatId = String(readChatMetadataFromStore({ droneId: resolved.id, chatName }).chat?.id ?? '').trim();
+      return chatId ? { chatId, chatName } : null;
+    },
+    subscribeMentioned: async (target, chatId) => {
+      const chat = resourceSubscriptionRepository?.resolveChatResource(chatId);
+      if (!chat || !resourceSubscriptionService) return;
+      await resourceSubscriptionService.subscribeToMentions({
+        subscriber: { chatId, droneId: chat.droneId, chatName: chat.chatName },
+        resourceType: target.kind === 'issue' ? 'issue' : 'change_request',
+        resourceId: String(target.number),
+      });
+    },
+  });
   const issueService = setUpIssues({
     router: apiRouter,
     database: resourceSubscriptionDatabase ?? null,

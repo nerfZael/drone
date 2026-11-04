@@ -5,6 +5,7 @@ import { ChangeRequestError } from '../change-requests/change-request-error';
 import { changeRequestHomes, changeRequestHomeTargetId } from '../change-requests/change-request-homes';
 import { withFiles } from '../message-files/home-files';
 import { recordMessageLinks } from '../message-files/message-link-hooks';
+import { prepareChatMentions } from '../mentions/chat-mention-hooks';
 import { guessImageMimeType, guessVideoMimeType } from '../filesystem-media';
 import type { ChangeRequestGithubMirrorService } from '../change-requests/change-request-github-mirror-service';
 import type { ChangeRequestService } from '../change-requests/change-request-service';
@@ -118,7 +119,7 @@ export function registerChangeRequestRoutes(
 
   route.post('/api/change-requests', async ({ readJson, json }) => {
     const body = await readJson<Record<string, unknown>>();
-    const request = await service().create({
+    let request = await service().create({
       droneRef: String(body.droneRef ?? body.droneId ?? ''),
       chatName: optionalString(body.chatName),
       chatId: typeof body.chatId === 'string' ? body.chatId : null,
@@ -132,6 +133,10 @@ export function registerChangeRequestRoutes(
     });
     await deps.grantAuthorHome?.(request);
     const actor = requestActor(body.actor);
+    if (request.description) {
+      const description = await prepareChatMentions(request.description, { kind: 'change-request', number: request.number }, actor.kind === 'chat' ? actor.id : null);
+      if (description !== request.description) request = await service().update(request.number, { description, actor });
+    }
     const notes = await recordMessageLinks(`change-request:${request.number}`, 'description', actor.kind === 'chat' ? actor.id : null, request.description ?? '');
     // Made from the Hub UI for one of a drone's chats: that chat hears about comments, as if it had made it.
     let subscriptionWarning: string | undefined;
@@ -228,6 +233,14 @@ export function registerChangeRequestRoutes(
 
   route.patch('/api/change-requests/:requestNumber', async ({ params, readJson, json }) => {
     const body = await readJson<Record<string, unknown>>();
+    if (typeof body.description === 'string') {
+      const editor = requestActor(body.actor);
+      body.description = await prepareChatMentions(
+        body.description,
+        { kind: 'change-request', number: service().record(params.requestNumber).number },
+        editor.kind === 'chat' ? editor.id : null,
+      );
+    }
     const request = await service().update(params.requestNumber, {
       title: optionalString(body.title),
       description: optionalString(body.description),
@@ -354,7 +367,9 @@ export function registerChangeRequestRoutes(
   route.post('/api/change-requests/:requestNumber/comments', async ({ params, readJson, json }) => {
     const body = await readJson<Record<string, unknown>>();
     const actor = requestActor(body.actor);
-    let text = String(body.body ?? '');
+    const requestNumber = service().record(params.requestNumber).number;
+    // Mentions become links to their chats; a mentioned chat hears about mentions here.
+    let text = await prepareChatMentions(String(body.body ?? ''), { kind: 'change-request', number: requestNumber }, actor.kind === 'chat' ? actor.id : null);
     // Files a chat attaches go into the request's home; the comment gets an image or link for each.
     if (Array.isArray(body.attachments) && body.attachments.length) {
       if (actor.kind !== 'chat' || !actor.id || !deps.attachFiles) {
@@ -393,11 +408,17 @@ export function registerChangeRequestRoutes(
       if (body.deleted === true) {
         await service().deleteComment(params.requestNumber, params.commentId, requestActor(body.actor));
       } else {
+        const editor = requestActor(body.actor);
+        body.body = await prepareChatMentions(
+          String(body.body ?? ''),
+          { kind: 'change-request', number: service().record(params.requestNumber).number },
+          editor.kind === 'chat' ? editor.id : null,
+        );
         await service().editComment(
           params.requestNumber,
           params.commentId,
           String(body.body ?? ''),
-          requestActor(body.actor),
+          editor,
           // Change request agents: once someone answered, a new finding goes in a reply, where the thread keeps it.
           { refuseAfterReplies: body.refuseAfterReplies === true },
         );
