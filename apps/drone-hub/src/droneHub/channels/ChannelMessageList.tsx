@@ -301,8 +301,10 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
     link: string | null;
   } | null>(null);
   const openMessageMenu = (event: React.MouseEvent<HTMLElement>, message: ChannelMessage) => {
-    event.preventDefault();
     const row = event.currentTarget;
+    // Only right-clicks in the message itself: a dialog opened from it (the image viewer) is elsewhere on screen.
+    if (!(event.target instanceof Node) || !row.contains(event.target)) return;
+    event.preventDefault();
     const view = row.ownerDocument.defaultView ?? undefined;
     const selected = view?.getSelection();
     const selection = selected && !selected.isCollapsed && selected.anchorNode && row.contains(selected.anchorNode) ? selected.toString() : '';

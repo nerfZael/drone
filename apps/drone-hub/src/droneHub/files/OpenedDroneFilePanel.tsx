@@ -11,6 +11,8 @@ import {
 } from '../code-languages';
 import { formatBytes } from '../app/selected-drone-workspace-utils';
 import { copyText } from '../app/clipboard';
+import { SidebarContextMenu } from '../app/SidebarContextMenu';
+import { copyImageToClipboard, downloadFile } from '../media/image-actions';
 import { requestJson } from '../http';
 import { resolveMarkdownPreviewLinkTarget } from './markdown-preview-link-utils';
 import { openWorkspaceLink, workspaceLinkForPath } from '../workspaces/workspace-links';
@@ -429,6 +431,16 @@ export function OpenedDroneFilePanel({
     baseX: number;
     baseY: number;
   } | null>(null);
+  // Right-click on an open image: a menu (copy, download, copy path). A right-drag still pans a zoomed image, so the
+  // menu opens when the button comes up where it went down.
+  const imageRightDownRef = React.useRef<{ x: number; y: number } | null>(null);
+  const [imageMenu, setImageMenu] = React.useState<{ x: number; y: number; view: Window | undefined } | null>(null);
+  const [imageNotice, setImageNotice] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!imageNotice) return;
+    const timer = window.setTimeout(() => setImageNotice(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [imageNotice]);
 
   React.useEffect(() => {
     const handleFullScreenChange = () => {
@@ -1319,7 +1331,7 @@ export function OpenedDroneFilePanel({
               </div>
             ) : fileKind === 'image' && openedFileMediaSrc ? (
               <div
-                className="h-full w-full p-3 flex items-center justify-center select-none"
+                className="relative h-full w-full p-3 flex items-center justify-center select-none"
                 style={{
                   cursor:
                     openedFileImageZoom > 1
@@ -1341,8 +1353,16 @@ export function OpenedDroneFilePanel({
                     return next;
                   });
                 }}
+                onMouseUp={(event) => {
+                  if (event.button !== 2) return;
+                  const down = imageRightDownRef.current;
+                  imageRightDownRef.current = null;
+                  if (!down || Math.hypot(event.clientX - down.x, event.clientY - down.y) > 4) return;
+                  setImageMenu({ x: event.clientX, y: event.clientY, view: event.currentTarget.ownerDocument.defaultView ?? undefined });
+                }}
                 onMouseDown={(event) => {
                   if (event.button !== 2) return;
+                  imageRightDownRef.current = { x: event.clientX, y: event.clientY };
                   if (openedFileImageZoom <= 1) return;
                   event.preventDefault();
                   openedFileImagePanDragRef.current = {
@@ -1353,9 +1373,7 @@ export function OpenedDroneFilePanel({
                   };
                   setOpenedFileImagePanning(true);
                 }}
-                onContextMenu={(event) => {
-                  if (openedFileImageZoom > 1 || openedFileImagePanning) event.preventDefault();
-                }}
+                onContextMenu={(event) => event.preventDefault()}
               >
                 <img
                   ref={imageDiagnosticRef}
@@ -1375,6 +1393,46 @@ export function OpenedDroneFilePanel({
                     transformOrigin: 'center center',
                   }}
                 />
+                {imageNotice ? (
+                  <div role="status" className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--panel-raised)] px-3 py-1.5 text-12 text-[var(--fg-secondary)] shadow-[var(--shadow-menu)]">
+                    {imageNotice}
+                  </div>
+                ) : null}
+                {imageMenu ? (
+                  <SidebarContextMenu
+                    x={imageMenu.x}
+                    y={imageMenu.y}
+                    view={imageMenu.view}
+                    label={fileName ?? 'Image'}
+                    onClose={() => setImageMenu(null)}
+                    items={[
+                      {
+                        id: 'copy-image',
+                        label: 'Copy image',
+                        onSelect: () => {
+                          void copyImageToClipboard(openedFileMediaSrc)
+                            .then(() => setImageNotice('Image copied'))
+                            .catch((error: unknown) => setImageNotice(error instanceof Error ? error.message : String(error)));
+                        },
+                      },
+                      {
+                        id: 'download',
+                        label: 'Download',
+                        onSelect: () => {
+                          if (activeFilePath) downloadFile(`/api/drones/${encodeURIComponent(droneId)}/fs/download?path=${encodeURIComponent(activeFilePath)}`, fileName ?? undefined);
+                        },
+                      },
+                      {
+                        id: 'copy-path',
+                        label: 'Copy path',
+                        separatorBefore: true,
+                        onSelect: () => {
+                          if (activeFilePath) void copyText(activeFilePath).then((ok) => ok && setImageNotice('Path copied'));
+                        },
+                      },
+                    ]}
+                  />
+                ) : null}
               </div>
             ) : fileKind === 'video' && openedFileMediaSrc ? (
               <div className="h-full w-full p-3 flex items-center justify-center">

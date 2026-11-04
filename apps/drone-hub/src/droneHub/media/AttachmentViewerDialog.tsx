@@ -1,5 +1,6 @@
 import React from 'react';
 import { UiDialog } from '../../ui/components/Dialog';
+import { copyImageToClipboard, downloadFile } from './image-actions';
 import { desktopMonacoTheme } from '../../theme';
 import { useDroneHubUiStore } from '../app/use-drone-hub-ui-store';
 import { PortableEditorHost } from '../chat/PortableEditorHost';
@@ -26,6 +27,16 @@ function ImageViewer({ src, fallbackSrcs = [], alt, view, setView, frameHeightCl
   const frame = React.useRef<HTMLDivElement>(null);
   const drag = React.useRef<{ pointerX: number; pointerY: number; x: number; y: number } | null>(null);
   const [failed, setFailed] = React.useState(0);
+  // Right-click: copy the image or download it.
+  // Drawn inside the dialog (a modal ignores anything outside it), placed where the frame was right-clicked.
+  const [menu, setMenu] = React.useState<{ x: number; y: number } | null>(null);
+  const [notice, setNotice] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 1800);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+  const shownSrc = [src, ...fallbackSrcs][failed] ?? src;
   const zoomAt = React.useCallback((factor: number, clientX: number, clientY: number) => {
     const rect = frame.current?.getBoundingClientRect();
     if (!rect) return;
@@ -42,8 +53,16 @@ function ImageViewer({ src, fallbackSrcs = [], alt, view, setView, frameHeightCl
     return () => element.removeEventListener('wheel', onWheel);
   }, [zoomAt]);
   return <div ref={frame} aria-label="Image viewer; scroll to zoom, drag to pan" tabIndex={0}
+    onContextMenu={event => {
+      event.preventDefault();
+      // The dialog may sit inside something with its own menu (a channel message); this one is the viewer's.
+      event.stopPropagation();
+      const rect = event.currentTarget.getBoundingClientRect();
+      setMenu({ x: event.clientX - rect.left, y: event.clientY - rect.top });
+    }}
     onPointerDown={event => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || (event.target as Element).closest?.('[data-image-menu]')) return;
+      setMenu(null);
       drag.current = { pointerX: event.clientX, pointerY: event.clientY, x: view.x, y: view.y };
       event.currentTarget.setPointerCapture(event.pointerId);
     }}
@@ -58,9 +77,37 @@ function ImageViewer({ src, fallbackSrcs = [], alt, view, setView, frameHeightCl
       else if (event.key === '-') setView(current => zoomedView(current, 0.8, 0, 0));
       else if (event.key === '0') setView({ scale: 1, x: 0, y: 0 });
     }}
-    className={`flex ${frameHeightClass} touch-none select-none items-center justify-center overflow-hidden bg-[var(--surface-inset-faint)] outline-none ${view.scale > 1 ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in'}`}>
-    <img src={[src, ...fallbackSrcs][failed] ?? src} alt={alt} draggable={false} onError={() => setFailed(count => Math.min(count + 1, fallbackSrcs.length))} className="max-h-full max-w-full object-contain"
+    className={`relative flex ${frameHeightClass} touch-none select-none items-center justify-center overflow-hidden bg-[var(--surface-inset-faint)] outline-none ${view.scale > 1 ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in'}`}>
+    <img src={shownSrc} alt={alt} draggable={false} onError={() => setFailed(count => Math.min(count + 1, fallbackSrcs.length))} className="max-h-full max-w-full object-contain"
       style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, imageRendering: view.scale >= 3 ? 'pixelated' : undefined }} />
+    {notice ? <div role="status" className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--panel-raised)] px-3 py-1.5 text-12 text-[var(--fg-secondary)] shadow-[var(--shadow-menu)]">{notice}</div> : null}
+    {menu ? <ImageMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
+      { label: 'Copy image', run: () => void copyImageToClipboard(shownSrc).then(() => setNotice('Image copied'), (error: unknown) => setNotice(error instanceof Error ? error.message : String(error))) },
+      { label: 'Download', run: () => downloadFile(shownSrc, alt) },
+    ]} /> : null}
+  </div>;
+}
+
+/** The viewer's right-click menu, inside its frame: closes on a choice, Escape, or a press elsewhere. */
+function ImageMenu({ x, y, items, onClose }: { x: number; y: number; items: Array<{ label: string; run: () => void }>; onClose: () => void }) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    const element = ref.current;
+    const doc = element?.ownerDocument;
+    if (!doc) return;
+    element.querySelector<HTMLButtonElement>('button')?.focus();
+    const onPointerDown = (event: PointerEvent) => { if (!element.contains(event.target as Node)) onClose(); };
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } };
+    doc.addEventListener('pointerdown', onPointerDown, true);
+    doc.addEventListener('keydown', onKeyDown, true);
+    return () => { doc.removeEventListener('pointerdown', onPointerDown, true); doc.removeEventListener('keydown', onKeyDown, true); };
+  }, [onClose]);
+  return <div ref={ref} data-image-menu="" role="menu" aria-label="Image" style={{ left: x, top: y }}
+    onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}
+    className="absolute z-20 min-w-[10rem] rounded-[var(--radius-medium)] border border-[var(--border)] bg-[var(--panel-overlay)] p-1 shadow-[var(--shadow-menu)]">
+    {items.map(item => <button key={item.label} type="button" role="menuitem"
+      onClick={() => { onClose(); item.run(); }}
+      className="block w-full rounded-[var(--radius-small)] px-2.5 py-1.5 text-left text-13 text-[var(--fg-secondary)] hover:bg-[var(--hover)] hover:text-[var(--fg)] focus-visible:bg-[var(--hover)] focus-visible:outline-none">{item.label}</button>)}
   </div>;
 }
 
