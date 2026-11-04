@@ -1249,6 +1249,7 @@ export function GroupMultiChatColumn({
                   <TranscriptTurn
                     key={messageId}
                     item={item}
+                    chatId={stableChatId ?? null}
                     executionOrderNote={executionOrder.notes.get(index)}
                     followUps={followUps}
                     autoExpandAgentMessage={index === latestCompletedAgentGroupIndex}

@@ -510,7 +510,7 @@ export function changeRequestThreadAdapter(requestNumber: number, revision: numb
     resolve: (threadId, resolved) => resolveChangeRequestThread(requestNumber, threadId, resolved),
     versions: (commentId) => loadChangeRequestCommentVersions(requestNumber, commentId),
     resolveImageSrc: changeRequestImageResolver(requestNumber, revision),
-    linkSource: { kind: 'change-request', number: requestNumber },
+    linkSource: { kind: 'change-request', id: requestNumber },
   };
 }
 

@@ -176,7 +176,8 @@ const MIGRATIONS: readonly HubDatabaseMigration[] = [
   },
 ];
 
-const SOURCE = /^(?:issue|change-request):[0-9]{1,9}$/;
+/** Where a message is: an issue's or change request's (by number), or a chat's (by its id: its prompts). */
+const SOURCE = /^(?:(?:issue|change-request):[0-9]{1,9}|chat:[A-Za-z0-9_-]{1,128})$/;
 const BLOB = /^[0-9a-f]{64}$/;
 
 export function isMessageLinkSource(source: string): boolean {
@@ -284,8 +285,8 @@ export class MessageLinkService {
   views(source: string, messageId: string): MessageLinkView[] {
     const stored = this.deps.store.get(source, messageId);
     if (!stored) return [];
-    const [kind, number] = source.split(':');
-    const base = `/api/message-links/${kind}/${number}/${encodeURIComponent(messageId)}`;
+    const [kind, id] = source.split(':');
+    const base = `/api/message-links/${kind}/${id}/${encodeURIComponent(messageId)}`;
     return stored.links.map((link, index) => ({
       index,
       link: link.link,

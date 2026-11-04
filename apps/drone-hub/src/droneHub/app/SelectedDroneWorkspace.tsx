@@ -18,6 +18,7 @@ import { detachChatMenuItems } from './DetachedChatIndicator';
 import { useChatContextMenu } from './use-chat-context-menu';
 import { readSideChatWorkspaceState, saveSideChatWorkspaceState } from './side-chat-workspace-state';
 import React from 'react';
+import { chatIdFor } from './chat-identity';
 import { useMainPaneView } from '../topics/topic-context-store';
 import { MainPaneViewContent, useMainPaneViewTitle } from '../topics/ChannelInChatSlot';
 import { ChatViewSwitch } from '../topics/ChatViewSwitch';
@@ -1707,6 +1708,7 @@ export function SelectedDroneWorkspace({
         content: ({ isLatestActivity }) => (
           <TranscriptTurn
             item={turn}
+            chatId={chatIdFor(currentDrone.id, activeChatName)}
             executionOrderNote={executionOrder.notes.get(groupIndex)}
             autoExpandAgentMessage={groupIndex === latestCompletedAgentGroupIndex}
             followUps={followUps}

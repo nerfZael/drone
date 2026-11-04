@@ -1108,7 +1108,7 @@ function ChangeRequestOverview({
       id={`change-request-${request.number}-overview-panel`}
       labelledBy={`change-request-${request.number}-overview-tab`}
       description={request.description}
-      descriptionFiles={<LinkedFiles source={{ kind: 'change-request', number: request.number }} messageId="description" text={request.description} />}
+      descriptionFiles={<LinkedFiles source={{ kind: 'change-request', id: request.number }} messageId="description" text={request.description} />}
       resolveImageSrc={resolveImageSrc}
       facts={[
         {

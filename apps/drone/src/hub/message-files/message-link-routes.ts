@@ -11,15 +11,23 @@ export function registerMessageLinkRoutes(
   deps: { service: MessageLinkService; resolveChat: (chatId: string) => { droneId: string; chatName: string } | null },
 ): void {
   const source = (params: Readonly<Record<string, string>>) => {
+    if (params.kind === 'chat') {
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(String(params.id ?? ''))) throw new LinkReadError(400, 'name the chat by its id');
+      return `chat:${params.id}`;
+    }
     const kind = params.kind === 'issue' || params.kind === 'change-request' ? params.kind : null;
-    const number = Number(params.number);
+    const number = Number(params.id);
     if (!kind || !Number.isSafeInteger(number) || number <= 0) throw new LinkReadError(400, 'name an issue or a change request by its number');
     return `${kind}:${number}`;
+  };
+  // A chat's prompts are its own: another chat does not read them.
+  const requireReader = (params: Readonly<Record<string, string>>, chatId: string) => {
+    if (params.kind === 'chat' && chatId && chatId !== params.id) throw new LinkReadError(404, 'that message is not yours to read');
   };
   const fail = (context: HubRouteContext, error: unknown) =>
     context.json(error instanceof LinkReadError ? error.status : 400, { ok: false, error: error instanceof Error ? error.message : String(error) });
 
-  router.get('/api/message-links/:kind/:number/:messageId', async (context) => {
+  router.get('/api/message-links/:kind/:id/:messageId', async (context) => {
     try {
       const key = source(context.params);
       const messageId = context.params.messageId!;
@@ -34,7 +42,7 @@ export function registerMessageLinkRoutes(
     }
   });
 
-  router.get('/api/message-links/:kind/:number/:messageId/:index/copy', async (context) => {
+  router.get('/api/message-links/:kind/:id/:messageId/:index/copy', async (context) => {
     try {
       const found = await deps.service.copy(source(context.params), context.params.messageId!, Number(context.params.index));
       const safeName = found.name.replace(/["\\\r\n]/g, '_');
@@ -54,9 +62,10 @@ export function registerMessageLinkRoutes(
   });
 
   // read_message_file for a comment or description: live when the reader may read the workspace, else the copy.
-  router.get('/api/message-links/:kind/:number/:messageId/file', async (context) => {
+  router.get('/api/message-links/:kind/:id/:messageId/file', async (context) => {
     try {
       const chatId = String(context.url.searchParams.get('actorChatId') ?? '').trim();
+      requireReader(context.params, chatId);
       let reader: LinkReader = { kind: 'user' };
       if (chatId) {
         const chat = deps.resolveChat(chatId);

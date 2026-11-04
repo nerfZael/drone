@@ -1,3 +1,4 @@
+import { recordMessageLinks } from '../message-files/message-link-hooks';
 import crypto from 'node:crypto';
 
 import { isEventNotificationPrompt } from '@drone/assistant-chat';
@@ -471,6 +472,12 @@ export function createChatPromptRouteHandler(
             }
           }
           timer.mark('format');
+          // Workspace files the message links are kept with a copy each, shown under it as in channels and comments.
+          // Not waited for: the message goes at once.
+          if (prompt.includes('workspace://')) {
+            const chatId = String(readChatMetadataFromStore({ droneId, chatName: chat }).chat?.id ?? existingChatEntry?.id ?? '').trim();
+            if (chatId) void recordMessageLinks(`chat:${chatId}`, String(r.id), body?.sentBy?.chatId ?? null, prompt);
+          }
           timer.setHeader(res);
           logSlowHubRequest('chat prompt', timer, {
             droneId,

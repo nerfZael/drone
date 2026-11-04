@@ -24,6 +24,7 @@ import {
 import type { MarkdownFileReference } from './MarkdownMessage';
 import { IconSnapshot, IconSpinner } from './icons';
 import { ChatMessageFrame } from './ChatMessageFrame';
+import { LinkedFiles } from '../channels/MessageFiles';
 import { collectInlineAgentMedia } from './inline-agent-media';
 import { AgentRunSummaryLine, formatWorkingDuration } from './WorkingElapsedStatus';
 import { UserChatMessage, type UserChatMessageFollowUp } from './UserChatMessage';
@@ -87,6 +88,7 @@ export const TranscriptTurn = React.memo(
     onOpenLink,
     linkedPullRequestContext,
     droneId,
+    chatId,
     droneHomePath,
     showRoleIcons = false,
     actionsEnabled = true,
@@ -105,6 +107,8 @@ export const TranscriptTurn = React.memo(
     onOpenLink?: (href: string) => boolean;
     linkedPullRequestContext?: LinkedPullRequestContext;
     droneId?: string;
+    /** The chat's id: workspace files the message links show under it, as in channels and comments. */
+    chatId?: string | null;
     droneHomePath?: string;
     showRoleIcons?: boolean;
     actionsEnabled?: boolean;
@@ -322,12 +326,15 @@ export const TranscriptTurn = React.memo(
             onOpenFileReference={onOpenFileReference}
             onOpenLink={onOpenLink}
             attachmentContent={
-              <ImageAttachmentChips
-                attachments={attachments}
-                droneId={droneId}
-                droneHomePath={droneHomePath}
-                onOpenFileReference={onOpenFileReference}
-              />
+              <>
+                <ImageAttachmentChips
+                  attachments={attachments}
+                  droneId={droneId}
+                  droneHomePath={droneHomePath}
+                  onOpenFileReference={onOpenFileReference}
+                />
+                {chatId && item.id ? <LinkedFiles source={{ kind: 'chat', id: chatId }} messageId={item.id} text={item.prompt} /> : null}
+              </>
             }
           />
         ) : (
@@ -594,6 +601,7 @@ export const TranscriptTurn = React.memo(
     (a.linkedPullRequestContext?.openPullRequestsError ?? '') ===
       (b.linkedPullRequestContext?.openPullRequestsError ?? '') &&
     (a.droneId ?? '') === (b.droneId ?? '') &&
+    (a.chatId ?? '') === (b.chatId ?? '') &&
     (a.droneHomePath ?? '') === (b.droneHomePath ?? '') &&
     (a.dockerSnapshotsEnabled ?? false) === (b.dockerSnapshotsEnabled ?? false) &&
     (a.autoExpandAgentMessage ?? false) === (b.autoExpandAgentMessage ?? false) &&

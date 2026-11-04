@@ -12,7 +12,7 @@ import { openWorkspaceLink } from '../workspaces/workspace-links';
 import { fetchLinkStates, grantLinkAccess, type ChannelAttachment, type ChannelLink, type ChannelLinkState, type ChannelMessage } from './channels-api';
 
 /** A file of a message that can be looked at or kept: an attachment, or the copy of a linked file. */
-type MessageFile = { name: string; url: string; kind: 'image' | 'text' | 'file'; /** Shown in the viewer, when not its name. */ label?: string };
+export type MessageFile = { name: string; url: string; kind: 'image' | 'text' | 'file'; /** Shown in the viewer, when not its name. */ label?: string };
 
 const chip =
   'inline-flex h-8 max-w-[26rem] items-center gap-2 rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--panel-alt)] px-2.5 text-12 text-[var(--fg-secondary)]';
@@ -39,7 +39,7 @@ function LinkIcon() {
   );
 }
 
-function SaveIcon() {
+export function SaveIcon() {
   // A folder taking a file in: kept in a workspace, not downloaded.
   return (
     <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true" {...stroke}>
@@ -114,8 +114,8 @@ export function MessageFiles({ channelId, message, droneById }: {
   );
 }
 
-/** Where a comment or description is: an issue's or a change request's. */
-export type LinkedFilesSource = { kind: 'issue' | 'change-request'; number: number };
+/** Where a message is: an issue's or a change request's (by number), or a chat's (by id: its prompts). */
+export type LinkedFilesSource = { kind: 'issue' | 'change-request' | 'chat'; id: string | number };
 
 /**
  * The workspace files a comment or description links to, as channel messages show theirs. Only asks the Hub when the
@@ -131,10 +131,10 @@ export function LinkedFiles({ source, messageId, text, droneById }: {
   const [saving, setSaving] = React.useState<MessageFile | null>(null);
   const linked = text.includes('workspace://');
   const found = useQuery({
-    queryKey: ['message-links', source.kind, source.number, messageId, text],
+    queryKey: ['message-links', source.kind, source.id, messageId, text],
     queryFn: ({ signal }) =>
       requestJson<{ links: ChannelLink[]; states?: ChannelLinkState[] }>(
-        `/api/message-links/${source.kind}/${source.number}/${encodeURIComponent(messageId)}?states=1`,
+        `/api/message-links/${source.kind}/${encodeURIComponent(String(source.id))}/${encodeURIComponent(messageId)}?states=1`,
         { signal },
       ),
     enabled: linked,
@@ -328,7 +328,7 @@ function Links({ links, states, onGive, onOpenCopy, onSave }: {
 }
 
 /** Keeps a message's file in a workspace on this device: which one, the folder, and its name there. */
-function SaveToWorkspaceDialog({ file, droneById, onClose }: {
+export function SaveToWorkspaceDialog({ file, droneById, onClose }: {
   file: MessageFile;
   droneById: Readonly<Record<string, DroneSummary>>;
   onClose: () => void;
