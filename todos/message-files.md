@@ -126,3 +126,24 @@ Checked and fine:
 - Workspace folder creation is recursive, so saving into existing folders works.
 
 Known limit: a chat that already follows a change request without comment events (status only) does not hear mentions there; a mention does not widen its subscription.
+
+## Gaps closed (2026-11-04)
+
+- **Cleanup.** A sweep runs soon after start, then every six hours. It removes:
+  - link copies no message keeps any more (deleted chats', deleted or edited comments');
+  - channel files no message keeps (a message refused after its files were written), and folders of channels that are gone.
+
+  It only touches files an hour old. Deleting a comment drops its links, and deleting an issue drops all of its.
+- **Your own messages' links.** `read_message_file` with `ownMessages: true` reads a file linked in a message sent to the chat, by the link: live if the chat can open it, else the copy.
+- **Bare links.** Bare `workspace://` links in prose are clickable in every Markdown view.
+- **Change request description fields.** They use the composer (`MarkdownField`): voice, dictation, the full editor (Enter is a new line), link picking. Ctrl+Enter saves the form. The edit form saves attached files into the request's home; the create form has no home yet.
+- **Deleted channels.** Settings → Archive lists them and shows their messages read-only. Agents read the ones they were members of with `read_archived_channel`.
+- **`@` in the full editor.** Monaco completions offer the same people as the text box's menu, drawn outside the editor's frame.
+
+Live check in the browser test hub: a bare link clickable, `@pla` → Planner in the full editor, and a deleted channel with its messages in Settings → Archive.
+
+Still open:
+- Access checks for comments (no fixed readers).
+- Links into other devices' shared workspaces.
+- Mentions for status-only subscribers.
+- The link button in the folded composer.

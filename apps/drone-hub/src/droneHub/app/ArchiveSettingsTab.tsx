@@ -211,7 +211,110 @@ export function ArchiveSettingsTab() {
         </div>
       </SettingsSection>
       <ArchivedChatsSection refreshKey={transcripts?.chats ?? 0} />
+      <ArchivedChannelsSection refreshKey={channels?.count ?? 0} />
     </>
+  );
+}
+
+type ArchivedChannelSummary = {
+  channelId: string;
+  kind: string;
+  name: string;
+  createdAt: string | null;
+  deletedAt: string;
+  messageCount: number;
+  fileBytes: number;
+  files: number;
+};
+type ArchivedChannelMessage = {
+  id: string;
+  createdAt: string;
+  author: { kind: 'user' } | { kind: 'chat'; chatName?: string; droneName?: string; droneId?: string };
+  text: string;
+  attachments?: Array<{ name: string }>;
+};
+
+/** Channels and direct conversations deleted for good: what was said there, read-only. */
+function ArchivedChannelsSection({ refreshKey }: { refreshKey: number }) {
+  const [channels, setChannels] = React.useState<ArchivedChannelSummary[] | null>(null);
+  const [selected, setSelected] = React.useState<string | null>(null);
+  const [messages, setMessages] = React.useState<ArchivedChannelMessage[] | null>(null);
+  const [error, setError] = React.useState('');
+  React.useEffect(() => {
+    let cancelled = false;
+    void requestJson<{ channels: ArchivedChannelSummary[] }>('/api/archive/channels')
+      .then((data) => !cancelled && setChannels(data.channels))
+      .catch((cause) => !cancelled && setError(errorText(cause)));
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshKey]);
+  React.useEffect(() => {
+    if (!selected) return;
+    let cancelled = false;
+    setMessages(null);
+    void requestJson<{ channel: { messages: ArchivedChannelMessage[] } }>(`/api/archive/channels/${encodeURIComponent(selected)}`)
+      .then((data) => !cancelled && setMessages(data.channel.messages))
+      .catch((cause) => !cancelled && setError(errorText(cause)));
+    return () => {
+      cancelled = true;
+    };
+  }, [selected]);
+  if (channels !== null && channels.length === 0 && !error) return null;
+  const label = (channel: ArchivedChannelSummary) => (channel.kind === 'direct' ? channel.name : `#${channel.name}`);
+  const author = (message: ArchivedChannelMessage) =>
+    message.author.kind === 'chat' ? `${message.author.chatName ?? 'chat'}${message.author.droneName ? ` · ${message.author.droneName}` : ''}` : 'You';
+  return (
+    <SettingsSection title="Deleted channels" description="Channels and direct conversations deleted for good. Their messages are kept read-only; agents that were members can read them too.">
+      {error ? <p role="alert" className="text-sm text-[var(--red)]">{error}</p> : null}
+      {channels === null ? (
+        <p role="status" className="text-sm text-[var(--muted)]">Loading…</p>
+      ) : (
+        <div className="grid min-h-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+          <ul className="flex flex-col divide-y divide-[var(--border-subtle)]" data-archived-channels="">
+            {channels.map((channel) => (
+              <li key={channel.channelId}>
+                <button
+                  type="button"
+                  onClick={() => setSelected(channel.channelId)}
+                  aria-current={selected === channel.channelId ? 'true' : undefined}
+                  className={`flex w-full min-w-0 flex-col items-start gap-0.5 px-2 py-2 text-left hover:bg-[var(--hover)] ${selected === channel.channelId ? 'bg-[var(--selected)]' : ''}`}
+                >
+                  <span className="min-w-0 truncate text-sm text-[var(--fg)]">{label(channel)}</span>
+                  <span className="text-11 text-[var(--muted)]">
+                    {channel.messageCount} message{channel.messageCount === 1 ? '' : 's'} · deleted {formatTime(channel.deletedAt)}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="min-w-0" data-archived-channel-messages="">
+            {!selected ? (
+              <p className="text-sm text-[var(--muted)]">Pick a channel to read it.</p>
+            ) : messages === null ? (
+              <p role="status" className="text-sm text-[var(--muted)]">Loading messages…</p>
+            ) : messages.length === 0 ? (
+              <p className="text-sm text-[var(--muted)]">No messages.</p>
+            ) : (
+              <ol className="flex max-h-[32rem] flex-col gap-3 overflow-y-auto">
+                {messages.map((message) => (
+                  <li key={message.id} className="min-w-0">
+                    <div className="flex items-baseline gap-2 text-11 text-[var(--muted)]">
+                      <span className="font-[var(--weight-semibold)] text-[var(--fg-secondary)]">{author(message)}</span>
+                      <span>{formatTime(message.createdAt)}</span>
+                    </div>
+                    {message.text ? <MarkdownMessage text={message.text} className="dh-markdown text-sm" /> : null}
+                    {message.attachments?.length ? (
+                      <div className="text-11 text-[var(--muted)]">Files: {message.attachments.map((item) => item.name).join(', ')}</div>
+                    ) : null}
+                  </li>
+                ))}
+              </ol>
+            )}
+          </div>
+        </div>
+      )}
+    </SettingsSection>
   );
 }
 

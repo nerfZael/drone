@@ -296,6 +296,12 @@ const ASSISTANT_TOOL_SUMMARY_DEFINITIONS: AssistantToolSummary[] = [
     description: 'Read turns of an archived chat, oldest first, a window at a time.',
   },
   {
+    name: 'read_archived_channel',
+    label: 'Read a deleted channel',
+    category: 'chats',
+    description: 'List or read channels and direct conversations deleted for good that the chat was a member of.',
+  },
+  {
     name: 'read_archived_chat_home',
     label: "Read an archived chat's home",
     category: 'chats',
@@ -710,6 +716,7 @@ const DRONE_HUB_MCP_TOOL_NAMES = new Set([
   'search_archive',
   'read_archived_chat',
   'read_archived_chat_home',
+  'read_archived_channel',
   ...WORKFLOW_MCP_TOOL_NAMES,
 ]);
 export const ASSISTANT_TOOL_SUMMARIES: AssistantToolSummary[] =

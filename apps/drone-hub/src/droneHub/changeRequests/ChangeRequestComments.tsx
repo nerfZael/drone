@@ -146,6 +146,7 @@ export function CommentComposer({
         autoFocus={autoFocus}
         sendLabel={submitLabel}
         startInEditorMode={longForm}
+        mentionOptions={mentionOptions}
         draftValue={body}
         onDraftValueChange={setBody}
         attachmentsEnabled={Boolean(target)}

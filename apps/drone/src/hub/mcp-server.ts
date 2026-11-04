@@ -2022,6 +2022,66 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
   };
 
   server.registerTool(
+    'read_archived_channel',
+    {
+      title: 'Read a deleted channel',
+      description:
+        'Read a channel or direct conversation deleted for good, which the archive keeps read-only: without channelId, lists the ones you were a member of (newest deletion first); with it, its messages, oldest first, a window at a time (offset from 0; limit at most 50; text cut at 4000 characters).',
+      inputSchema: {
+        channelId: z.string().optional(),
+        offset: z.number().optional(),
+        limit: z.number().optional(),
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (args) => {
+      const self = chatActor(context);
+      // A chat reads the deleted channels it was in; the user's own connections read them all.
+      const wasMember = (members: unknown) =>
+        !self || (Array.isArray(members) && members.some((member: any) => cleanString(member?.chatId) === self.chatId));
+      if (!args.channelId) {
+        const listed = await requestJson('/api/archive/channels', { method: 'GET' });
+        const channels = Array.isArray(listed?.channels) ? listed.channels : [];
+        const readable = [];
+        for (const channel of channels) {
+          if (!self) {
+            readable.push(channel);
+            continue;
+          }
+          const full = await requestJson(`/api/archive/channels/${encodeURIComponent(channel.channelId)}`, { method: 'GET' }).catch(() => null);
+          if (wasMember(full?.channel?.members)) readable.push(channel);
+        }
+        return toolResult({ ok: true, channels: readable });
+      }
+      const response = await requestJson(`/api/archive/channels/${encodeURIComponent(args.channelId)}`, { method: 'GET' });
+      const channel = response?.channel ?? {};
+      if (!wasMember(channel.members)) throw new Error(`deleted channel ${args.channelId} is not one you were a member of`);
+      const messages: any[] = Array.isArray(channel.messages) ? channel.messages : [];
+      const limit = cleanPositiveInt(args.limit, 30, 50);
+      const offset = Math.max(0, Math.min(messages.length, Math.floor(Number(args.offset ?? Math.max(0, messages.length - limit)) || 0)));
+      const author = (value: any) =>
+        value?.kind === 'chat' ? `${cleanString(value.droneName) || cleanString(value.droneId)}/${cleanString(value.chatName)}` : 'user';
+      return toolResult({
+        ok: true,
+        channelId: channel.channelId,
+        name: channel.name,
+        kind: channel.kind,
+        deletedAt: channel.deletedAt,
+        messageCount: messages.length,
+        offset,
+        messages: messages.slice(offset, offset + limit).map((message, index) => ({
+          index: offset + index,
+          at: message.createdAt,
+          author: author(message.author),
+          text: String(message.text ?? '').slice(0, 4000),
+          ...(Array.isArray(message.attachments) && message.attachments.length ? { attachments: message.attachments.map((item: any) => item?.name) } : {}),
+          ...(Array.isArray(message.links) && message.links.length ? { links: message.links.map((item: any) => item?.link) } : {}),
+        })),
+      });
+    },
+  );
+
+  server.registerTool(
     'search_archive',
     {
       title: 'Search the archive',
@@ -4464,6 +4524,7 @@ const READ_ONLY_MCP_TOOLS = new Set([
   'search_archive',
   'read_archived_chat',
   'read_archived_chat_home',
+  'read_archived_channel',
   'list_groups',
   'list_whiteboards',
   'read_whiteboard',

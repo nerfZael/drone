@@ -264,6 +264,8 @@ export type ChatInputProps = {
    * Applies without a persistence key (with one, the kept mode wins).
    */
   startInEditorMode?: boolean;
+  /** `@` completions in the full editor (the text box's menu comes from MentionAutocomplete around the composer). */
+  mentionOptions?: (query: string) => Array<{ key: string; label: string; detail?: string | null; insert: string }>;
   /**
    * Uploads a plain file ahead of the prompt and returns its upload id. Given, plain files may be as
    * large as the uploaded-file limit, since the agent only gets their path; images and text are
@@ -343,6 +345,7 @@ export function ChatInput({
   continuousVoiceEnabled = true,
   editorCtrlEnterBehavior = 'queue',
   startInEditorMode = false,
+  mentionOptions,
   uploadAttachmentFile,
   onSend,
   onSendInNewChat,
@@ -1914,6 +1917,7 @@ export function ChatInput({
                   onChange={setDraft}
                   onSelectionChange={rememberComposerSelection}
                   onFocus={activateContinuousDictationComposer}
+                  mentionOptions={mentionOptions}
                   onSendQueued={() => {
                     if (editorCtrlEnterBehavior === 'new-chat' && onSendInNewChat) {
                       sendNow(

@@ -94,6 +94,7 @@ export function ChannelComposer({ channelId, label, members, replyTo, onCancelRe
         waiting={false}
         attachmentMode="files"
         uploadAttachmentFile={uploadChannelAttachmentFile}
+        mentionOptions={options}
         onSend={async (payload) => {
           const text = payload.prompt.trim();
           // Images and pasted text come with their bytes inline; plain files were uploaded ahead (uploadId).

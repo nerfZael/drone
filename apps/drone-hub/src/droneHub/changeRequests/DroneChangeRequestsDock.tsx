@@ -1,4 +1,5 @@
 import React from 'react';
+import { MarkdownField } from '../messages/MarkdownField';
 import { TopicFilterSelect } from '../topics/TopicFilterSelect';
 import { useCurrentTopic } from '../topics/topic-context-store';
 import { useTopicChangeRequests } from '../topics/use-topic-detail';
@@ -328,7 +329,7 @@ export function DroneChangeRequestsDock({
     );
   }, []);
 
-  const createRequest = React.useCallback(async () => {
+  const createRequest = React.useCallback(async (description: string = createDescription) => {
     if (!createTitle.trim()) return;
     setCreating(true);
     setError(null);
@@ -337,7 +338,7 @@ export function DroneChangeRequestsDock({
         droneRef: droneId,
         chatName,
         title: createTitle,
-        description: createDescription,
+        description,
         destinationBranch: createDestination || undefined,
         destinationLocation: createLocation,
         createFrom: createFrom.trim() || undefined,
@@ -411,13 +412,16 @@ export function DroneChangeRequestsDock({
               className="h-8 w-full rounded-[var(--radius-medium)] border border-transparent bg-[var(--surface-inset)] px-2.5 font-mono text-10 text-[var(--fg)] focus:border-[var(--accent-muted)] focus:outline-none"
             />
           </div>
-          <textarea
-            value={createDescription}
-            onChange={(event) => setCreateDescription(event.target.value)}
-            placeholder="Description (optional)"
-            rows={2}
-            className="mt-2 w-full resize-y rounded-[var(--radius-medium)] border border-transparent bg-[var(--surface-inset)] p-2.5 text-11 text-[var(--fg)] focus:border-[var(--accent-muted)] focus:outline-none"
-          />
+          <div className="mt-2">
+            {/* No home yet: files can be added once the request exists. */}
+            <MarkdownField
+              value={createDescription}
+              onChange={setCreateDescription}
+              placeholder="Description (optional). Ctrl+Enter creates the request."
+              submitLabel="Create"
+              onSubmit={(text) => createRequest(text)}
+            />
+          </div>
           <div className="mt-2 flex items-center gap-1.5">
             <UiButton
               size="small"
