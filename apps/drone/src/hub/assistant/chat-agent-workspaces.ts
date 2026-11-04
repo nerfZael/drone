@@ -283,7 +283,10 @@ export class AgentChatWorkspaces {
   async readWorkspaceFile(chat: AgentChat, input: { workspace?: string; path: string }, maxBytes: number): Promise<WorkspaceFileRead> {
     const { target, name, filePath } = await this.resolveReadable(chat, input);
     const read = await readSourceFile(await this.sourceFor(chat, target.id), filePath, maxBytes).catch((error) => {
-      throw new Error(`${filePath} in ${name}: ${error instanceof Error ? error.message : String(error)}`);
+      // Says which workspace, and keeps the error's code (a folder is told apart from a missing file).
+      throw Object.assign(new Error(`${filePath} in ${name}: ${error instanceof Error ? error.message : String(error)}`), {
+        code: (error as { code?: unknown })?.code,
+      });
     });
     return { workspaceId: target.id, workspaceName: name, path: filePath, name: fileNameOf(filePath), ...read };
   }

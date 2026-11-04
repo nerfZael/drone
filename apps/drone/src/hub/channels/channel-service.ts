@@ -123,6 +123,7 @@ export type ChannelLinkView = {
   copyUrl: string | null;
   copyKind?: 'image' | 'text' | 'file';
   unavailable?: string;
+  folder?: boolean;
 };
 
 export type ChannelLinkAccess = {
@@ -1060,6 +1061,9 @@ export class ChannelService {
         note: `The copy from when it was sent (${message.createdAt}): ${why}.`,
       };
     };
+    if (link.folder) {
+      throw new ChannelError(400, `${link.link} is a folder: list it with list_files (it takes the link as its path).`);
+    }
     const readLinked = this.deps.readLinkedFile;
     if (!readLinked || !link.workspaceId) return copy(link.unavailable ? `its sender could not read it (${link.unavailable})` : 'linked files cannot be opened here');
     const readableByReader = reader.kind === 'chat' ? await this.deps.readableWorkspaces?.(reader).catch(() => null) : null;
@@ -1643,6 +1647,7 @@ function linkViews(channelId: string, message: ChannelMessageRecord): ChannelLin
       : null,
     ...(link.copy ? { copyKind: channelAttachmentKind(link.copy) } : {}),
     ...(link.unavailable ? { unavailable: link.unavailable } : {}),
+    ...(link.folder ? { folder: true } : {}),
   }));
 }
 

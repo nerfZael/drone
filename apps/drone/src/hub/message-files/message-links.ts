@@ -43,6 +43,8 @@ export type LinkedFile<Copy> = {
   sha256: string | null;
   copy: Copy | null;
   unavailable?: string;
+  /** The link names a folder. */
+  folder?: boolean;
 };
 
 /**
@@ -72,6 +74,11 @@ export async function snapshotLinks<Copy>(
         copy: file.bytes ? await keep(file.name, file.bytes) : null,
       });
     } catch (error) {
+      // A linked folder is a place to look, not a file: no copy, and nothing wrong with it.
+      if ((error as { code?: string })?.code === 'IS_DIRECTORY') {
+        out.push({ link, workspaceId: null, workspaceName: null, path: parsed?.path ?? null, name: fallbackName, size: null, sha256: null, copy: null, folder: true });
+        continue;
+      }
       out.push({
         link,
         workspaceId: null,

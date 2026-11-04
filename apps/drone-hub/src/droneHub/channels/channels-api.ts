@@ -77,6 +77,34 @@ export type ChannelMessage = {
   delivery?: 'waiting' | 'delivered' | 'failed';
   /** Files sent with it; `url` loads one. */
   attachments?: ChannelAttachment[];
+  /** Workspace files its text links to, each with the copy kept from when it was sent. */
+  links?: ChannelLink[];
+};
+
+/** A workspace file a message links to, as its author could read it when sending. */
+export type ChannelLink = {
+  index: number;
+  link: string;
+  name: string;
+  workspaceId: string | null;
+  workspaceName: string | null;
+  path: string | null;
+  size: number | null;
+  /** The copy kept from when it was sent; null when none was kept. */
+  copyUrl: string | null;
+  copyKind?: 'image' | 'text' | 'file';
+  /** Why its author could not read it. */
+  unavailable?: string;
+  /** It names a folder: it opens in the File Explorer, with nothing to copy. */
+  folder?: boolean;
+};
+
+/** A linked file now: against the version sent, and who cannot open it live. */
+export type ChannelLinkState = {
+  index: number;
+  live: 'same' | 'changed' | 'missing' | 'unknown';
+  error?: string;
+  cannotOpen: { chatId: string; handle: string }[];
 };
 
 export type ChannelAttachment = { name: string; fileName: string; mime: string; size: number; kind: 'image' | 'text' | 'file'; url: string };
@@ -113,6 +141,11 @@ export const sendChannelMessage = async (channelId: string, text: string, replyT
     ...(replyTo ? { replyTo } : {}),
     ...(attachments.length ? { attachments } : {}),
   })).message;
+export const fetchLinkStates = async (channelId: string, messageId: string, signal?: AbortSignal) =>
+  (await requestJson<{ links: ChannelLinkState[] }>(`${path(channelId)}/messages/${encodeURIComponent(messageId)}/links`, { signal })).links;
+/** Gives a member Read on a linked file's workspace, so the link opens for it. */
+export const grantLinkAccess = (channelId: string, messageId: string, index: number, chatId: string) =>
+  post(`${path(channelId)}/messages/${encodeURIComponent(messageId)}/links/${index}/grant`, { chatId });
 export const addChannelMembers = (channelId: string, members: ChannelChatRef[]) =>
   post<{ added: ChannelMember[]; alreadyMembers: string[]; subscriptionErrors?: Array<{ chatId: string; error: string }> }>(
     `${path(channelId)}/members`,

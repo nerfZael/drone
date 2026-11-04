@@ -1,4 +1,7 @@
 import { AttachmentViewerDialog, portalContainerOf, type ViewedAttachment } from '../media/AttachmentViewerDialog';
+import { FS_ENTRIES_DRAG_TYPE, fsEntriesFromDrop } from '../canvas/canvas-drop-payloads';
+import { workspaceLinkForPath } from '../workspaces/workspace-links';
+import { LinkFilePicker } from '../workspaces/LinkFilePicker';
 import React from 'react';
 import { browserMicrophoneOwnerLabel } from './browser-microphone-coordinator';
 import {
@@ -347,6 +350,7 @@ export function ChatInput({
   const [attachments, setAttachments] = React.useState<DraftChatAttachment[]>([]);
   const [attachmentError, setAttachmentError] = React.useState<string | null>(null);
   const [viewedAttachment, setViewedAttachment] = React.useState<{ attachment: ViewedAttachment; container?: HTMLElement } | null>(null);
+  const [linkPicker, setLinkPicker] = React.useState<{ container?: HTMLElement } | null>(null);
   const [dragActive, setDragActive] = React.useState(false);
   const [voiceActionInFlight, setVoiceActionInFlight] = React.useState(false);
   const [composerFocused, setComposerFocused] = React.useState(false);
@@ -1010,6 +1014,42 @@ export function ChatInput({
     }
   }
 
+  /** Files and folders dragged from a File Explorer: a workspace link to each, after what is typed. */
+  async function linkExplorerEntries(dropped: NonNullable<ReturnType<typeof fsEntriesFromDrop>>) {
+    setAttachmentError(null);
+    const links: string[] = [];
+    for (const entry of dropped.entries) {
+      const link = await workspaceLinkForPath({ shownId: dropped.browseId, homePath: dropped.homePath, path: entry.path }).catch(() => null);
+      const name = entry.path.split('/').filter(Boolean).pop() || entry.path;
+      // Parentheses would end the Markdown link early.
+      if (link) links.push(`[${name.replace(/[[\]]/g, '')}](${link.replace(/\(/g, '%28').replace(/\)/g, '%29')})`);
+    }
+    if (!links.length) {
+      setAttachmentError('Those files are in no workspace this Hub can link to.');
+      return;
+    }
+    setDraft((current) => appendTextToDraft(current, links.join('\n')));
+  }
+
+  /** The same files as attachments: copies that stay as they are now (folders are left out). */
+  async function attachExplorerFiles(dropped: NonNullable<ReturnType<typeof fsEntriesFromDrop>>) {
+    setAttachmentError(null);
+    const files: File[] = [];
+    for (const entry of dropped.entries.filter((item) => !item.directory)) {
+      const name = entry.path.split('/').filter(Boolean).pop() || 'file';
+      try {
+        const response = await fetch(`/api/drones/${encodeURIComponent(dropped.browseId)}/fs/download?path=${encodeURIComponent(entry.path)}`);
+        if (!response.ok) throw new Error(`${name} could not be read (${response.status}).`);
+        const blob = await response.blob();
+        files.push(new File([blob], name, { type: mimeForChatAttachmentFile(new File([], name)) || blob.type }));
+      } catch (error) {
+        setAttachmentError(error instanceof Error ? error.message : String(error));
+        return;
+      }
+    }
+    if (files.length) addFiles(files, { source: 'file' });
+  }
+
   /** Moves a text attachment into the composer text, below whatever is already typed. */
   function insertTextAttachment(id: string) {
     const attachment = attachmentsRef.current.find((item) => item.id === id);
@@ -1563,6 +1603,12 @@ export function ChatInput({
         if (e.dataTransfer?.types?.includes?.('Files')) setDragActive(true);
       }}
       onDragOver={(e) => {
+        // Files from a File Explorer link into the text, attachments or not.
+        if (e.dataTransfer?.types?.includes?.(FS_ENTRIES_DRAG_TYPE)) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = e.altKey && attachmentsOn ? 'copy' : 'link';
+          return;
+        }
         if (!attachmentsOn) return;
         if (attachmentControlsLocked) return;
         e.preventDefault();
@@ -1572,6 +1618,15 @@ export function ChatInput({
         setDragActive(false);
       }}
       onDrop={(e) => {
+        const explorer = e.dataTransfer ? fsEntriesFromDrop(e.dataTransfer) : null;
+        if (explorer) {
+          e.preventDefault();
+          setDragActive(false);
+          // Alt attaches copies of the files instead, where the composer takes attachments.
+          if (e.altKey && attachmentsOn && !attachmentControlsLocked) void attachExplorerFiles(explorer);
+          else void linkExplorerEntries(explorer);
+          return;
+        }
         if (!attachmentsOn) return;
         if (attachmentControlsLocked) return;
         e.preventDefault();
@@ -1679,6 +1734,17 @@ export function ChatInput({
           ) : null}
 
           {viewedAttachment ? <AttachmentViewerDialog attachment={viewedAttachment.attachment} portalContainer={viewedAttachment.container} onClose={() => setViewedAttachment(null)} /> : null}
+          {linkPicker ? (
+            <LinkFilePicker
+              portalContainer={linkPicker.container}
+              onClose={() => setLinkPicker(null)}
+              onPick={({ name, link }) => {
+                setLinkPicker(null);
+                setDraft((current) => appendTextToDraft(current, `[${name.replace(/[[\]]/g, '')}](${link.replace(/\(/g, '%28').replace(/\)/g, '%29')})`));
+                focusComposerAtSelection();
+              }}
+            />
+          ) : null}
           {attachmentsOn ? (
             <input
               ref={fileInputRef}
@@ -2034,6 +2100,7 @@ export function ChatInput({
                   </svg>
                 </button>
               ) : attachmentsOn ? (
+                <>
                 <button
                   type="button"
                   onClick={openPicker}
@@ -2046,6 +2113,20 @@ export function ChatInput({
                     <path d="M5 12h14" />
                   </svg>
                 </button>
+                <button
+                  type="button"
+                  onClick={(event) => setLinkPicker({ container: portalContainerOf(event.currentTarget) })}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-[var(--chat-composer-control-radius)] border border-[var(--chat-composer-control-border)] bg-[var(--chat-composer-control-bg)] text-[var(--chat-composer-control-fg)] transition-opacity hover:opacity-70"
+                  aria-label="Link a workspace file"
+                  title="Link a workspace file: readers open it live (drag from the File Explorer does the same)"
+                  data-chat-composer-link-file=""
+                >
+                  <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M6.5 9.5a2.5 2.5 0 0 0 3.5 0l2.25-2.25a2.5 2.5 0 0 0-3.5-3.5L8 4.5" />
+                    <path d="M9.5 6.5a2.5 2.5 0 0 0-3.5 0L3.75 8.75a2.5 2.5 0 0 0 3.5 3.5L8 11.5" />
+                  </svg>
+                </button>
+                </>
               ) : null}
 
               {!voiceRecordingActive && !continuousVoiceActive && composerLeadingControls ? (

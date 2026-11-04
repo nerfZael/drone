@@ -25,6 +25,7 @@ export async function readSourceFile(
   maxBytes: number,
 ): Promise<{ size: number; bytes: Buffer | null }> {
   const info = await source.stat(path);
+  if (info?.type === 'directory') throw Object.assign(new Error(`${path} is a folder.`), { code: 'IS_DIRECTORY' });
   if (info?.type !== 'file') throw new Error(`${path} is not a file.`);
   const size = Number(info.size) || 0;
   if (size > maxBytes) return { size, bytes: null };

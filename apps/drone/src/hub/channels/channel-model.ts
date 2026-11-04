@@ -102,6 +102,8 @@ export type ChannelMessageLink = {
   copy: ChannelMessageAttachment | null;
   /** Why the author could not read it when sending. */
   unavailable?: string;
+  /** The link names a folder: nothing to copy. */
+  folder?: boolean;
 };
 
 export type ChannelMessageRecord = {
