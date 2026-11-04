@@ -1,4 +1,5 @@
 import React from 'react';
+import { create } from 'zustand';
 import { ownedBy, topicMemberChatIds, type CanvasTopic } from '@drone/hub-model';
 import { IconContainer } from '../icons';
 import { IconMonitor } from '../app/icons';
@@ -387,18 +388,68 @@ export function TopicNameInput({
   );
 }
 
+const DRONES_FOLDED_KEY = 'drone-hub:topics:drones-folded';
+
+const useDronesFoldStore = create<{ folded: boolean; toggle: () => void }>()((set) => ({
+  folded: (() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem(DRONES_FOLDED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  })(),
+  toggle: () => set((state) => {
+    try {
+      window.localStorage.setItem(DRONES_FOLDED_KEY, state.folded ? '0' : '1');
+    } catch {
+      // Remembered only where storage works.
+    }
+    return { folded: !state.folded };
+  }),
+}));
+
+/** Whether the drone list under the Drones heading is folded away. Only while Topics are on, since the heading is. */
+export function useDronesFolded(): boolean {
+  const enabled = useTopicsEnabled();
+  const folded = useDronesFoldStore((state) => state.folded);
+  return enabled && folded;
+}
+
 /**
  * The heading over the drone list while Topics are on, so the two parts of the sidebar read as two: Topics above,
- * the drones (by repository) below.
+ * the drones (by repository) below. It folds the list like the Topics heading folds Topics.
  */
 export function TopicsDronesHeading() {
   const enabled = useTopicsEnabled();
+  const folded = useDronesFoldStore((state) => state.folded);
+  const toggle = useDronesFoldStore((state) => state.toggle);
+  const { drones, busyChatNodeIds, unreadByChatNodeId } = useTopicsContext();
   const sidebarDensityMode = useDroneHubUiStore((state) => state.sidebarDensityMode);
   const density = sidebarDensityClasses(sidebarDensityMode);
   if (!enabled) return null;
+  // Folded, the heading still says what needs a look: any chat working, any unread.
+  const anyWorking = folded && drones.some((drone) =>
+    (drone.busyChats ?? []).length > 0 || (drone.chats ?? []).some((chatName) => busyChatNodeIds.has(createCanvasChatNodeId(drone.id, chatName))));
+  const anyUnread = folded && drones.some((drone) =>
+    (drone.unreadChats ?? []).length > 0 || (drone.chats ?? []).some((chatName) => unreadByChatNodeId[createCanvasChatNodeId(drone.id, chatName)] === true));
   return (
     <div className="flex min-h-7 items-center px-1.5 pt-1" data-sidebar-drones-heading="">
-      <span className={`${sidebarFolderLabelClass} ${density.folderLabel}`}>Drones</span>
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={!folded}
+        className="flex min-w-0 flex-1 items-center gap-1 text-left text-[var(--muted)] hover:text-[var(--fg-secondary)]"
+        title={folded ? 'Show drones' : 'Hide drones'}
+      >
+        <IconChevron open={!folded} />
+        <span className={`${sidebarFolderLabelClass} ${density.folderLabel}`}>Drones</span>
+        {anyWorking ? (
+          <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--yellow)]" role="img" aria-label="Some drone chats are working" title="Some drone chats are working" />
+        ) : null}
+        {anyUnread ? (
+          <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" role="img" aria-label="Some drone chats have unread replies" title="Some drone chats have unread replies" />
+        ) : null}
+      </button>
     </div>
   );
 }
