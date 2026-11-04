@@ -43,7 +43,7 @@ export function registerIssueMcpTools(
     {
       title: 'Create issue',
       description:
-        "Log work for later as a DroneHub issue (I-12): something you found that shouldn't be done now, a follow-up, a bug. Prefer this to doing it now or noting it in the repository. The scope defaults to your home Topic, else your drone's repository, else the user's profile. It is assigned to the user unless you name an assignee ('me' for you, or a chat id). Images and files for it go in its home (see get_issue): write them there if you created it or it is assigned to you, and reference them as ![](file.png) in the description. An index.html at the root of its home is shown as the issue's page, with the description in a tab beside it: write one when a visual page explains the issue better.",
+        "Log work for later as a DroneHub issue (I-12): something you found that shouldn't be done now, a follow-up, a bug. Prefer this to doing it now or noting it in the repository. The scope defaults to your home Topic, else your drone's repository, else the user's profile. It is assigned to the user unless you name an assignee ('me' for you, or a chat id). Images and files for it go in its home (see get_issue): write them there if you created it or it is assigned to you, and reference them as ![](file.png) in the description. An index.html at the root of its home is shown as the issue's Index, a tab beside its description: write one when a visual page explains the issue better.",
       inputSchema: {
         title: z.string().min(1).max(300),
         description: z.string().max(50_000).optional().describe('Markdown. Mention other issues as I-12.'),

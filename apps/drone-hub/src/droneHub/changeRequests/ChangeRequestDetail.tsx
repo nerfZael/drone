@@ -39,7 +39,7 @@ import { ChangeRequestGithubMirrorPanel } from './ChangeRequestGithubMirrorPanel
 import { ChangeRequestLandPanel } from './ChangeRequestLandPanel';
 import { requestOpenChangeRequest } from './change-request-navigation';
 import { ComposerHomeContext, HomeFiles, insertAtCursor, useHomeAttachments, type ThingHome } from '../homes/home-attachments';
-import { HomePageSwitch } from '../homes/home-page';
+import { choosePageView, HomePageFrame, openHomePageInEditor, useHomePage, usePageViewChoice } from '../homes/home-page';
 import { CommentComposer, CommentThread, RequestDroneContext, useChangeRequestThreads } from './ChangeRequestComments';
 import type { DiffComments, DiffCommentSide } from '../changes/DiffBlock';
 import {
@@ -132,7 +132,24 @@ function ChangeRequestDetailBody({
   const [notice, setNotice] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState<string | null>(null);
   const [editing, setEditing] = React.useState(false);
-  const [detailTab, setDetailTab] = React.useState<'overview' | 'conversation' | 'files'>('overview');
+  const [detailTab, setDetailTab] = React.useState<'page' | 'overview' | 'conversation' | 'files'>('overview');
+  // An index.html in the request's home is its page, a tab of its own; whether it or the Overview opens first is
+  // picked once for every change request.
+  const pageHome = React.useContext(ComposerHomeContext);
+  const page = useHomePage(pageHome);
+  const hasPage = Boolean(pageHome) && page != null;
+  const pageChoice = usePageViewChoice('change-request');
+  const [tabPicked, setTabPicked] = React.useState(false);
+  React.useEffect(() => {
+    if (!tabPicked && hasPage && pageChoice === 'page' && detailTab === 'overview') setDetailTab('page');
+    if (detailTab === 'page' && page === null) setDetailTab('overview');
+  }, [detailTab, hasPage, page, pageChoice, tabPicked]);
+  const pickTab = React.useCallback((tab: string) => {
+    setTabPicked(true);
+    if (tab === 'page') choosePageView('change-request', 'page');
+    else if (tab === 'overview' && hasPage) choosePageView('change-request', 'other');
+    setDetailTab(tab as 'page' | 'overview' | 'conversation' | 'files');
+  }, [hasPage]);
   const [showMirror, setShowMirror] = React.useState(false);
   const [showLand, setShowLand] = React.useState(false);
   const [draftTitle, setDraftTitle] = React.useState(request.title);
@@ -173,6 +190,7 @@ function ChangeRequestDetailBody({
   React.useEffect(() => {
     setEditing(false);
     setDetailTab('overview');
+    setTabPicked(false);
     setShowMirror(false);
     setShowLand(false);
     setError(null);
@@ -773,13 +791,21 @@ function ChangeRequestDetailBody({
         <UiTabs
           label="Change request sections"
           value={detailTab}
-          onValueChange={setDetailTab}
+          onValueChange={pickTab}
           size="small"
           className="shrink-0 !border-b-0 px-3"
           options={[
+            ...(hasPage
+              ? [{
+                  value: 'page' as const,
+                  label: 'Index',
+                  tabId: `change-request-${request.number}-page-tab`,
+                  panelId: `change-request-${request.number}-page-panel`,
+                }]
+              : []),
             {
               value: 'overview',
-              label: 'Overview',
+              label: 'Description',
               tabId: `change-request-${request.number}-overview-tab`,
               panelId: `change-request-${request.number}-overview-panel`,
             },
@@ -804,7 +830,7 @@ function ChangeRequestDetailBody({
         </div>
       </div>
     ),
-    [changes?.counts.changed, detailTab, request.commentCount, request.lineStats?.files, request.number],
+    [changes?.counts.changed, detailTab, hasPage, pickTab, request.commentCount, request.lineStats?.files, request.number],
   );
 
   // One object per file until threads or drafts change, so diffs don't re-render for nothing.
@@ -951,6 +977,27 @@ function ChangeRequestDetailBody({
     ],
   );
 
+  if (detailTab === 'page' && pageHome && page != null) {
+    return (
+      <UiPanel flush surface="alternate" className="h-full w-full">
+        {header}
+        {renderTabs(
+          <UiToolbarButton size="xsmall" onClick={() => openHomePageInEditor(pageHome)} title="Open index.html in the editor">
+            Edit index
+          </UiToolbarButton>,
+        )}
+        <div
+          id={`change-request-${request.number}-page-panel`}
+          role="tabpanel"
+          aria-labelledby={`change-request-${request.number}-page-tab`}
+          className="min-h-0 flex-1 overflow-auto px-4 py-3"
+        >
+          <HomePageFrame home={pageHome} page={page} />
+        </div>
+      </UiPanel>
+    );
+  }
+
   if (detailTab === 'overview') {
     return (
       <UiPanel flush surface="alternate" className="h-full w-full">
@@ -1061,10 +1108,6 @@ function ChangeRequestOverview({
       labelledBy={`change-request-${request.number}-overview-tab`}
       description={request.description}
       resolveImageSrc={resolveImageSrc}
-      // An index.html in the request's home is its page; the description is a tab beside it.
-      frameDescription={(description) => (
-        <HomePageSwitch kind="change-request" home={home} otherLabel="Description" other={description} />
-      )}
       facts={[
         {
           label: 'Created by',
