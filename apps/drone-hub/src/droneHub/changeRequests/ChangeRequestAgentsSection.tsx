@@ -11,6 +11,7 @@ import { requestOpenDroneChat } from '../app/open-drone-chat-request';
 import {
   deleteChangeRequestAgentContainer,
   deleteChangeRequestAgentRun,
+  knownChangeRequestAgents,
   listChangeRequestAgentRuns,
   listChangeRequestAgents,
   startChangeRequestAgent,
@@ -25,7 +26,8 @@ const errorText = (error: unknown) => (error instanceof Error ? error.message : 
 
 /** Start the agents defined in Settings → Change requests on this request, and open the chats they started. */
 export function ChangeRequestAgentsSection({ request }: { request: ChangeRequestView }) {
-  const [agents, setAgents] = React.useState<ChangeRequestAgentDefinition[] | null>(null);
+  // The agents last read show at once; they are read again as the section opens.
+  const [agents, setAgents] = React.useState<ChangeRequestAgentDefinition[] | null>(() => knownChangeRequestAgents());
   const [runs, setRuns] = React.useState<ChangeRequestAgentRun[]>([]);
   const [startingAgentId, setStartingAgentId] = React.useState<string | null>(null);
   const [error, setError] = React.useState('');

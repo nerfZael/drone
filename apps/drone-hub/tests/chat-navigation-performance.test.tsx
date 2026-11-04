@@ -188,6 +188,10 @@ test('inline image previews and editor clicks use the same contextual file path'
   expect(new URL(image.src).searchParams.get('path')).toBe(path);
   expect(host.querySelectorAll('img')).toHaveLength(1);
   image.closest('button')!.click();
+  await settle();
+  expect(opened).toEqual([]);
+  // A plain click views the image; Ctrl-click opens the file it links to.
+  image.closest('button')!.dispatchEvent(new (dom as any).MouseEvent('click', { bubbles: true, ctrlKey: true }));
   expect(opened).toEqual([path]);
 });
 
@@ -206,7 +210,8 @@ test('the ore preview recovers from a failed root-path image when its directory 
   const path = '/work/repo/graphics-review/environment/ore/ore-r2-side-by-side.png';
   expect(new URL(image.src).searchParams.get('path')).toBe(path);
   expect(host.textContent).not.toContain('Failed to load image');
-  image.closest('button')!.click();
+  // A plain click views the image; Ctrl-click opens the file it links to.
+  image.closest('button')!.dispatchEvent(new (dom as any).MouseEvent('click', { bubbles: true, ctrlKey: true }));
   expect(opened).toEqual([path]);
 });
 
@@ -224,7 +229,8 @@ test('the round-six ore preview recovers when a following folder arrives after a
   const path = '/work/repo/graphics-review/environment/ore/ore-r6-sheet.png';
   expect(new URL(image.src).searchParams.get('path')).toBe(path);
   expect(host.textContent).not.toContain('Failed to load image');
-  image.closest('button')!.click();
+  // A plain click views the image; Ctrl-click opens the file it links to.
+  image.closest('button')!.dispatchEvent(new (dom as any).MouseEvent('click', { bubbles: true, ctrlKey: true }));
   expect(opened).toEqual([path]);
 });
 

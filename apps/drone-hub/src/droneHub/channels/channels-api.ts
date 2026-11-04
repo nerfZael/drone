@@ -130,6 +130,9 @@ export const createChannel = async (name: string) =>
   (await post<{ channel: ChannelSummary }>('/api/channels', { name })).channel;
 export const renameChannel = (channelId: string, name: string) => post(`${path(channelId)}/rename`, { name });
 export const deleteChannel = (channelId: string) => requestJson(path(channelId), { method: 'DELETE' });
+/** Deletes a message for good (the user only), with its files. */
+export const deleteChannelMessage = (channelId: string, messageId: string) =>
+  requestJson(`${path(channelId)}/messages/${encodeURIComponent(messageId)}`, { method: 'DELETE' });
 export const markChannelRead = (channelId: string, seq: number) => post(`${path(channelId)}/read`, { seq });
 /** A file to send with a message: as the chat composers attach them, with the bytes inline. */
 /** A file sent with a message: its bytes inline (images, pasted text), or a plain file uploaded ahead (`uploadId`). */

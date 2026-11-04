@@ -40,7 +40,8 @@ import { ChangeRequestTimeline } from './ChangeRequestTimeline';
 import { ChangeRequestGithubMirrorPanel } from './ChangeRequestGithubMirrorPanel';
 import { ChangeRequestLandPanel } from './ChangeRequestLandPanel';
 import { requestOpenChangeRequest } from './change-request-navigation';
-import { ComposerHomeContext, HomeFiles, type ThingHome } from '../homes/home-attachments';
+import { ComposerHomeContext, type ThingHome } from '../homes/home-attachments';
+import { HomeExplorer } from '../homes/HomeExplorer';
 import { choosePageView, HomePageFrame, openHomePageInEditor, useHomePage, usePageViewChoice } from '../homes/home-page';
 import { CommentComposer, CommentThread, RequestDroneContext, useChangeRequestThreads } from './ChangeRequestComments';
 import type { DiffComments, DiffCommentSide } from '../changes/DiffBlock';
@@ -1179,22 +1180,6 @@ function ChangeRequestOverview({
               },
             ]
           : []),
-        ...(home
-          ? [
-              {
-                label: 'Home',
-                value: 'Files beside the change: screenshots and notes',
-                content: (
-                  <HomeFiles
-                    home={home}
-                    listUrl={`/api/change-requests/${request.number}/home-file?path=`}
-                    revision={revision}
-                    emptyText="Nothing yet. The request's chat can save screenshots here; paste or drop them into a comment."
-                  />
-                ),
-              },
-            ]
-          : []),
         {
           label: 'Created',
           inline: true,
@@ -1209,7 +1194,18 @@ function ChangeRequestOverview({
         },
       ]}
       // Keyed: its runs, errors and folds belong to one request.
-      aside={<ChangeRequestAgentsSection key={request.number} request={request} />}
+      aside={
+        <>
+          <ChangeRequestAgentsSection key={request.number} request={request} />
+          {home ? (
+            // The request's home, as the File Explorer shows it: screenshots and notes beside the change.
+            <section className="mt-4 border-t border-[var(--border-subtle)] pt-4" aria-label="Home files">
+              <h3 className="mb-2 text-caption font-[var(--weight-medium)] text-[var(--muted)]">Home</h3>
+              <HomeExplorer key={home.workspaceId} home={home} name={`#${request.number} home`} />
+            </section>
+          ) : null}
+        </>
+      }
     />
   );
 }

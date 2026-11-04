@@ -84,6 +84,10 @@ export function registerChannelRoutes(
       attachments: body?.attachments,
     }),
   })));
+  router.delete('/api/channels/:id/messages/:messageId', handle(async ({ actor, params }) => {
+    await service!.deleteMessage(actor, channelId(actor, params.id!), String(params.messageId ?? ''));
+    return {};
+  }));
   // A file of a message as a file, for the Hub UI (images inline, text as plain text, other files to save).
   const serveFile = (load: (actor: ChannelActor, context: HubRouteContext) => Promise<{ name: string; mime: string; kind: string; bytes: Buffer }>) =>
     async (context: HubRouteContext) => {

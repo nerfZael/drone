@@ -1,3 +1,4 @@
+import { subscribeDesktopEvents } from '../app/desktop-events';
 import React from 'react';
 import { MarkdownField } from '../messages/MarkdownField';
 import { TopicFilterSelect } from '../topics/TopicFilterSelect';
@@ -21,7 +22,6 @@ import { ChangeRequestDetail } from './ChangeRequestDetail';
 import { ChangeRequestCheckoutPicker } from './ChangeRequestCheckoutPicker';
 import { useRepositoryCheckouts } from './use-repository-checkouts';
 import {
-  changeRequestEventsUrl,
   closeChangeRequest,
   createChangeRequest,
   listRepositoryChangeRequests,
@@ -301,21 +301,31 @@ export function DroneChangeRequestsDock({
     return () => window.removeEventListener(OPEN_CHANGE_REQUEST_EVENT, openRequest);
   }, [droneId, loadRequests]);
 
+  // Changes arrive on the Hub's shared desktop stream. A stream of this window's own held one of the six
+  // connections a browser keeps per server for as long as it was open, and other requests (a request's agents,
+  // its files) queued behind the streams.
   React.useEffect(() => {
-    if (
-      !repoAttached ||
-      disabled ||
-      typeof window === 'undefined' ||
-      typeof window.EventSource === 'undefined'
-    ) {
-      return;
-    }
-    const events = new window.EventSource(changeRequestEventsUrl(droneId));
+    if (!repoAttached || disabled) return;
     const refresh = () => void loadRequests(true, true);
-    events.addEventListener('connected', refresh);
-    events.addEventListener('change_request_changed', refresh);
-    return () => events.close();
-  }, [disabled, droneId, loadRequests, repoAttached]);
+    const ownRepo = repoPath.replace(/\/+$/, '');
+    return subscribeDesktopEvents({
+      handlers: {
+        change_request_changed: (event) => {
+          let repoRoot = '';
+          try {
+            repoRoot = String(JSON.parse(String(event.data ?? '{}'))?.repoRoot ?? '').replace(/\/+$/, '');
+          } catch {
+            // Read again when it can't tell.
+          }
+          if (!repoRoot || !ownRepo || repoRoot === ownRepo) refresh();
+        },
+      },
+      // Changes made while the stream was down are read again when it is back.
+      onConnectedChange: (connected) => {
+        if (connected) refresh();
+      },
+    });
+  }, [disabled, loadRequests, repoAttached, repoPath]);
 
 
   const openCreatedRequest = React.useCallback((request: ChangeRequestView) => {

@@ -173,6 +173,27 @@ export async function discardChannelAttachments(channelId: string, attachments: 
   }
 }
 
+/**
+ * Removes files of the channel no message keeps any more (`kept`: what its remaining messages keep), for a deleted
+ * message's files; an empty store folder goes too.
+ */
+export async function removeUnkeptChannelFiles(
+  channelId: string,
+  blobs: readonly string[],
+  kept: ReadonlySet<string>,
+  root = channelAttachmentsRoot(),
+): Promise<void> {
+  for (const blob of new Set(blobs)) {
+    if (kept.has(blob) || !BLOB.test(blob)) continue;
+    const file = blobPath(root, channelId, blob);
+    const stat = await fs.stat(file).catch(() => null);
+    if (!stat) continue;
+    await fs.rm(file, { force: true });
+    adjustUsage(root, -stat.size);
+  }
+  await fs.rmdir(path.join(channelDir(root, channelId), 'blobs')).catch(() => undefined);
+}
+
 /** A channel's files, gone with it (or moved to the archive by the caller first). */
 export async function removeChannelAttachments(channelId: string, root = channelAttachmentsRoot()): Promise<void> {
   const folder = channelDir(root, channelId);

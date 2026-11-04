@@ -1,14 +1,8 @@
 import React from 'react';
-import { create } from 'zustand';
-import { formatWorkspaceLink } from '@drone/assistant-chat';
 import { requestJson } from '../http';
-import { openWorkspaceLink } from '../workspaces/workspace-links';
 
 /** A thing's home folder (an issue's, a change request's): its workspace and where it is on the host. */
 export type ThingHome = { workspaceId: string; root: string };
-
-/** Bumped when this window saves files into a home, so lists of its files read again. */
-const useHomeUploads = create<{ uploads: number }>()(() => ({ uploads: 0 }));
 
 /** The home composers in a view save pasted and dropped files into (a change request's, an issue's). */
 export const ComposerHomeContext = React.createContext<ThingHome | null>(null);
@@ -86,7 +80,6 @@ export function useHomeAttachments(home: ThingHome | null | undefined, insert: (
     // The ones saved, in order, where the cursor was.
     if (snippets.length) {
       insert(snippets.join(''));
-      useHomeUploads.setState((state) => ({ uploads: state.uploads + 1 }));
     }
   };
   const take = (files: FileList, event: React.SyntheticEvent) => {
@@ -99,55 +92,4 @@ export function useHomeAttachments(home: ThingHome | null | undefined, insert: (
     onPaste: (event: React.ClipboardEvent<HTMLTextAreaElement>) => take(event.clipboardData.files, event),
     onDrop: (event: React.DragEvent<HTMLTextAreaElement>) => take(event.dataTransfer.files, event),
   };
-}
-
-/** A home's top files as chips that open in the explorer, and a way to open the home itself. */
-export function HomeFiles({ home, listUrl, revision, emptyText }: {
-  home: ThingHome;
-  /** Answers { entries } for the home's top folder. */
-  listUrl: string;
-  revision: number;
-  emptyText: string;
-}) {
-  const [entries, setEntries] = React.useState<Array<{ name: string; directory: boolean }> | null>(null);
-  const uploads = useHomeUploads((state) => state.uploads);
-  React.useEffect(() => {
-    let cancelled = false;
-    requestJson<{ entries?: Array<{ name: string; directory: boolean }> }>(listUrl)
-      .then((result) => {
-        if (!cancelled) setEntries(result.entries ?? []);
-      })
-      .catch(() => {
-        if (!cancelled) setEntries([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [listUrl, revision, uploads]);
-  const open = (name: string) => openWorkspaceLink(formatWorkspaceLink({ workspace: home.workspaceId, path: name, line: null, column: null }));
-  if (!entries) return null;
-  return (
-    <div className="flex flex-wrap gap-1.5">
-      {entries.length === 0 ? (
-        <span className="text-12 text-[var(--muted-dim)]">{emptyText}</span>
-      ) : entries.map((entry) => (
-        <button
-          key={entry.name}
-          type="button"
-          onClick={() => open(entry.name)}
-          className="max-w-[16rem] truncate rounded-[var(--radius-medium)] border border-[var(--border-subtle)] px-2 py-0.5 font-mono text-11 text-[var(--fg-secondary)] hover:border-[var(--border)] hover:text-[var(--fg)]"
-          title={`Open ${entry.name}`}
-        >
-          {entry.name}{entry.directory ? '/' : ''}
-        </button>
-      ))}
-      <button
-        type="button"
-        onClick={() => open('')}
-        className="rounded-[var(--radius-medium)] px-2 py-0.5 text-11 text-[var(--accent)] hover:underline"
-      >
-        Open home
-      </button>
-    </div>
-  );
 }

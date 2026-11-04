@@ -6,6 +6,7 @@ import { normalizeAgentSkillUses, type AgentSkillUse } from '@drone/assistant-ch
 import { useDroneHubUiStore } from '../app/use-drone-hub-ui-store';
 import type { AgentPlan } from '../types';
 import { VideoPreview } from '../media/VideoPreview';
+import { AttachmentViewerDialog, portalContainerOf, type ViewedAttachment } from '../media/AttachmentViewerDialog';
 import { AgentPlanList } from './AgentPlanList';
 import { LinkedPullRequestCards, type LinkedPullRequestContext } from './LinkedPullRequestCards';
 import { LinkedChangeRequestCards } from './LinkedChangeRequestCards';
@@ -184,6 +185,8 @@ export function AgentMessageExtras({
   React.useEffect(() => {
     setFailedMediaById({});
   }, [messageId]);
+  // An image opens in the viewer (full window, zoom and pan); Ctrl/⌘-click opens the file it links to.
+  const [viewed, setViewed] = React.useState<{ attachment: ViewedAttachment; container?: HTMLElement } | null>(null);
 
   return (
     <>
@@ -198,9 +201,15 @@ export function AgentMessageExtras({
                 {media.kind === 'image' ? (
                   <button
                     type="button"
-                    onClick={() => openInlineMediaTarget(media)}
-                    className="block w-full aspect-video max-h-[340px]"
-                    title={`Open ${media.label} from message link`}
+                    onClick={(event) => {
+                      if (event.ctrlKey || event.metaKey) {
+                        openInlineMediaTarget(media);
+                        return;
+                      }
+                      setViewed({ attachment: { kind: 'image', name: media.label, src: media.src }, container: portalContainerOf(event.currentTarget) });
+                    }}
+                    className="block w-full aspect-video max-h-[340px] cursor-zoom-in"
+                    title={`View ${media.label} · Ctrl-click to open the file`}
                   >
                     {failedMediaById[media.id] ? (
                       <div className="flex h-full items-center justify-center px-3 text-center text-11 text-[var(--muted)]">
@@ -256,6 +265,7 @@ export function AgentMessageExtras({
         </div>
       ) : null}
 
+      {viewed ? <AttachmentViewerDialog attachment={viewed.attachment} portalContainer={viewed.container} onClose={() => setViewed(null)} /> : null}
       <ChangedFilesCard
 
         droneId={droneId}

@@ -13,6 +13,8 @@ import type { DroneSummary } from '../types';
 import { formatClockTime, formatLongDay } from '../app/date-format';
 import { authorDisplay, avatarInitial, avatarTone, groupChannelMessages, plainPreview, sharedDroneName, type AvatarTone } from './channel-presentation';
 import { IconArrowDown, IconCheckSmall, IconHash, IconReply } from './channel-icons';
+import { IconTrash } from '../icons';
+import { copyImageToClipboard, downloadFile } from '../media/image-actions';
 
 const TONE_COLOR: Record<AvatarTone | 'self', string> = {
   accent: 'var(--accent)',
@@ -205,6 +207,8 @@ type Props = {
   /** Messages after this were not read when the channel was opened. */
   firstUnreadSeq: number | null;
   onReply: (message: ChannelMessage) => void;
+  /** Deletes a message (asking first); with it, messages offer Delete. */
+  onDelete?: (message: ChannelMessage) => void;
   onOpenChat: (droneId: string, chatName: string) => void;
   /** Your direct messages with an author; with it, clicking an author's name offers its chat or messages. */
   onMessageChat?: (droneId: string, chatName: string, chatId: string) => void;
@@ -235,12 +239,47 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
   onLoadOlder,
   firstUnreadSeq,
   onReply,
+  onDelete,
   onOpenChat,
   onMessageChat,
   emptyState,
   channelId,
   droneById,
 }: Props) {
+  // A message's right-click menu, with the text selected in it and the link under the pointer, if any.
+  const [messageMenu, setMessageMenu] = React.useState<{
+    x: number;
+    y: number;
+    view: Window | undefined;
+    message: ChannelMessage;
+    selection: string;
+    link: string | null;
+    image: { src: string; name: string } | null;
+  } | null>(null);
+  // What a menu action did, when it says so (an image copied, or why it couldn't be).
+  const [menuNotice, setMenuNotice] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!menuNotice) return;
+    const timer = window.setTimeout(() => setMenuNotice(null), 2200);
+    return () => window.clearTimeout(timer);
+  }, [menuNotice]);
+  const openMessageMenu = (event: React.MouseEvent<HTMLElement>, message: ChannelMessage) => {
+    const row = event.currentTarget;
+    // Only right-clicks in the message itself: a dialog opened from it (the image viewer) is elsewhere on screen.
+    if (!(event.target instanceof Node) || !row.contains(event.target)) return;
+    event.preventDefault();
+    const view = row.ownerDocument.defaultView ?? undefined;
+    const selected = view?.getSelection();
+    const selection = selected && !selected.isCollapsed && selected.anchorNode && row.contains(selected.anchorNode) ? selected.toString() : '';
+    const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
+    const imageElement = event.target instanceof Element ? event.target.closest('img') : null;
+    const image = imageElement?.currentSrc || imageElement?.src
+      ? { src: imageElement.currentSrc || imageElement.src, name: imageElement.alt || 'image' }
+      : null;
+    // An image's link is the image itself (an attachment): Copy image covers it.
+    const link = image && anchor?.querySelector('img') === imageElement ? null : anchor?.getAttribute('href') ?? null;
+    setMessageMenu({ x: event.clientX, y: event.clientY, view, message, selection, link, image });
+  };
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const atBottomRef = React.useRef(true);
   const previousHeightRef = React.useRef<{ first: string | undefined; last: string | undefined; height: number } | null>(null);
@@ -376,6 +415,7 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
               ) : null}
               <div
                 data-channel-message-id={message.id}
+                onContextMenu={(event) => openMessageMenu(event, message)}
                 data-mentions-user={message.mentionsUser ? 'true' : undefined}
                 // Spacing is padding, not margin, so highlighted messages in a row read as one band.
                 className={`dh-channel-message group relative px-5 transition-colors duration-300 ${showHeader ? 'pt-4' : ''} ${
@@ -443,6 +483,11 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
                     <IconReply className="h-3.5 w-3.5" />
                   </ActionButton>
                   <CopyButton text={message.text} />
+                  {onDelete ? (
+                    <ActionButton label="Delete message" onClick={() => onDelete(message)}>
+                      <IconTrash size={14} />
+                    </ActionButton>
+                  ) : null}
                 </div>
               </div>
             </React.Fragment>
@@ -450,6 +495,64 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
         })}
         {footer}
       </div>
+      {messageMenu ? (
+        <SidebarContextMenu
+          x={messageMenu.x}
+          y={messageMenu.y}
+          view={messageMenu.view}
+          label="Message"
+          onClose={() => setMessageMenu(null)}
+          items={[
+            { id: 'reply', label: 'Reply', onSelect: () => onReply(messageMenu.message) },
+            ...(messageMenu.selection
+              ? [{ id: 'copy-selection', label: 'Copy selection', onSelect: () => void copyText(messageMenu.selection) }]
+              : []),
+            { id: 'copy', label: 'Copy message', onSelect: () => void copyText(messageMenu.message.text) },
+            ...(messageMenu.link
+              ? [{ id: 'copy-link', label: 'Copy link', onSelect: () => void copyText(messageMenu.link!) }]
+              : []),
+            ...(messageMenu.image
+              ? [
+                  {
+                    id: 'copy-image',
+                    label: 'Copy image',
+                    onSelect: () => {
+                      void copyImageToClipboard(messageMenu.image!.src)
+                        .then(() => setMenuNotice('Image copied'))
+                        .catch((error: unknown) => setMenuNotice(error instanceof Error ? error.message : String(error)));
+                    },
+                  },
+                  { id: 'download-image', label: 'Download image', onSelect: () => downloadFile(messageMenu.image!.src, messageMenu.image!.name) },
+                ]
+              : []),
+            ...(messageMenu.message.author.kind === 'chat'
+              ? [{
+                  id: 'open-chat',
+                  label: 'Open its chat',
+                  separatorBefore: true,
+                  onSelect: () => {
+                    const author = messageMenu.message.author as Extract<ChannelAuthor, { kind: 'chat' }>;
+                    onOpenChat(author.droneId, author.chatName);
+                  },
+                }]
+              : []),
+            ...(onDelete
+              ? [{
+                  id: 'delete',
+                  label: 'Delete message',
+                  tone: 'danger' as const,
+                  separatorBefore: true,
+                  onSelect: () => onDelete(messageMenu.message),
+                }]
+              : []),
+          ]}
+        />
+      ) : null}
+      {menuNotice ? (
+        <div role="status" className="pointer-events-none absolute bottom-12 left-1/2 z-20 -translate-x-1/2 rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--panel-raised)] px-3 py-1.5 text-12 text-[var(--fg-secondary)] shadow-[var(--shadow-menu)]">
+          {menuNotice}
+        </div>
+      ) : null}
       {awaySeq !== null ? (
         <button
           type="button"

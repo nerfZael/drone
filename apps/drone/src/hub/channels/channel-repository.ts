@@ -782,6 +782,27 @@ export class ChannelRepository {
     });
   }
 
+  /**
+   * Removes a message for good; answers it, or null when there was none. Replies to it keep their text and lose the
+   * quote. `alsoInTransaction` runs with the deletion (taking back events about it that weren't delivered yet).
+   */
+  async deleteMessage(
+    channelId: string,
+    id: string,
+    alsoInTransaction?: (connection: HubDatabaseConnection, message: ChannelMessageRecord) => void,
+  ): Promise<ChannelMessageRecord | null> {
+    return await this.database.writeTransaction('delete channel message', (connection) => {
+      const row = connection
+        .prepare('SELECT * FROM channel_messages WHERE channel_id = ? AND id = ?')
+        .get(channelId, id) as MessageRow | undefined;
+      if (!row) return null;
+      const message = messageFromRow(row);
+      connection.prepare('DELETE FROM channel_messages WHERE channel_id = ? AND id = ?').run(channelId, id);
+      alsoInTransaction?.(connection, message);
+      return message;
+    });
+  }
+
   getMessage(channelId: string, id: string): ChannelMessageRecord | null {
     return this.database.read((connection) => {
       const row = connection

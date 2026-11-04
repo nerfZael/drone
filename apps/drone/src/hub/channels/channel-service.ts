@@ -1,5 +1,5 @@
 import { hubChangeEvents } from '../hub-change-events';
-import { reportIssueMentions } from '../issues/issue-hooks';
+import { forgetIssueMentions, reportIssueMentions } from '../issues/issue-hooks';
 import type { HubDatabaseConnection } from '../../host/hub-database';
 import type { ResourceEvent, ResourceSubscription } from '../subscriptions/resource-subscription-types';
 import type { ResourceSubscriptionService } from '../subscriptions/resource-subscription-service';
@@ -42,6 +42,7 @@ import {
   forgetChannelAttachmentBytes,
   takeChannelAttachmentsFolder,
   sweepChannelAttachments,
+  removeUnkeptChannelFiles,
   discardChannelAttachments,
   readChannelAttachment,
   removeChannelAttachments,
@@ -256,6 +257,8 @@ export type ChannelServiceDependencies = {
   > | null;
   /** Records subscription events inside the message's own transaction. */
   appendEventInTransaction: ((connection: HubDatabaseConnection, event: ResourceEvent) => void) | null;
+  /** Takes back a deleted message's events that no agent was given yet, inside the deletion's transaction. */
+  withdrawMessageEventsInTransaction?: (connection: HubDatabaseConnection, messageId: string) => void;
   resolveChats: (chatIds: string[]) => Map<string, ChannelChatLocation>;
   notifyUserMention?: (notification: ChannelMentionNotification) => void;
   /** Whether events reached their subscriber, for the user's direct messages to an agent. */
@@ -1237,6 +1240,34 @@ export class ChannelService {
       throw new ChannelError(409, error instanceof Error ? error.message : String(error));
     }
     return { workspaceId: link.workspaceId, chatId: member.chatId, read: true };
+  }
+
+  /**
+   * The user deletes a message (theirs or an agent's): it leaves the channel with its files, and agents that weren't
+   * told about it yet won't be. Agents can't delete messages.
+   */
+  async deleteMessage(actor: ChannelActor, channelId: string, messageId: string): Promise<void> {
+    if (actor.kind !== 'user') throw new ChannelError(403, 'Only the user deletes channel messages.');
+    const channel = this.requireChannel(channelId);
+    const withdraw = this.deps.withdrawMessageEventsInTransaction;
+    const message = await this.repository.deleteMessage(
+      channel.id,
+      String(messageId ?? '').trim(),
+      withdraw ? (connection, deleted) => withdraw(connection, deleted.id) : undefined,
+    );
+    if (!message) throw new ChannelError(404, 'That message is not in this channel.');
+    if (message.attachments?.length) await discardChannelAttachments(channel.id, message.attachments, this.deps.attachmentsRoot);
+    // Kept once per content: its files and link copies go unless another message of the channel keeps them.
+    const blobs = [
+      ...(message.attachments ?? []).flatMap((attachment) => (attachment.blob ? [attachment.blob] : [])),
+      ...(message.links ?? []).flatMap((link) => (link.copy?.blob ? [link.copy.blob] : [])),
+    ];
+    if (blobs.length) {
+      await removeUnkeptChannelFiles(channel.id, blobs, this.repository.keptFileBlobs().get(channel.id) ?? new Set(), this.deps.attachmentsRoot);
+    }
+    // Issues it mentioned no longer list it.
+    forgetIssueMentions('channel', message.id);
+    hubChangeEvents.emitChannelsChange(channel.id, 'messages');
   }
 
   /**

@@ -6185,6 +6185,12 @@ async function startDroneHubApiServerWithLifecycle(
     now: nowIso,
     onGithubChanged: clearGithubPullRequestListCache,
     deliverEvent: async (event) => {
+      hubChangeEvents.emitChangeRequestChange({
+        requestNumber: event.requestNumber,
+        repoRoot: event.request.repoRoot,
+        droneId: event.request.droneId ?? null,
+        status: event.request.status,
+      });
       await resourceSubscriptionService?.publishChangeRequest(event);
       await changeRequestHomeKeeper.follow({ ...event.request, number: event.requestNumber });
     },
@@ -6436,6 +6442,9 @@ async function startDroneHubApiServerWithLifecycle(
           },
           appendEventInTransaction: (connection, event) =>
             resourceSubscriptionRepository.appendEventInTransaction(connection, event),
+          withdrawMessageEventsInTransaction: (connection, messageId) => {
+            resourceSubscriptionRepository.withdrawChannelMessageEventsInTransaction(connection, messageId);
+          },
           resolveChats: (chatIds) => resourceSubscriptionRepository.resolveChatResources(chatIds),
           notifyUserMention: ({ channel, message, author }) =>
             hubChangeEvents.emitDesktopNotification({

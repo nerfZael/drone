@@ -8,6 +8,7 @@ import {
   addChannelMembers,
   createChannel,
   deleteChannel,
+  deleteChannelMessage,
   loadOlderChannelMessages,
   markChannelRead,
   removeChannelMember,
@@ -857,6 +858,9 @@ function ChannelView({
   const loadingOlderRef = React.useRef(false);
   const [replyTo, setReplyTo] = React.useState<ChannelMessage | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  // Messages deleted here leave at once, from the newest page and from older ones alike.
+  const [deletedIds, setDeletedIds] = React.useState<ReadonlySet<string>>(() => new Set());
+  const confirmDelete = useAppConfirmDialog();
   const [busyChatIds, setBusyChatIds] = React.useState<ReadonlySet<string>>(new Set());
   // Where "New" goes: fixed when the channel opens, so reading does not move it.
   const [firstUnreadSeq, setFirstUnreadSeq] = React.useState<number | null>(() =>
@@ -885,8 +889,9 @@ function ChannelView({
     const byId = new Map<string, ChannelMessage>();
     for (const message of shownOlder?.messages ?? []) byId.set(message.id, message);
     for (const message of latest.data?.messages ?? []) byId.set(message.id, message);
+    for (const id of deletedIds) byId.delete(id);
     return [...byId.values()].sort((a, b) => a.seq - b.seq);
-  }, [latest.data, shownOlder]);
+  }, [deletedIds, latest.data, shownOlder]);
   const hasMore = shownOlder ? shownOlder.hasMore : Boolean(latest.data?.hasMore);
   const lastSeq = messages[messages.length - 1]?.seq ?? 0;
 
@@ -913,6 +918,26 @@ function ChannelView({
       setLoadingOlder(false);
     }
   }, [channel.id, messages]);
+
+  const deleteMessage = React.useCallback(async (message: ChannelMessage) => {
+    const ok = await confirmDelete({
+      title: 'Delete this message?',
+      message: 'It is deleted for everyone, with its attachments. Agents that already read it keep what they read.',
+      confirmLabel: 'Delete message',
+      destructive: true,
+    });
+    if (!ok) return;
+    setDeletedIds((current) => new Set([...current, message.id]));
+    setReplyTo((current) => (current?.id === message.id ? null : current));
+    try {
+      await deleteChannelMessage(channel.id, message.id);
+    } catch (cause) {
+      setDeletedIds((current) => new Set([...current].filter((id) => id !== message.id)));
+      setError(errorText(cause));
+    } finally {
+      refresh(channel.id);
+    }
+  }, [channel.id, confirmDelete, refresh]);
 
   const run = async (chatIds: string[], work: () => Promise<unknown>) => {
     setError(null);
@@ -1089,6 +1114,7 @@ function ChannelView({
             onLoadOlder={handleLoadOlder}
             firstUnreadSeq={firstUnreadSeq}
             onReply={setReplyTo}
+            onDelete={deleteMessage}
             onOpenChat={stableOpenChat}
             onMessageChat={stableMessageChat}
             emptyState={emptyState}
