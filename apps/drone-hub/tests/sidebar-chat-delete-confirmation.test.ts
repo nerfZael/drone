@@ -81,7 +81,8 @@ describe('sidebar chat delete confirmation', () => {
     expect(deleteGroupIndex).toBeGreaterThan(groupActionIndex);
     expect(treeSource).toContain('sidebarChatTreeChatNamesInGroup(tree, groupNodeId)');
     expect(treeSource).toContain('await confirmDelete(buildSidebarChatGroupDeleteConfirmation({');
-    expect(treeSource).toContain("chatName !== 'default'");
+    // The drone keeps one chat: deletableChatNames (hub-model) leaves it out of a whole-group delete.
+    expect(treeSource).toContain('planChatDeletion(droneById[droneId]?.chats ?? [\'default\'], allChatNames)');
     expect(treeSource).toContain("label: directlyMuted ? 'Unmute group' : 'Mute group'");
     expect(treeSource).not.toContain("id: 'visibility'");
     expect(sidebarSource).not.toContain('Show hidden groups');

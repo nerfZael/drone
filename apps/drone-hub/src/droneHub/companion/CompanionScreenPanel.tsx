@@ -45,7 +45,7 @@ export function CompanionScreenPanel({ screen }: { screen: CompanionScreen }) {
   }, [screen, state.candidate, bounds]);
   const content = (markdown: string) => <ReactMarkdown skipHtml rehypePlugins={rehypePlugins} components={markdownComponents}>{markdown}</ReactMarkdown>;
   const display = <div data-companion-surface="true" style={detached ? { position: 'relative', width: '100%', zIndex: 1 } : { position: 'fixed', bottom: bounds.bottom, right: bounds.right, width: bounds.width + 26, zIndex: 101 }}>
-    {state.markdown ? <section aria-label="Companion display" style={{ boxSizing: 'border-box', padding: 12, border: '1px solid var(--border-subtle)', borderRadius: 12, background: 'var(--panel-raised, var(--panel))', color: 'var(--text)', maxHeight: detached ? undefined : bounds.height + 48, overflow: 'auto' }}>
+    {state.markdown ? <section aria-label="Companion display" style={{ boxSizing: 'border-box', padding: 12, border: '1px solid var(--border-subtle)', borderRadius: 12, background: 'var(--panel-raised, var(--panel))', color: 'var(--fg)', maxHeight: detached ? undefined : bounds.height + 48, overflow: 'auto' }}>
       <button type="button" aria-label="Dismiss Companion display" onClick={() => screen.clear()} style={{ display: 'block', marginLeft: 'auto', height: 22, lineHeight: '22px', fontSize: 12 }}>Dismiss</button>
       <div style={{ ...textStyle, width: bounds.width }}>{content(state.markdown)}</div>
     </section> : null}

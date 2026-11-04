@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { EntityEvent, EntitySnapshot } from '@entity/core';
-import { deriveCanvas, layoutCanvas, type FoldRow, type GroupNode, type WorkRow } from '../src/droneHub/entity/work-canvas-model';
+import { CARD_W, deriveCanvas, layoutCanvas, type FoldRow, type GroupNode, type WorkRow } from '../src/droneHub/entity/work-canvas-model';
 
 let seq = 0;
 const ev = (t: number, type: string, by: string, data: Record<string, unknown> = {}): EntityEvent => ({ seq: ++seq, t, at: t, type, by, data });
@@ -26,9 +26,9 @@ test('deriveCanvas: rows in time order, lineage columns, arrows, and folds for w
   ];
   const snapshot = snap(200_000, [
     limb('task-1', { status: 'done', createdAt: 1100, endedAt: 10_000, replyTo: m1.seq }),
-    limb('task-2', { createdAt: 2100, replyTo: m2.seq, runs: [{ id: 'r', reason: 'x', startedAt: 2100, voice: true }] }),
+    limb('task-2', { createdAt: 2100, replyTo: m2.seq, forkOf: 'task-1', runs: [{ id: 'r', reason: 'x', startedAt: 2100, voice: true }] }),
     limb('task-3', { status: 'done', createdAt: 4100, endedAt: 5000, replyTo: m4.seq }),
-    limb('task-4', { createdAt: 5100, replyTo: m5.seq, waitFor: 'task-2' }),
+    limb('task-4', { status: 'waiting', createdAt: 5100, replyTo: m5.seq, waitFor: 'task-2', after: 'task-2' }),
   ]);
   const model = deriveCanvas(snapshot, events, none);
   const shape = model.rows.map(r => r.kind === 'work' ? `work ${r.key}` : `fold ${r.key} ${(r as FoldRow).finished}/${(r as FoldRow).messages}`);
@@ -87,13 +87,15 @@ test('layoutCanvas: rows stack in time order, columns follow lineage, and a row 
   const m1 = ev(1000, 'chat_message', 'user', { text: 'a' });
   const m2 = ev(2000, 'chat_message', 'user', { text: 'b' });
   const events = [m1, ev(1100, 'limb_spawned', 'head', { id: 'task-1' }), m2, ev(2100, 'limb_spawned', 'head', { id: 'task-2', fork_of: 'task-1' }), ev(2200, 'limb_spawned', 'head', { id: 'task-3', fork_of: 'task-1' })];
-  const snapshot = snap(3000, [limb('task-1', { replyTo: m1.seq, createdAt: 1100 }), limb('task-2', { replyTo: m2.seq, createdAt: 2100 }), limb('task-3', { replyTo: m2.seq, createdAt: 2200 })]);
+  const snapshot = snap(3000, [limb('task-1', { replyTo: m1.seq, createdAt: 1100 }), limb('task-2', { replyTo: m2.seq, createdAt: 2100, forkOf: 'task-1' }), limb('task-3', { replyTo: m2.seq, createdAt: 2200, forkOf: 'task-1' })]);
   const layout = layoutCanvas(deriveCanvas(snapshot, events, none), id => (id.startsWith('card:') ? { w: 288, h: 100 } : { w: 236, h: 30 }));
   const at = Object.fromEntries(layout.placed.map(p => [p.id, [p.x, p.y]]));
   expect(at['card:task-1']).toEqual([268, 0]);
   expect(at[`line:m${m2.seq}`]).toEqual([0, 118]);
-  expect(at['card:task-2']).toEqual([604, 118]);
-  expect(at['card:task-3']).toEqual([604, 226]);
+  // The second column starts a card width and a 48px gap after the first.
+  const col1 = 268 + CARD_W + 48;
+  expect(at['card:task-2']).toEqual([col1, 118]);
+  expect(at['card:task-3']).toEqual([col1, 226]);
   expect(layout.rules).toEqual([109]);
   expect(layout.height).toBe(118 + 208 + 18);
 });

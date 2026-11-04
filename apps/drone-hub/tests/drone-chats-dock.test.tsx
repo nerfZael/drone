@@ -1,3 +1,4 @@
+import './support/dom-during-imports-begin';
 import { ActiveComposerProvider, useActiveComposer } from '../src/droneHub/chat/ActiveComposerContext';
 import { Simulate } from 'react-dom/test-utils';
 import React, { act } from 'react';
@@ -12,6 +13,7 @@ import { createCanvasChatNodeId } from '../src/droneHub/app/app-config';
 import { useChatsViewStore } from '../src/droneHub/app/chats-view-store';
 import { useChatClipboardStore } from '../src/droneHub/app/chat-clipboard-store';
 import { consumeKeepFocusOnChatActivation } from '../src/droneHub/app/focus-chat-window';
+import './support/dom-during-imports-end';
 
 const drone = { id: 'drone-1', chats: ['default', 'nested-chat'], workflowChats: ['workflow'],
   sideChats: [{ name: 'side' }], statusOk: true, busyChats: ['default'],
@@ -288,6 +290,11 @@ test('Chats window broadcasts to selected rows with attachments and shortcuts wi
     navigator: { mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) } },
     requestAnimationFrame: (run: FrameRequestCallback) => setTimeout(() => run(0), 0),
     cancelAnimationFrame: (id: number) => clearTimeout(id), IS_REACT_ACT_ENVIRONMENT: true,
+    // The model picker's menu is a positioned popover, which measures itself.
+    ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
+    getComputedStyle: dom.getComputedStyle.bind(dom),
+    ...Object.fromEntries(['HTMLInputElement', 'HTMLButtonElement', 'KeyboardEvent', 'FocusEvent', 'PointerEvent', 'MouseEvent',
+      'MutationObserver', 'DocumentFragment', 'NodeFilter'].map((name) => [name, (dom as any)[name]])),
     fetch: async (input: string | URL | Request) => {
       const url = String(input);
       return new Response(JSON.stringify(url.includes('/transcriptions') ? { ok: true, text: 'Voice broadcast' }
@@ -326,12 +333,12 @@ test('Chats window broadcasts to selected rows with attachments and shortcuts wi
       }} /></ActiveComposerProvider>));
     await act(async () => { row('nested-chat').dispatchEvent(new dom.MouseEvent('click', { bubbles: true, ctrlKey: true })); await settle(); });
     expect(container.textContent).toContain('To default, nested-chat');
-    // Like the agent chat, the model controls sit in the toolbar of the expanded composer.
-    expect(container.querySelector('[data-selected-chats-model-overrides]')).toBeNull();
+    // Like the agent chat, the model controls sit in the composer's toolbar, shown before anything is typed.
+    expect(container.querySelector('[data-selected-chats-model-overrides]')).not.toBeNull();
     await type('Hello both');
     const modelButton = container.querySelector('[data-chat-composer-model-picker] > button')!;
     // Both chats use the same model, so the one picker names it.
-    expect(modelButton.textContent).toBe('existing-model');
+    expect(modelButton.textContent).toBe('Codex · existing-model');
     await press(modelButton as unknown as Element, 'Enter');
     expect(dom.document.activeElement).not.toBe(input());
     await press(modelButton as unknown as Element, 'Tab');
@@ -358,15 +365,16 @@ test('Chats window broadcasts to selected rows with attachments and shortcuts wi
     await press(row('workflow') as unknown as Element, 's');
     expect(sends.at(-1)).toMatchObject({ payload: { prompt: 'Voice broadcast' }, overrides: {} });
     const picker = () => container.querySelector('[data-chat-composer-model-picker] > button') as unknown as HTMLButtonElement;
-    await act(async () => picker().click());
-    const high = Array.from(container.querySelectorAll('[data-chat-composer-model-picker] [role="dialog"] button'))
+    // The menu is a portal on the document body, mounted a tick after the click.
+    await act(async () => { picker().click(); await settle(); });
+    const high = Array.from(dom.document.querySelectorAll('[role="dialog"] button'))
       .find((button) => button.textContent?.trim() === 'High') as unknown as HTMLButtonElement;
     await act(async () => high.click());
-    expect(picker().textContent).toBe('existing-model (High)');
+    expect(picker().textContent).toBe('Codex · existing-model (High)');
     await type('Explicit reasoning');
     await press(input() as unknown as Element, 'Enter');
     expect(sends.at(-1)?.overrides).toEqual({ reasoning: 'high' });
-    expect(picker().textContent).toBe('existing-model');
+    expect(picker().textContent).toBe('Codex · existing-model');
     await act(async () => useChatsViewStore.getState().setView('grid'));
     await type('Grid broadcast');
     await press(input() as unknown as Element, 'Tab');

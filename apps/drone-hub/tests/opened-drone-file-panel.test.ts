@@ -16,6 +16,7 @@ mock.module('@monaco-editor/react', () => {
 });
 
 const { OpenedDroneFilePanel } = await import('../src/droneHub/files/OpenedDroneFilePanel');
+const { IsolatedHtmlPreview } = await import('../src/droneHub/files/IsolatedHtmlPreview');
 
 function makeFile(overrides: Partial<DroneOpenedFileState>): DroneOpenedFileState {
   return {
@@ -151,10 +152,10 @@ describe('OpenedDroneFilePanel', () => {
     const styles = readFileSync(new URL('../src/styles.css', import.meta.url), 'utf8');
 
     expect(editorSource).toContain(
-      '}, [activeFilePath, activeFileViewModeKey, fileMime, openedEditorIsText]);',
+      '}, [activeFilePath, activeFileViewModeKey, fileMime, openedFileHasTextMode]);',
     );
     expect(editorSource).not.toContain(
-      '}, [activeFilePath, fileMime, fileNavigationSeq, openedEditorIsText]);',
+      '}, [activeFilePath, fileMime, fileNavigationSeq, openedFileHasTextMode]);',
     );
     expect(editorSource).toContain('openedTextModeByPathRef.current.get(activeFileViewModeKey)');
     expect(editorSource).toContain('openedTextModeByPathRef.current.set(activeFileViewModeKey, mode)');
@@ -235,20 +236,28 @@ describe('OpenedDroneFilePanel', () => {
       true,
     );
 
-    expect(html).toContain('sandbox="allow-scripts"');
-    expect(html).not.toContain('allow-same-origin');
-    expect(html).not.toContain('allow-forms');
-    expect(html).toContain('credentialless=""');
-    expect(html).toContain('referrerPolicy="no-referrer"');
-    expect(html).toContain('camera');
-    expect(html).toContain('clipboard-read');
-    expect(html).toContain('Isolated preview: scripts run; network, storage, and DroneHub access are blocked.');
-    expect(html).toContain('Content-Security-Policy');
-    expect(html).toContain('connect-src');
-    expect(html).toContain('window.previewRan');
+    // A drone's file waits for its preview session (local images) before the frame shows.
+    expect(html).toContain('Isolated preview: local images and inline scripts work; external resources, network, storage, and DroneHub access are blocked.');
     expect(html).toContain('aria-label="Copy file contents"');
     expect(html).toContain('>Edit</button>');
     expect(html).not.toContain('Plain text editor');
+  });
+
+  test('frames HTML without a drone in a script-capable opaque sandbox', () => {
+    const frame = renderToStaticMarkup(
+      React.createElement(IsolatedHtmlPreview, { source: '<h1>Preview</h1><script>window.previewRan = true</script>', fileName: 'index.html' }),
+    );
+
+    expect(frame).toContain('sandbox="allow-scripts"');
+    expect(frame).not.toContain('allow-same-origin');
+    expect(frame).not.toContain('allow-forms');
+    expect(frame).toContain('credentialless=""');
+    expect(frame).toContain('referrerPolicy="no-referrer"');
+    expect(frame).toContain('camera');
+    expect(frame).toContain('clipboard-read');
+    expect(frame).toContain('Content-Security-Policy');
+    expect(frame).toContain('connect-src');
+    expect(frame).toContain('window.previewRan');
   });
 
   test('does not show the copy action while a text file is in edit mode', () => {
