@@ -194,3 +194,7 @@ closes the chat keeps reading but no longer writes; 30 days after that the Hub m
 (`archive/change-request-homes/CR-12-…`), drops its grant, and it leaves the workspace lists. Images in the request's
 description and comments, and `read_change_request_home_file`, still read it from the archive. Checked soon after the
 Hub starts and every six hours.
+
+✏️ 2026-11-04: the page is called the **Index** in the app (after its file, index.html): a change request's tabs read Index ·
+Description · Conversation · Files changed (Description was Overview); issues and Topics show INDEX · DESCRIPTION and
+INDEX · STATUS.
