@@ -1,12 +1,13 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Window } from 'happy-dom';
-import { expect, mock, test } from 'bun:test';
+import { expect, test } from 'bun:test';
+import { mockModuleForFile } from './support/mock-module-for-file';
 import type { ChatWorkspaceAccess, ChatWorkspaceCatalog, ChatWorkspaceOption } from '@drone/assistant-chat';
 
 // Live refresh is not under test: the Hub's event streams stay quiet.
-mock.module('../src/droneHub/app/desktop-events', () => ({ subscribeDesktopEvents: () => () => {} }));
-mock.module('../src/droneHub/app/device-mesh-events', () => ({ subscribeDeviceMeshChanges: () => () => {} }));
+await mockModuleForFile(import.meta.url, '../src/droneHub/app/desktop-events', (real) => ({ ...real, subscribeDesktopEvents: () => () => {} }));
+await mockModuleForFile(import.meta.url, '../src/droneHub/app/device-mesh-events', (real) => ({ ...real, subscribeDeviceMeshChanges: () => () => {} }));
 
 const { WorkspaceAccessPicker } = await import('../src/droneHub/assistant/WorkspaceAccessPicker');
 

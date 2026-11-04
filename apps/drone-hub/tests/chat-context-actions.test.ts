@@ -3,6 +3,13 @@ import { Window } from 'happy-dom';
 import { chatActionMenuItems } from '../src/droneHub/app/ChatContextActions';
 import { cloneDefaultShortcutBindings } from '../src/droneHub/app/shortcuts';
 
+// Moving a side chat has no key by default; bind D, as older saved settings have it, so the menu shows it.
+function bindings() {
+  const map = cloneDefaultShortcutBindings();
+  map.toggleSideChatMain = { key: 'd', mod: false, ctrl: false, meta: false, alt: false, shift: false };
+  return map;
+}
+
 function harness() {
   const dom = new Window();
   const group = dom.document.createElement('div');
@@ -15,7 +22,7 @@ function harness() {
   group.append(scope);
   dom.document.body.append(group);
   const items = () => chatActionMenuItems({ droneId: 'context-actions-test', chatName: 'fork-A' }, scope as unknown as HTMLElement,
-    { createChat() {}, cloneChat() {} }, cloneDefaultShortcutBindings());
+    { createChat() {}, cloneChat() {} }, bindings());
   return { dom, group, scope, marker, items };
 }
 

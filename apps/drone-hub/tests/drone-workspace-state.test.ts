@@ -101,7 +101,8 @@ describe('per-drone workspace state', () => {
 
     expect(workspace).toContain('workspaceLayoutStorageKey(droneId)');
     expect(workspace).toContain('writeStoredLayout(currentDrone.id, layout, sharedLayout)');
-    expect(selectedWorkspace).toContain("key={`${sharedWorkspaceLayout ? 'shared' : 'drone'}:${currentDrone.id}`}");
+    // One layout for every drone keeps a single dock mounted across drones; otherwise each drone has its own.
+    expect(selectedWorkspace).toContain("key={sharedWorkspaceLayout ? 'shared' : `drone:${currentDrone.id}`}");
     expect(workspaceTools).toContain('visibleToolTabsByDrone');
     expect(workspaceTools).toContain('[droneId]: tabs');
     expect(selectedWorkspace).toContain('onVisibleToolTabsChange={onVisibleToolTabsChange}');
@@ -579,8 +580,8 @@ describe('per-drone workspace state', () => {
   test('does not reconcile Dockview move removals as closed panels', () => {
     const workspace = readAppSource('app/DockableDroneWorkspace.tsx');
     const removalHandler = workspace.slice(
-      workspace.indexOf('const removeDisposable = event.api.onDidRemovePanel'),
-      workspace.indexOf('updateWorkspacePanelState();', workspace.indexOf('disposablesRef.current =')),
+      workspace.indexOf('const removeDisposable = api.onDidRemovePanel'),
+      workspace.indexOf('const disposables = [layoutDisposable'),
     );
 
     expect(removalHandler).toContain('const timer = window.setTimeout(() => {');

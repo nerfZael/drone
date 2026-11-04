@@ -25,7 +25,7 @@ export function detachChatMenuItem(droneId: string, chatName: string): SidebarCo
 
 /** Empty outside the desktop app, which is the only place a chat can get its own OS window. */
 export function openDesktopChatMenuItems(droneId: string, chatName: string): SidebarContextMenuItem[] {
-  return window.droneHubDesktop?.setChatWindowAlwaysOnTop ? [{
+  return typeof window !== 'undefined' && window.droneHubDesktop?.setChatWindowAlwaysOnTop ? [{
     id: 'open-desktop-chat',
     label: 'Open in desktop window',
     icon: <IconDetachedChat />,

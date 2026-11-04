@@ -37,6 +37,8 @@ function pollHarness(keepPreviousData: boolean) {
     (name: string) => {
       if (name === 'react') return React;
       if (name === './chat-load-telemetry') return {};
+      // usePoll does not reach the remote-hub helpers; other hooks in the file do.
+      if (name === './remote-hub') return { viewerUrlForServiceUrl: (url: string | null) => url };
       throw new Error(`Unexpected import: ${name}`);
     },
     exports,

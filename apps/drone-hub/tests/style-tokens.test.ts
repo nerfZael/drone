@@ -60,13 +60,16 @@ describe('style tokens', () => {
     // Tokens set from code: inline `style={{ '--x': … }}` keys and setProperty calls.
     for (const { text } of code) {
       for (const match of text.matchAll(/['"`](--[a-z0-9-]+)['"`]\s*[:,)]/gi)) defined.add(match[1]);
+      // CSS written from code (a <style> template) and Tailwind arbitrary properties: `--x: …`, `[--x:…]`.
+      for (const match of text.matchAll(/(?:^|[\s{;[])(--[a-z0-9-]+)\s*:(?!\/)/gim)) defined.add(match[1]);
     }
 
     const missing = new Map<string, string[]>();
     for (const { file, text } of code) {
       for (const match of text.matchAll(/var\((--[a-z0-9-]+)\)/gi)) {
         const token = match[1];
-        if (token.startsWith('--tw-') || defined.has(token)) continue;
+        // Tailwind's and Radix's own variables are set by those libraries at runtime.
+        if (token.startsWith('--tw-') || token.startsWith('--radix-') || defined.has(token)) continue;
         const list = missing.get(token) ?? [];
         if (list.length < 3) list.push(`${file}:${lineOf(text, match.index ?? 0)}`);
         missing.set(token, list);

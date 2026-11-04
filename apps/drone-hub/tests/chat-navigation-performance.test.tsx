@@ -126,11 +126,25 @@ test('cancelling one artifact consumer preserves another consumer and failures r
   expect((await loadAgentRunDiffFiles('retry-artifact')).entries).toEqual(entries);
 });
 
+// A whole open request, as the Hub sends it: the card shows its landing panel too.
+const sharedRequest = {
+  number: 42, stateVersion: 1, status: 'open', repositoryId: 'repo', repoRoot: '/repo',
+  droneId: null, droneName: '', chatId: null, chatName: '', source: null,
+  destination: { branch: 'main', location: { kind: 'origin' } }, destinationBranch: 'main',
+  revision: 1, title: 'Shared request', description: '', createdBy: { kind: 'user' }, mergedBy: null,
+  mergeCommitSha: null, lastError: null, createdAt: '2026-11-04T00:00:00.000Z', updatedAt: '2026-11-04T00:00:00.000Z',
+  mergedAt: null, closedAt: null, stale: false, conflicted: false, destinationExists: true, destinationSha: null,
+  destinationAsOf: null, conflictFiles: [], baseSha: null, snapshotSha: null, sourceHeadSha: null, githubMirror: null,
+  lineStats: null, landingOptions: [], landings: [], openThreadCount: 0, commentCount: 0, commentsUpdatedAt: null,
+  stackedOn: null, stackedBelow: [], stackedOnClosed: null, sourceAhead: false, sourceNewCommits: [],
+  sourceTipAsOf: null, sourceTipFresh: false, followSource: { enabled: false, pausedReason: null }, landingNotes: [],
+};
+
 test('repeated change-request mentions share one read and show cache updates together', async () => {
   let reads = 0;
   globalThis.fetch = (async () => {
     reads += 1;
-    return Response.json({ ok: true, request: { number: 42, title: 'Shared request', status: 'open', conflicted: false } });
+    return Response.json({ ok: true, request: sharedRequest });
   }) as typeof fetch;
   const content = <>{Array.from({ length: 5 }, (_, index) => <LinkedChangeRequestCards key={index} droneId="d1" text="See CR #42." />)}</>;
   await render(content);
@@ -138,7 +152,7 @@ test('repeated change-request mentions share one read and show cache updates tog
   expect(reads).toBe(1);
   expect(host.querySelectorAll('details')).toHaveLength(5);
   expect(host.textContent?.match(/Shared request/g)).toHaveLength(5);
-  droneHubQueryClient.setQueryData(['linked-change-request', 'd1', 42], { number: 42, title: 'Updated request', status: 'closed' });
+  droneHubQueryClient.setQueryData(['linked-change-request', 'd1', 42], { ...sharedRequest, title: 'Updated request', status: 'closed' });
   await settle();
   expect(host.textContent?.match(/Updated request/g)).toHaveLength(5);
   await render(null);
