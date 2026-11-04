@@ -166,7 +166,9 @@ export const setChannelDirectMessages = (channelId: string, allow: boolean) =>
   post(`${path(channelId)}/direct-messages`, { allow });
 export const resumeDirectChannel = (channelId: string) => post(`${path(channelId)}/resume`, {});
 
-export type ChannelSettings = { directMessagesByDefault: boolean };
+export type ChannelSettings = { directMessagesByDefault: boolean; filesQuotaBytes: number };
+/** What files in channels take now, against their limit. */
+export type ChannelFileStorage = { usedBytes: number; quotaBytes: number };
 export const updateChannelSettings = async (patch: Partial<ChannelSettings>) =>
   (await post<{ settings: ChannelSettings }>('/api/channel-settings', patch)).settings;
 export function useChannelSettings(enabled = true) {
@@ -174,6 +176,12 @@ export function useChannelSettings(enabled = true) {
     queryKey: ['channels', 'settings'],
     queryFn: async ({ signal }) => (await requestJson<{ settings: ChannelSettings }>('/api/channel-settings', { signal })).settings,
     enabled,
+  });
+}
+export function useChannelFileStorage() {
+  return useQuery({
+    queryKey: ['channels', 'file-storage'],
+    queryFn: async ({ signal }) => (await requestJson<{ files: ChannelFileStorage }>('/api/channel-settings', { signal })).files,
   });
 }
 

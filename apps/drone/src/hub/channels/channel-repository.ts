@@ -111,9 +111,13 @@ export const CHANNEL_MIGRATIONS: readonly HubDatabaseMigration[] = [
 export type ChannelSettings = {
   /** New rooms let their members message each other directly. */
   directMessagesByDefault: boolean;
+  /** What files sent and linked in all channels may take together, in bytes. */
+  filesQuotaBytes: number;
 };
 
-const DEFAULT_CHANNEL_SETTINGS: ChannelSettings = { directMessagesByDefault: true };
+export const DEFAULT_CHANNEL_FILES_QUOTA_BYTES = 5 * 1024 ** 3;
+
+const DEFAULT_CHANNEL_SETTINGS: ChannelSettings = { directMessagesByDefault: true, filesQuotaBytes: DEFAULT_CHANNEL_FILES_QUOTA_BYTES };
 
 type ChannelRow = {
   id: string;
@@ -479,6 +483,7 @@ export class ChannelRepository {
         try {
           const value = JSON.parse(row.value_json);
           if (row.key === 'directMessagesByDefault' && typeof value === 'boolean') settings.directMessagesByDefault = value;
+          if (row.key === 'filesQuotaBytes' && Number.isSafeInteger(value) && value > 0) settings.filesQuotaBytes = value;
         } catch {
           // A broken value keeps the default.
         }

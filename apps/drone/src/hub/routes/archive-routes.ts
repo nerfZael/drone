@@ -33,6 +33,20 @@ export function registerArchiveRoutes(
     json(200, { ...overview(), freed });
   });
 
+  // Deleted channels: what was said and sent there. Their files can be purged; their messages stay.
+  router.get('/api/archive/channels', ({ json }) => {
+    json(200, { ok: true, channels: deps.archive().listChannels() });
+  });
+  router.get('/api/archive/channels/:id', ({ params, fail, json }) => {
+    const channel = deps.archive().readChannel(String(params.id ?? ''));
+    if (!channel) return fail(404, 'no archived channel with that id');
+    json(200, { ok: true, channel });
+  });
+  router.post('/api/archive/channels/purge-files', async ({ json }) => {
+    const freed = await deps.archive().purgeChannelFiles();
+    json(200, { ...overview(), freed });
+  });
+
   router.post('/api/archive/backfill', ({ json }) => {
     void deps.backfill.start().catch((error) => console.warn('[archive] backfill failed', error));
     json(202, overview());

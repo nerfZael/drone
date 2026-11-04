@@ -82,6 +82,8 @@ export type ChannelMessageAttachment = {
   dir: string;
   /** Decided from its bytes when stored: readable UTF-8 is text whatever its type says (Markdown, JSON, code). */
   kind?: 'image' | 'text' | 'file';
+  /** Its content's sha256: kept once per channel under `blobs/` (files from before keep `dir`/`fileName`). */
+  blob?: string;
 };
 
 /**

@@ -37,7 +37,11 @@ import { ReplyAlreadySettledError, type ChannelRepository, type ChannelSettings 
 import {
   attachmentFromBytes,
   channelAttachmentKind,
+  channelAttachmentsRoot,
+  channelAttachmentsUsage,
   describeFileBytes,
+  forgetChannelAttachmentBytes,
+  takeChannelAttachmentsFolder,
   discardChannelAttachments,
   readChannelAttachment,
   removeChannelAttachments,
@@ -217,6 +221,19 @@ export type ChannelServiceDependencies = {
   readLinkedFile?: (reader: LinkedFileReader, link: string, maxBytes: number) => Promise<WorkspaceFileRead>;
   /** The workspaces (ids) a chat may read now: those whose links open for it. */
   readableWorkspaces?: (chat: { droneId: string; chatName: string }) => Promise<ReadonlySet<string>>;
+  /** Keeps a deleted channel (its messages, members and files folder) in the archive. Without it, they are erased. */
+  archiveChannel?: (
+    input: {
+      channelId: string;
+      kind: string;
+      name: string;
+      createdAt: string | null;
+      deletedAt: string;
+      members: unknown[];
+      messages: unknown[];
+    },
+    folder: string | null,
+  ) => Promise<void>;
   /** Saves bytes into one of a chat's writable workspaces (a message's file it keeps). */
   writeChatFile?: (
     chat: { droneId: string; chatName: string },
@@ -323,11 +340,21 @@ export class ChannelService {
     return this.repository.readSettings();
   }
 
-  async updateSettings(actor: ChannelActor, input: { directMessagesByDefault?: unknown }): Promise<ChannelSettings> {
+  /** What channel files take now against their limit, for Settings. */
+  async fileStorage(): Promise<{ usedBytes: number; quotaBytes: number }> {
+    return { usedBytes: await channelAttachmentsUsage(this.deps.attachmentsRoot), quotaBytes: this.repository.readSettings().filesQuotaBytes };
+  }
+
+  async updateSettings(actor: ChannelActor, input: { directMessagesByDefault?: unknown; filesQuotaBytes?: unknown }): Promise<ChannelSettings> {
     this.requireUser(actor, 'change channel settings');
     const patch: Partial<ChannelSettings> = {};
     if (input.directMessagesByDefault !== undefined) {
       patch.directMessagesByDefault = requireBoolean(input.directMessagesByDefault, 'directMessagesByDefault');
+    }
+    if (input.filesQuotaBytes !== undefined) {
+      const bytes = Number(input.filesQuotaBytes);
+      if (!Number.isSafeInteger(bytes) || bytes < 1024 ** 2) throw new ChannelError(400, 'the channel file limit must be at least 1 MB');
+      patch.filesQuotaBytes = bytes;
     }
     const settings = await this.repository.updateSettings(patch);
     hubChangeEvents.emitChannelsChange(null);
@@ -379,11 +406,58 @@ export class ChannelService {
     const blocker = await this.topicHooks?.deleteBlocker(channel.id);
     if (blocker) throw new ChannelError(409, blocker);
     await this.deps.subscriptions?.cancelChannelSubscriptions(channel.id);
+    // Read before it goes, for the archive.
+    const messages = this.deps.archiveChannel ? this.allMessages(channel.id) : [];
+    const members = this.deps.archiveChannel ? this.repository.listMembers(channel.id) : [];
+    const name = channel.kind === 'direct' ? this.directName(channel) : channel.name;
     await this.repository.deleteChannel(channel.id);
-    await removeChannelAttachments(channel.id, this.deps.attachmentsRoot);
+    await this.archiveDeletedChannel(channel, name, members, messages);
     await this.topicHooks?.channelDeleted(channel.id).catch((error) =>
       this.deps.log?.('warn', 'a deleted channel is still listed in its Topic', { channelId: channel.id, error: String(error) }));
     hubChangeEvents.emitChannelsChange(null);
+  }
+
+  private allMessages(channelId: string): ChannelMessageRecord[] {
+    const out: ChannelMessageRecord[] = [];
+    let afterSeq = 0;
+    for (;;) {
+      const page = this.repository.listMessages(channelId, { afterSeq, limit: 500 });
+      out.push(...page.messages);
+      if (!page.hasMore || !page.messages.length) return out;
+      afterSeq = page.messages[page.messages.length - 1]!.seq;
+    }
+  }
+
+  /** A deleted channel's messages and files go to the archive; its files are erased only when that fails. */
+  private async archiveDeletedChannel(
+    channel: Channel,
+    name: string,
+    members: ChannelMemberRecord[],
+    messages: ChannelMessageRecord[],
+  ): Promise<void> {
+    const archive = this.deps.archiveChannel;
+    if (archive) {
+      try {
+        const folder = await takeChannelAttachmentsFolder(channel.id, this.deps.attachmentsRoot);
+        await archive(
+          {
+            channelId: channel.id,
+            kind: channel.kind,
+            name,
+            createdAt: channel.createdAt,
+            deletedAt: new Date().toISOString(),
+            members,
+            messages,
+          },
+          folder?.folder ?? null,
+        );
+        if (folder) forgetChannelAttachmentBytes(this.deps.attachmentsRoot ?? channelAttachmentsRoot(), folder.bytes);
+        return;
+      } catch (error) {
+        this.deps.log?.('warn', 'a deleted channel could not be archived; its files are erased', { channelId: channel.id, error: String(error) });
+      }
+    }
+    await removeChannelAttachments(channel.id, this.deps.attachmentsRoot);
   }
 
   async markUserRead(channelId: string, seq: number): Promise<void> {
@@ -881,7 +955,10 @@ export class ChannelService {
       try {
         // An agent names files in its workspaces; the Hub reads them with its access. The user's arrive as bytes.
         const raw = author.kind === 'chat' ? await this.agentAttachments(author, input.attachments as unknown[]) : input.attachments;
-        attachments = await storeChannelAttachments(channel.id, raw, this.deps.attachmentsRoot, { allowUploads: author.kind === 'user' });
+        attachments = await storeChannelAttachments(channel.id, raw, this.deps.attachmentsRoot, {
+          allowUploads: author.kind === 'user',
+          quotaBytes: this.repository.readSettings().filesQuotaBytes,
+        });
       } catch (error) {
         throw new ChannelError(400, error instanceof Error ? error.message : String(error));
       }
@@ -974,7 +1051,9 @@ export class ChannelService {
       (link, maxBytes) => readLinked(reader, link, maxBytes),
       async (name, bytes) => {
         try {
-          return (await storeChannelAttachments(channelId, [attachmentFromBytes(name, bytes)], this.deps.attachmentsRoot))[0] ?? null;
+          return (await storeChannelAttachments(channelId, [attachmentFromBytes(name, bytes)], this.deps.attachmentsRoot, {
+            quotaBytes: this.repository.readSettings().filesQuotaBytes,
+          }))[0] ?? null;
         } catch {
           // Kept as a link only: a copy that cannot be kept does not stop the message.
           return null;

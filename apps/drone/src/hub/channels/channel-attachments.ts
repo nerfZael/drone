@@ -21,72 +21,145 @@ function channelDir(root: string, channelId: string): string {
   return path.join(root, channelId);
 }
 
+const BLOB = /^[0-9a-f]{64}$/;
+
+/** Where a channel's files are kept, one copy per distinct content: the same file sent or linked again costs nothing. */
+function blobPath(root: string, channelId: string, blob: string): string {
+  if (!BLOB.test(blob)) throw new Error('invalid file id');
+  return path.join(channelDir(root, channelId), 'blobs', blob);
+}
+
+/** How much the channels' files take, kept as they are added and removed (read from disk once). */
+const usageByRoot = new Map<string, Promise<number>>();
+
+async function folderBytes(folder: string): Promise<number> {
+  let total = 0;
+  let entries: import('node:fs').Dirent[];
+  try {
+    entries = await fs.readdir(folder, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const entry of entries) {
+    const full = path.join(folder, entry.name);
+    if (entry.isDirectory()) total += await folderBytes(full);
+    else if (entry.isFile()) total += (await fs.stat(full).catch(() => null))?.size ?? 0;
+  }
+  return total;
+}
+
+export function channelAttachmentsUsage(root = channelAttachmentsRoot()): Promise<number> {
+  let usage = usageByRoot.get(root);
+  if (!usage) {
+    usage = folderBytes(root);
+    usageByRoot.set(root, usage);
+  }
+  return usage;
+}
+
+function adjustUsage(root: string, delta: number): void {
+  const usage = usageByRoot.get(root);
+  if (usage) usageByRoot.set(root, usage.then((bytes) => Math.max(0, bytes + delta)));
+}
+
+async function exists(file: string): Promise<boolean> {
+  try {
+    await fs.access(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Validates the attachments as chat attachments are (types, count and sizes) and writes them. The user's files come
- * inline, or uploaded ahead of the message (`uploadId`, with the uploaded-file limits); an agent's always inline.
+ * Validates the attachments as chat attachments are (types, count and sizes) and keeps each in the channel's store
+ * by its content. The user's files come inline, or uploaded ahead of the message (`uploadId`, with the uploaded-file
+ * limits); an agent's always inline. `quotaBytes`: what all channels' files may take together; past it, refused.
  */
 export async function storeChannelAttachments(
   channelId: string,
   raw: unknown,
   root = channelAttachmentsRoot(),
-  opts: { allowUploads?: boolean } = {},
+  opts: { allowUploads?: boolean; quotaBytes?: number | null } = {},
 ): Promise<ChannelMessageAttachment[]> {
   const attachments = normalizeChatImageAttachments(raw, { allowUploads: opts.allowUploads === true });
   if (!attachments.length) return [];
-  const dir = crypto.randomUUID();
-  const folder = path.join(channelDir(root, channelId), dir);
-  await fs.mkdir(folder, { recursive: true });
+  const blobs = path.join(channelDir(root, channelId), 'blobs');
+  await fs.mkdir(blobs, { recursive: true });
   const stored: ChannelMessageAttachment[] = [];
-  try {
-    for (const attachment of attachments) {
-      const target = path.join(folder, attachment.fileName);
-      let size: number;
-      let head: Buffer;
-      if (attachment.sourcePath) {
-        // Uploaded ahead: copied whole, its kind told from its start.
-        await fs.copyFile(attachment.sourcePath, target);
-        await fs.chmod(target, 0o600);
-        size = (await fs.stat(target)).size;
-        const handle = await fs.open(target, 'r');
-        try {
-          const buffer = Buffer.alloc(Math.min(8192, size));
-          await handle.read(buffer, 0, buffer.length, 0);
-          head = buffer;
-        } finally {
-          await handle.close();
-        }
-      } else {
-        const bytes = Buffer.from(attachment.dataBase64 ?? '', 'base64');
-        await fs.writeFile(target, bytes, { mode: 0o600 });
-        size = bytes.length;
-        head = bytes;
-      }
-      stored.push({
-        name: attachment.name,
-        mime: attachment.mime,
-        size,
-        fileName: attachment.fileName,
-        dir,
-        kind: sniffKind(attachment.mime, head),
-      });
+  for (const attachment of attachments) {
+    let bytes: Buffer;
+    if (attachment.sourcePath) {
+      // Uploaded ahead: read once to name it by its content.
+      bytes = await fs.readFile(attachment.sourcePath);
+    } else {
+      bytes = Buffer.from(attachment.dataBase64 ?? '', 'base64');
     }
-  } catch (error) {
-    await fs.rm(folder, { recursive: true, force: true }).catch(() => undefined);
-    throw error;
+    const blob = crypto.createHash('sha256').update(bytes).digest('hex');
+    const target = blobPath(root, channelId, blob);
+    if (!(await exists(target))) {
+      if (opts.quotaBytes != null) {
+        const used = await channelAttachmentsUsage(root);
+        if (used + bytes.length > opts.quotaBytes) {
+          throw new Error(
+            `Channel file storage is full (${formatSize(used)} of ${formatSize(opts.quotaBytes)}). ` +
+              'Delete channels you no longer need, purge archived channel files in Settings → Archive, or raise the limit there.',
+          );
+        }
+      }
+      // Written aside and moved in, so a reader never sees half a file.
+      const partial = `${target}.${process.pid}.${crypto.randomUUID()}.partial`;
+      await fs.writeFile(partial, bytes, { mode: 0o600 });
+      await fs.rename(partial, target);
+      adjustUsage(root, bytes.length);
+    }
+    stored.push({
+      name: attachment.name,
+      mime: attachment.mime,
+      size: bytes.length,
+      fileName: attachment.fileName,
+      dir: 'blobs',
+      blob,
+      kind: sniffKind(attachment.mime, bytes),
+    });
   }
   return stored;
 }
 
-/** Takes back files written for a message that was then refused. */
+function formatSize(bytes: number): string {
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  return `${Math.ceil(bytes / 1024)} KB`;
+}
+
+/**
+ * Takes back files written for a message that was then refused. Kept by content, a file may be another message's
+ * too: those stay, and the rest go with the channel.
+ */
 export async function discardChannelAttachments(channelId: string, attachments: readonly ChannelMessageAttachment[], root = channelAttachmentsRoot()) {
-  for (const dir of new Set(attachments.map((attachment) => attachment.dir))) {
-    if (!SAFE_SEGMENT.test(dir)) continue;
+  for (const dir of new Set(attachments.filter((attachment) => !attachment.blob).map((attachment) => attachment.dir))) {
+    if (!SAFE_SEGMENT.test(dir) || dir === 'blobs') continue;
     await fs.rm(path.join(channelDir(root, channelId), dir), { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
+/** A channel's files, gone with it (or moved to the archive by the caller first). */
 export async function removeChannelAttachments(channelId: string, root = channelAttachmentsRoot()): Promise<void> {
-  await fs.rm(channelDir(root, channelId), { recursive: true, force: true }).catch(() => undefined);
+  const folder = channelDir(root, channelId);
+  const bytes = await folderBytes(folder);
+  await fs.rm(folder, { recursive: true, force: true }).catch(() => undefined);
+  adjustUsage(root, -bytes);
+}
+
+/** A channel's files folder, for the archive to take; its bytes leave the channels' total. */
+export async function takeChannelAttachmentsFolder(channelId: string, root = channelAttachmentsRoot()): Promise<{ folder: string; bytes: number } | null> {
+  const folder = channelDir(root, channelId);
+  if (!(await exists(folder))) return null;
+  return { folder, bytes: await folderBytes(folder) };
+}
+
+export function forgetChannelAttachmentBytes(root: string, bytes: number): void {
+  adjustUsage(root, -bytes);
 }
 
 /** The stored bytes of one attachment of a message, found by its file name. */
@@ -97,10 +170,18 @@ export async function readChannelAttachment(
   root = channelAttachmentsRoot(),
 ): Promise<{ attachment: ChannelMessageAttachment; bytes: Buffer } | null> {
   const attachment = attachments.find((item) => item.fileName === fileName || item.name === fileName);
-  if (!attachment || !SAFE_SEGMENT.test(attachment.dir) || attachment.fileName !== path.basename(attachment.fileName)) return null;
+  if (!attachment) return null;
+  let file: string;
+  if (attachment.blob) {
+    if (!BLOB.test(attachment.blob)) return null;
+    file = blobPath(root, channelId, attachment.blob);
+  } else {
+    // Kept per message before files were kept by content.
+    if (!SAFE_SEGMENT.test(attachment.dir) || attachment.fileName !== path.basename(attachment.fileName)) return null;
+    file = path.join(channelDir(root, channelId), attachment.dir, attachment.fileName);
+  }
   try {
-    const bytes = await fs.readFile(path.join(channelDir(root, channelId), attachment.dir, attachment.fileName));
-    return { attachment, bytes };
+    return { attachment, bytes: await fs.readFile(file) };
   } catch {
     return null;
   }

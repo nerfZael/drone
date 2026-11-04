@@ -6419,6 +6419,10 @@ async function startDroneHubApiServerWithLifecycle(
               : userWorkspaceFiles.readLinked(link, maxBytes),
           readableWorkspaces: (chat) => agentChatWorkspaces.readableWorkspaces(chat),
           writeChatFile: (chat, file, bytes, overwrite) => agentChatWorkspaces.writeWorkspaceFile(chat, file, bytes, overwrite),
+          // A deleted channel's messages and files go to the archive, as deleted chats do.
+          archiveChannel: async (input, folder) => {
+            await getArchiveStore().archiveChannel(input, folder);
+          },
           grantWorkspaceRead: async (chat, workspaceId) => {
             await agentChatWorkspaces.reconcileAccess(chat, workspaceId, (current) => ({
               read: true,

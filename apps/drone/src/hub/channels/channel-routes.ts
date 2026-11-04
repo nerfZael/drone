@@ -37,9 +37,10 @@ export function registerChannelRoutes(
           directMessageContacts: service!.directMessageContactsForChat(actor.chatId),
         }
       : { channels: service!.listChannels() }));
-  router.get('/api/channel-settings', handle(() => ({ settings: service!.readSettings() })));
+  router.get('/api/channel-settings', handle(async () => ({ settings: service!.readSettings(), files: await service!.fileStorage() })));
   router.post('/api/channel-settings', handle(async ({ actor, body }) => ({
-    settings: await service!.updateSettings(actor, { directMessagesByDefault: body?.directMessagesByDefault }),
+    settings: await service!.updateSettings(actor, { directMessagesByDefault: body?.directMessagesByDefault, filesQuotaBytes: body?.filesQuotaBytes }),
+    files: await service!.fileStorage(),
   })));
   router.post('/api/channel-direct-messages', handle(async ({ actor, body }) => {
     if (actor.kind !== 'chat') throw new ChannelError(400, 'direct messages are between agent chats; the user writes in the conversation');

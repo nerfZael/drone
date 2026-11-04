@@ -15,6 +15,7 @@ import { ChannelService, type ChannelMentionNotification } from '../../src/hub/c
 import { registerChannelRoutes } from '../../src/hub/channels/channel-routes';
 import { channelMemberHandles, parseChannelMentions } from '../../src/hub/channels/channel-model';
 import { parseWorkspaceLink } from '@drone/assistant-chat';
+import { ArchiveStore } from '../../src/hub/archive/archive-store';
 import { createResourceSubscriptionDeliveryAuthorizer } from '../../src/hub/subscriptions/create-resource-subscription-delivery-authorizer';
 import { ResourceSubscriptionRepository } from '../../src/hub/subscriptions/resource-subscription-repository';
 import { ResourceSubscriptionService } from '../../src/hub/subscriptions/resource-subscription-service';
@@ -71,6 +72,7 @@ async function withChannelsHarness(run: (h: any) => Promise<void>) {
   const [alpha, beta, gamma, delta] = chats as [typeof chats[0], typeof chats[0], typeof chats[0], typeof chats[0]];
   const clients: Array<Awaited<ReturnType<typeof createInProcessDroneHubMcpClient>>> = [];
   let service: ResourceSubscriptionService | undefined;
+  const archiveRef: { current: ArchiveStore | null } = { current: null };
   const changes: Array<{ channelId: string | null; scope: string }> = [];
   const offChanges = hubChangeEvents.onChannelsChange((change) => changes.push(change));
   try {
@@ -116,6 +118,8 @@ async function withChannelsHarness(run: (h: any) => Promise<void>) {
     // Workspaces on this device: their files, and which chats may read each (the user reads them all).
     const workspaces = new Map<string, { name: string; files: Map<string, Buffer>; readers: Set<string> }>();
     const chatStatus: { current: { idle: boolean; latest: any } } = { current: { idle: false, latest: null } };
+    const archive = new ArchiveStore(path.join(directory, 'archive'));
+    archiveRef.current = archive;
     const channels = new ChannelService({
       repository: channelRepository,
       subscriptions: service,
@@ -156,6 +160,9 @@ async function withChannelsHarness(run: (h: any) => Promise<void>) {
         if (files.has(file.path) && !overwrite) throw new Error(`${file.path} already exists.`);
         files.set(file.path, bytes);
         return { workspaceId: 'drone:own', workspaceName: 'own', path: file.path, link: `workspace://drone:own/${file.path}` };
+      },
+      archiveChannel: async (input, folder) => {
+        await archive.archiveChannel(input, folder);
       },
       grantWorkspaceRead: async (chat, workspaceId) => {
         workspaces.get(workspaceId)!.readers.add(chat.droneId);
@@ -202,11 +209,12 @@ async function withChannelsHarness(run: (h: any) => Promise<void>) {
       await service!.tick();
     };
 
-    await run({ alpha, beta, gamma, delta, repository, channelRepository, service, notifications, ui, call, callRaw, pending, deliver, changes, settings, clients, channels, chatStatus, database, chatFiles, workspaces });
+    await run({ alpha, beta, gamma, delta, repository, channelRepository, service, notifications, ui, call, callRaw, pending, deliver, changes, settings, clients, channels, chatStatus, database, chatFiles, workspaces, archive });
   } finally {
     offChanges();
     for (const client of clients) await client.close();
     await service?.stop();
+    archiveRef.current?.close();
     globalThis.fetch = previous.fetch;
     await closeHubDatabase();
     for (const [name, value] of [
@@ -570,8 +578,8 @@ test('the user and an agent message each other directly, and replies left in the
   });
 });
 
-test('files sent with channel messages reach member agents, who read them back; the channel takes them when deleted', async () => {
-  await withChannelsHarness(async ({ alpha, delta, ui, call, callRaw, pending, deliver, clients }) => {
+test('files sent with channel messages reach member agents, who read them back; the archive takes them when deleted', async () => {
+  await withChannelsHarness(async ({ alpha, delta, ui, call, callRaw, pending, deliver, clients, archive }) => {
     const tools = (await clients[0]!.listTools()).tools;
     assert.equal(tools.find((tool: any) => tool.name === 'read_message_file')?.annotations?.readOnlyHint, true);
 
@@ -664,11 +672,45 @@ test('files sent with channel messages reach member agents, who read them back; 
     assert.equal((await callRaw(3, 'read_message_file', { channel: channelId, messageId: message.id, file: 'notes.txt' })).isError, true);
     void delta;
 
-    // Deleting the channel deletes its files.
+    // Files are kept once per content: the same file sent again takes no more room.
     const folder = droneRootPath('channel-attachments', channelId);
+    const blobs = () => fs.readdirSync(path.join(folder, 'blobs')).filter((name) => !name.endsWith('.partial')).length;
+    const before = blobs();
+    const again = await ui('POST', `/api/channels/${channelId}/messages`, {
+      text: 'the notes again',
+      attachments: [{ name: 'notes-copy.txt', mime: 'text/plain', size: Buffer.byteLength(notes), dataBase64: Buffer.from(notes).toString('base64') }],
+    });
+    assert.equal(again.status, 200);
+    assert.equal(blobs(), before);
+    assert.match((await callRaw(0, 'read_message_file', { channel: channelId, messageId: again.json.message.id, file: 'notes-copy.txt' }) as any).content[0].text, /Clip order/);
+
+    // Past the limit on channel files, new files are refused; ones already kept still go.
+    const settings = await ui('GET', '/api/channel-settings');
+    assert.ok(settings.json.files.usedBytes > 0);
+    await ui('POST', '/api/channel-settings', { filesQuotaBytes: settings.json.files.usedBytes + 1024 * 1024 - 10 });
+    const big = Buffer.alloc(20, 7).toString('base64');
+    const full = await ui('POST', `/api/channels/${channelId}/messages`, {
+      text: 'too much',
+      attachments: [{ name: 'big.bin', mime: 'application/octet-stream', size: 1024 * 1024, dataBase64: Buffer.alloc(1024 * 1024, 1).toString('base64') }],
+    });
+    assert.equal(full.status, 400);
+    assert.match(full.json.error, /Channel file storage is full/);
+    assert.equal((await ui('POST', `/api/channels/${channelId}/messages`, { text: 'small', attachments: [{ name: 'tiny.bin', mime: 'application/octet-stream', size: 20, dataBase64: big }] })).status, 200);
+    await ui('POST', '/api/channel-settings', { filesQuotaBytes: 5 * 1024 ** 3 });
+
+    // Deleting the channel moves its messages and files into the archive.
     assert.ok(fs.existsSync(folder), `missing ${folder}`);
+    const sentCount = (await ui('GET', `/api/channels/${channelId}/messages`)).json.messages.length;
     await ui('DELETE', `/api/channels/${channelId}`);
     assert.equal(fs.existsSync(folder), false);
+    const archived = archive.readChannel(channelId)!;
+    assert.equal(archived.name, 'design');
+    assert.equal(archived.messageCount, sentCount);
+    assert.ok(archived.files >= before);
+    assert.ok(fs.existsSync(path.join(archive.channelFilesDirectory, channelId, 'blobs')));
+    assert.equal((await archive.purgeChannelFiles()).count, 1);
+    assert.equal(archive.readChannel(channelId)!.files, 0);
+    assert.equal(fs.existsSync(path.join(archive.channelFilesDirectory, channelId)), false);
   });
 });
 

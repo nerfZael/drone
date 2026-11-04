@@ -11,6 +11,7 @@ type ArchiveOverview = {
   storage: {
     transcripts: { chats: number; drones: number; turns: number; originalBytes: number; storedBytes: number; fileBytes: number };
     homes: { count: number; bytes: number; files: number };
+    channels?: { count: number; messages: number; fileBytes: number; files: number };
   };
   backfill: {
     state: 'idle' | 'running' | 'done' | 'failed';
@@ -116,6 +117,25 @@ export function ArchiveSettingsTab() {
     }
   };
 
+  const purgeChannelFiles = async () => {
+    const channels = overview?.storage.channels;
+    if (!channels?.files) return;
+    const confirmed = await confirmDeleteDialog(
+      `Delete the files of ${channels.count} deleted channel${channels.count === 1 ? '' : 's'}?`,
+      `Frees ${formatBytes(channels.fileBytes)}. Their messages stay in the archive; only the files sent and linked there are deleted. This cannot be undone.`,
+    );
+    if (!confirmed) return;
+    setPurging(true);
+    setError('');
+    try {
+      setOverview(await requestJson<ArchiveOverview>('/api/archive/channels/purge-files', { method: 'POST' }));
+    } catch (cause) {
+      setError(errorText(cause));
+    } finally {
+      setPurging(false);
+    }
+  };
+
   const startBackfill = async () => {
     setError('');
     try {
@@ -127,6 +147,7 @@ export function ArchiveSettingsTab() {
 
   const transcripts = overview?.storage.transcripts;
   const homes = overview?.storage.homes;
+  const channels = overview?.storage.channels;
   const backfill = overview?.backfill;
 
   return (
@@ -163,6 +184,21 @@ export function ArchiveSettingsTab() {
             <div>
               <UiButton size="small" variant="danger" onClick={() => void purgeHomes()} disabled={!homes?.count || purging} loading={purging}>
                 Delete archived homes
+              </UiButton>
+            </div>
+          </div>
+          <div className="flex flex-col gap-2 rounded-[var(--radius-medium)] border border-[var(--border-subtle)] p-3" data-archive-storage="channels">
+            <div className="dh-type-control text-[var(--fg-secondary)]">Deleted channels</div>
+            <div className="text-2xl tabular-nums text-[var(--fg-strong)]">{channels ? formatBytes(channels.fileBytes) : '…'}</div>
+            <div className="text-sm text-[var(--muted)]">
+              {channels
+                ? `${channels.count} channel${channels.count === 1 ? '' : 's'} · ${channels.messages} message${channels.messages === 1 ? '' : 's'} · ${channels.files} file${channels.files === 1 ? '' : 's'}`
+                : 'Loading…'}
+            </div>
+            <div className="text-sm text-[var(--muted)]">Messages are kept forever; the files sent and linked there until you delete them.</div>
+            <div>
+              <UiButton size="small" variant="danger" onClick={() => void purgeChannelFiles()} disabled={!channels?.files || purging} loading={purging}>
+                Delete their files
               </UiButton>
             </div>
           </div>
