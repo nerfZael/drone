@@ -37,11 +37,26 @@ describe('workspace links in Markdown', () => {
     expect(render('[x](javascript:alert(1))')).not.toContain('javascript:');
   });
 
-  test('where files do not open, a workspace link is not followed as a web link', () => {
-    expect(render('[the loop](workspace://Guides/gauntlet-loop.md)', false)).not.toContain('workspace://');
+  test('every Markdown view opens workspace links as files, never as web links; plain paths open only where a view resolves them', () => {
+    const bare = render('[the loop](workspace://Guides/gauntlet-loop.md) and `src/app.ts`', false);
+    expect(bare).toContain('href="workspace://Guides/gauntlet-loop.md"');
+    expect(bare).toContain('aria-label="Open file Guides/gauntlet-loop.md"');
+    expect(bare).not.toContain('target="_blank"');
+    expect(bare).not.toContain('aria-label="Open file src/app.ts"');
     // The editor's preview opens links itself.
     const preview = renderToStaticMarkup(React.createElement(MarkdownMessage, { text: '[the loop](workspace://Guides/a.md)', onOpenLink: () => true }));
     expect(preview).toContain('href="workspace://Guides/a.md"');
+  });
+});
+
+describe('change request references', () => {
+  test('CR #42 and CR-42 link to the request, not inside code or other links', () => {
+    const html = render('See CR #42, CR-7 and `CR #9`, [CR #3](https://x.test) and ACR-5.');
+    expect(html).toContain('href="change-request://42"');
+    expect(html).toContain('href="change-request://7"');
+    expect(html).not.toContain('change-request://9');
+    expect(html).not.toContain('change-request://3');
+    expect(html).not.toContain('change-request://5');
   });
 });
 

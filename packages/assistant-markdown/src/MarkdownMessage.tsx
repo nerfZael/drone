@@ -560,7 +560,7 @@ function parseWorkspaceLinkReference(raw: string): MarkdownFileReference | null 
  * every other URL goes through react-markdown's safety check.
  */
 function markdownUrlTransform(url: string): string {
-  return /^(?:workspace|issue):\/\//i.test(url) ? url : defaultUrlTransform(url);
+  return /^(?:workspace|issue|change-request):\/\//i.test(url) ? url : defaultUrlTransform(url);
 }
 
 export type MarkdownTextMentionLink = {
