@@ -10,6 +10,7 @@ import { formatBytes } from '../app/selected-drone-workspace-utils';
 import { formatClockTime, formatLongDay } from '../app/date-format';
 import { authorDisplay, avatarInitial, avatarTone, groupChannelMessages, plainPreview, sharedDroneName, type AvatarTone } from './channel-presentation';
 import { IconArrowDown, IconCheckSmall, IconHash, IconReply } from './channel-icons';
+import { IconTrash } from '../icons';
 
 const TONE_COLOR: Record<AvatarTone | 'self', string> = {
   accent: 'var(--accent)',
@@ -246,6 +247,8 @@ type Props = {
   /** Messages after this were not read when the channel was opened. */
   firstUnreadSeq: number | null;
   onReply: (message: ChannelMessage) => void;
+  /** Deletes a message (asking first); with it, messages offer Delete. */
+  onDelete?: (message: ChannelMessage) => void;
   onOpenChat: (droneId: string, chatName: string) => void;
   /** Your direct messages with an author; with it, clicking an author's name offers its chat or messages. */
   onMessageChat?: (droneId: string, chatName: string, chatId: string) => void;
@@ -274,10 +277,29 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
   onLoadOlder,
   firstUnreadSeq,
   onReply,
+  onDelete,
   onOpenChat,
   onMessageChat,
   emptyState,
 }: Props) {
+  // A message's right-click menu, with the text selected in it and the link under the pointer, if any.
+  const [messageMenu, setMessageMenu] = React.useState<{
+    x: number;
+    y: number;
+    view: Window | undefined;
+    message: ChannelMessage;
+    selection: string;
+    link: string | null;
+  } | null>(null);
+  const openMessageMenu = (event: React.MouseEvent<HTMLElement>, message: ChannelMessage) => {
+    event.preventDefault();
+    const row = event.currentTarget;
+    const view = row.ownerDocument.defaultView ?? undefined;
+    const selected = view?.getSelection();
+    const selection = selected && !selected.isCollapsed && selected.anchorNode && row.contains(selected.anchorNode) ? selected.toString() : '';
+    const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
+    setMessageMenu({ x: event.clientX, y: event.clientY, view, message, selection, link: anchor?.getAttribute('href') ?? null });
+  };
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const atBottomRef = React.useRef(true);
   const previousHeightRef = React.useRef<{ first: string | undefined; last: string | undefined; height: number } | null>(null);
@@ -413,6 +435,7 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
               ) : null}
               <div
                 data-channel-message-id={message.id}
+                onContextMenu={(event) => openMessageMenu(event, message)}
                 data-mentions-user={message.mentionsUser ? 'true' : undefined}
                 // Spacing is padding, not margin, so highlighted messages in a row read as one band.
                 className={`dh-channel-message group relative px-5 transition-colors duration-300 ${showHeader ? 'pt-4' : ''} ${
@@ -480,6 +503,11 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
                     <IconReply className="h-3.5 w-3.5" />
                   </ActionButton>
                   <CopyButton text={message.text} />
+                  {onDelete ? (
+                    <ActionButton label="Delete message" onClick={() => onDelete(message)}>
+                      <IconTrash size={14} />
+                    </ActionButton>
+                  ) : null}
                 </div>
               </div>
             </React.Fragment>
@@ -487,6 +515,45 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
         })}
         {footer}
       </div>
+      {messageMenu ? (
+        <SidebarContextMenu
+          x={messageMenu.x}
+          y={messageMenu.y}
+          view={messageMenu.view}
+          label="Message"
+          onClose={() => setMessageMenu(null)}
+          items={[
+            { id: 'reply', label: 'Reply', onSelect: () => onReply(messageMenu.message) },
+            ...(messageMenu.selection
+              ? [{ id: 'copy-selection', label: 'Copy selection', onSelect: () => void copyText(messageMenu.selection) }]
+              : []),
+            { id: 'copy', label: 'Copy message', onSelect: () => void copyText(messageMenu.message.text) },
+            ...(messageMenu.link
+              ? [{ id: 'copy-link', label: 'Copy link', onSelect: () => void copyText(messageMenu.link!) }]
+              : []),
+            ...(messageMenu.message.author.kind === 'chat'
+              ? [{
+                  id: 'open-chat',
+                  label: 'Open its chat',
+                  separatorBefore: true,
+                  onSelect: () => {
+                    const author = messageMenu.message.author as Extract<ChannelAuthor, { kind: 'chat' }>;
+                    onOpenChat(author.droneId, author.chatName);
+                  },
+                }]
+              : []),
+            ...(onDelete
+              ? [{
+                  id: 'delete',
+                  label: 'Delete message',
+                  tone: 'danger' as const,
+                  separatorBefore: true,
+                  onSelect: () => onDelete(messageMenu.message),
+                }]
+              : []),
+          ]}
+        />
+      ) : null}
       {awaySeq !== null ? (
         <button
           type="button"

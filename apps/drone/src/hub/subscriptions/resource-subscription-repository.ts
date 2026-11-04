@@ -1040,6 +1040,27 @@ export class ResourceSubscriptionRepository {
     });
   }
 
+  /**
+   * A deleted channel message's events (`channel:<id>:…`) that are still waiting go nowhere: their deliveries fail as
+   * withdrawn. Ones already given to an agent stay as they were.
+   */
+  withdrawChannelMessageEventsInTransaction(connection: HubDatabaseConnection, messageId: string): number {
+    const id = String(messageId ?? '').trim();
+    if (!id) return 0;
+    const result = connection
+      .prepare(`
+        UPDATE subscription_deliveries
+        SET state = 'failed', batch_id = NULL, last_error = 'message deleted', updated_at = ?
+        WHERE state = 'pending' AND event_id IN (
+          SELECT id FROM resource_events
+          WHERE provider = 'drone-hub' AND resource_type = 'channel' AND provider_event_id LIKE ? ESCAPE '\\'
+        )
+      `)
+      .run(new Date().toISOString(), `channel:${id.replace(/[\\%_]/g, (character) => `\\${character}`)}:%`);
+    if (result.changes) queueMicrotask(() => hubChangeEvents.emitResourceDeliveryChange());
+    return result.changes;
+  }
+
   async appendEvent(event: ResourceEvent): Promise<boolean> {
     return await this.database.writeTransaction('append resource event', (connection) =>
       this.appendEventInTransaction(connection, event),

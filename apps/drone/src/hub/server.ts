@@ -6404,6 +6404,9 @@ async function startDroneHubApiServerWithLifecycle(
           readChatFile: (chat, file, maxBytes) => agentChatWorkspaces.readFile(chat, file, maxBytes),
           appendEventInTransaction: (connection, event) =>
             resourceSubscriptionRepository.appendEventInTransaction(connection, event),
+          withdrawMessageEventsInTransaction: (connection, messageId) => {
+            resourceSubscriptionRepository.withdrawChannelMessageEventsInTransaction(connection, messageId);
+          },
           resolveChats: (chatIds) => resourceSubscriptionRepository.resolveChatResources(chatIds),
           notifyUserMention: ({ channel, message, author }) =>
             hubChangeEvents.emitDesktopNotification({
