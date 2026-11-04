@@ -114,19 +114,46 @@ const usePageViewChoices = create<{
   }),
 }));
 
-function ViewTab({ selected, onClick, children }: { selected: boolean; onClick: () => void; children: React.ReactNode }) {
+/** The view picked for every thing of a kind: its page, or its own text. */
+export function usePageViewChoice(kind: PageViewKind): 'page' | 'other' {
+  return usePageViewChoices((state) => state.choices[kind]) ?? 'page';
+}
+
+export function choosePageView(kind: PageViewKind, choice: 'page' | 'other'): void {
+  usePageViewChoices.getState().choose(kind, choice);
+}
+
+export function openHomePageInEditor(home: ThingHome): void {
+  openWorkspaceLink(formatWorkspaceLink({ workspace: home.workspaceId, path: HOME_PAGE_FILE, line: null, column: null }));
+}
+
+/** A home's page, framed: its full height, scrolling with the view it is in. */
+export function HomePageFrame({ home, page }: { home: ThingHome; page: string }) {
+  return (
+    <div className="overflow-hidden rounded-[var(--radius-medium)] border border-[var(--border-subtle)]">
+      <IsolatedHtmlPreview source={page} fileName={HOME_PAGE_FILE} droneId={home.workspaceId} filePath={joinRoot(home.root, HOME_PAGE_FILE)} fitContent />
+    </div>
+  );
+}
+
+const HEADING = 'text-11 font-[var(--weight-semibold)] uppercase tracking-wide';
+
+/** A section heading that is also the switch: PAGE · DESCRIPTION, the picked one bright. */
+function HeadingTab({ selected, onClick, children }: { selected: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
       type="button"
       role="tab"
       aria-selected={selected}
       onClick={onClick}
-      className={`rounded-[var(--radius-small)] px-2 py-0.5 text-11 ${selected ? 'bg-[var(--surface-strong)] text-[var(--fg)]' : 'text-[var(--muted)] hover:text-[var(--fg-secondary)]'}`}
+      className={`${HEADING} ${selected ? 'text-[var(--fg)]' : 'text-[var(--muted-dim)] hover:text-[var(--muted)]'}`}
     >
       {children}
     </button>
   );
 }
+
+const linkButton = 'text-11 text-[var(--accent)] hover:underline';
 
 /**
  * A thing's page beside its own text: when its home has an `index.html` at the root, that page (rendered like the
@@ -139,11 +166,15 @@ export function HomePageSwitch(props: Omit<React.ComponentProps<typeof HomePageS
   return <HomePageSwitchView {...props} page={page} />;
 }
 
-/** HomePageSwitch with the page already read (useHomePage), for views that also decide by it. */
+/**
+ * HomePageSwitch with the page already read (useHomePage), for views that also decide by it. Its heading is the
+ * section's own: `title` alone without a page, the PAGE · `otherLabel` switch with one, so it takes no extra row.
+ */
 export function HomePageSwitchView({
   kind,
   home,
   page,
+  title,
   otherLabel,
   other,
   actions,
@@ -151,49 +182,38 @@ export function HomePageSwitchView({
   kind: PageViewKind;
   home: ThingHome | null | undefined;
   page: string | null | undefined;
+  /** The heading without a page (Description, Status). */
+  title: string;
   otherLabel: string;
   other: React.ReactNode;
   actions?: React.ReactNode;
 }) {
-  const pagePath = home ? joinRoot(home.root, HOME_PAGE_FILE) : null;
-  const remembered = usePageViewChoices((state) => state.choices[kind]);
-  const choose = usePageViewChoices((state) => state.choose);
+  const choice = usePageViewChoice(kind);
   // Still finding out whether there is a page: show nothing yet rather than the other view flashing first, unless
   // the other view is the one picked anyway.
-  if (home && page === undefined && remembered !== 'other') return <div className="min-h-8" aria-busy="true" />;
-  if (!home || page == null) {
-    return (
-      <div className="flex flex-col gap-2">
-        {actions ? <div className="flex items-center justify-end gap-2">{actions}</div> : null}
-        {other}
-      </div>
-    );
-  }
-  const showPage = remembered !== 'other';
+  if (home && page === undefined && choice !== 'other') return <div className="min-h-8" aria-busy="true" />;
+  const hasPage = Boolean(home) && page != null;
+  const showPage = hasPage && choice !== 'other';
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-center gap-1" role="tablist" aria-label="View">
-        <ViewTab selected={showPage} onClick={() => choose(kind, 'page')}>Page</ViewTab>
-        <ViewTab selected={!showPage} onClick={() => choose(kind, 'other')}>{otherLabel}</ViewTab>
+    <section className="flex flex-col gap-2">
+      <div className="flex min-h-5 items-center gap-3" role={hasPage ? 'tablist' : undefined} aria-label={hasPage ? 'View' : undefined}>
+        {hasPage ? (
+          <>
+            <HeadingTab selected={showPage} onClick={() => choosePageView(kind, 'page')}>Page</HeadingTab>
+            <HeadingTab selected={!showPage} onClick={() => choosePageView(kind, 'other')}>{otherLabel}</HeadingTab>
+          </>
+        ) : (
+          <h3 className={`${HEADING} text-[var(--muted)]`}>{title}</h3>
+        )}
         <div className="ml-auto flex items-center gap-2">
           {showPage ? (
-            <button
-              type="button"
-              onClick={() => openWorkspaceLink(formatWorkspaceLink({ workspace: home.workspaceId, path: HOME_PAGE_FILE, line: null, column: null }))}
-              className="text-11 text-[var(--accent)] hover:underline"
-              title={`Open ${HOME_PAGE_FILE} in the editor`}
-            >
+            <button type="button" onClick={() => openHomePageInEditor(home!)} className={linkButton} title={`Open ${HOME_PAGE_FILE} in the editor`}>
               Edit page
             </button>
           ) : actions}
         </div>
       </div>
-      {showPage ? (
-        // The page takes its own height and scrolls with the view it is in, like the description would.
-        <div className="overflow-hidden rounded-[var(--radius-medium)] border border-[var(--border-subtle)]">
-          <IsolatedHtmlPreview source={page} fileName={HOME_PAGE_FILE} droneId={home.workspaceId} filePath={pagePath!} fitContent />
-        </div>
-      ) : other}
-    </div>
+      {showPage ? <HomePageFrame home={home!} page={page!} /> : other}
+    </section>
   );
 }

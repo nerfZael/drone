@@ -155,6 +155,7 @@ export function TopicOverviewTab({ topic, detail, requests, onError }: { topic: 
             kind="topic"
             home={home}
             page={page}
+            title="Status"
             otherLabel="Status"
             actions={status != null ? (
               <button type="button" onClick={openStatus} className="text-11 text-[var(--accent)] hover:underline">Edit status</button>

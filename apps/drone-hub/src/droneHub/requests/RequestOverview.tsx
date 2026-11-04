@@ -25,7 +25,6 @@ export function RequestOverview({
   resolveImageSrc,
   aside,
   children,
-  frameDescription,
 }: {
   id: string;
   labelledBy: string;
@@ -37,8 +36,6 @@ export function RequestOverview({
   aside?: React.ReactNode;
   /** Extra content under the description, such as a timeline. */
   children?: React.ReactNode;
-  /** Wraps the description, such as with tabs for a page beside it. */
-  frameDescription?: (description: React.ReactNode) => React.ReactNode;
 }) {
   const normalizedDescription = description.trim();
   // The facts sit beside the description when the pane is wide enough, else under it: by the pane's width, since a
@@ -62,18 +59,16 @@ export function RequestOverview({
     >
       <div className={`grid w-full max-w-5xl ${wide ? 'grid-cols-[minmax(0,1fr)_18.5rem] gap-10' : 'gap-8'}`}>
         <section className="min-w-0">
-          {(frameDescription ?? ((node: React.ReactNode) => node))(
-            normalizedDescription ? (
-              <MarkdownMessage
-                text={normalizedDescription}
-                className="dh-markdown text-11"
-                resolveImageSrc={resolveImageSrc}
-              />
-            ) : (
-              <p className="text-11 italic text-[var(--muted)]">
-                No description was provided.
-              </p>
-            ),
+          {normalizedDescription ? (
+            <MarkdownMessage
+              text={normalizedDescription}
+              className="dh-markdown text-11"
+              resolveImageSrc={resolveImageSrc}
+            />
+          ) : (
+            <p className="text-11 italic text-[var(--muted)]">
+              No description was provided.
+            </p>
           )}
           {children}
         </section>
