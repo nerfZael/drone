@@ -14,6 +14,9 @@ export type RequestOverviewFact = {
   action?: React.ReactNode;
 };
 
+/** Below this pane width the facts go under the description. */
+const WIDE_OVERVIEW_PX = 760;
+
 export function RequestOverview({
   id,
   labelledBy,
@@ -38,14 +41,26 @@ export function RequestOverview({
   frameDescription?: (description: React.ReactNode) => React.ReactNode;
 }) {
   const normalizedDescription = description.trim();
+  // The facts sit beside the description when the pane is wide enough, else under it: by the pane's width, since a
+  // window can be narrow on a wide screen.
+  const paneRef = React.useRef<HTMLDivElement>(null);
+  const [wide, setWide] = React.useState(true);
+  React.useEffect(() => {
+    const element = paneRef.current;
+    if (!element || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(([entry]) => setWide((entry?.contentRect.width ?? 1024) >= WIDE_OVERVIEW_PX));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   return (
     <div
+      ref={paneRef}
       id={id}
       role="tabpanel"
       aria-labelledby={labelledBy}
       className="min-h-0 flex-1 overflow-auto px-4 py-5"
     >
-      <div className="grid w-full max-w-5xl gap-8 lg:grid-cols-[minmax(0,1fr)_18.5rem] lg:gap-10">
+      <div className={`grid w-full max-w-5xl ${wide ? 'grid-cols-[minmax(0,1fr)_18.5rem] gap-10' : 'gap-8'}`}>
         <section className="min-w-0">
           {(frameDescription ?? ((node: React.ReactNode) => node))(
             normalizedDescription ? (
@@ -63,7 +78,7 @@ export function RequestOverview({
           {children}
         </section>
 
-        <aside className="min-w-0 border-t border-[var(--border-subtle)] pt-4 lg:border-l lg:border-t-0 lg:pl-6 lg:pt-0">
+        <aside className={`min-w-0 border-[var(--border-subtle)] ${wide ? 'border-l pl-6' : 'border-t pt-4'}`}>
           <dl>
             {facts.map((fact, index) => {
               // One-line facts in a row sit close together; anything else gets room.

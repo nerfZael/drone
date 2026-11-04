@@ -4,6 +4,7 @@ import {
   buildIsolatedHtmlPreviewDocument,
   HTML_PREVIEW_IFRAME_SANDBOX,
   HTML_PREVIEW_LINK_MESSAGE,
+  HTML_PREVIEW_SIZE_MESSAGE,
   HTML_PREVIEW_PERMISSIONS_POLICY,
   htmlPreviewUrlFilePath,
 } from './html-preview-security';
@@ -24,11 +25,17 @@ export function IsolatedHtmlPreview({
   droneId,
   filePath,
   onOpenLink,
+  fitContent = false,
 }: {
   source: string | null;
   fileName?: string | null;
   droneId?: string;
   filePath?: string;
+  /**
+   * The frame takes the page's height, so the page scrolls with what it sits in (a page in a description) rather
+   * than in a box of its own. Without it the frame fills its parent (the editor).
+   */
+  fitContent?: boolean;
   /**
    * Receives the authored href of a link the user clicked in the preview, and the
    * file it was clicked in when that is a page framed inside the preview.
@@ -43,12 +50,54 @@ export function IsolatedHtmlPreview({
     current = { droneId, filePath, fileName, source, id: session.id + 1 };
     setSession(current);
   }
-  return <HtmlPreviewSession key={current.id} source={source} fileName={fileName} droneId={droneId} filePath={filePath} onOpenLink={onOpenLink} />;
+  return <HtmlPreviewSession key={current.id} source={source} fileName={fileName} droneId={droneId} filePath={filePath} onOpenLink={onOpenLink} fitContent={fitContent} />;
 }
 
-function HtmlPreviewSession({ source, fileName, droneId, filePath, onOpenLink }: { source: string | null; fileName?: string | null; droneId?: string; filePath?: string; onOpenLink?: (href: string, fromPath?: string) => void }) {
+/** The tallest a fitted frame gets, and how many quick growths in a row mean the page sizes itself to the frame. */
+const FIT_MAX_HEIGHT = 12_000;
+const FIT_GROWTH_LIMIT = 8;
+const FIT_GROWTH_WINDOW_MS = 400;
+const FIT_MIN_HEIGHT = 160;
+
+/**
+ * The height a fitted frame takes from its page's reports. A page whose height follows the frame's (100vh plus a
+ * margin) would grow it forever: after a run of quick growths the height stops following.
+ */
+function useFittedHeight(frameRef: React.RefObject<HTMLIFrameElement | null>, enabled: boolean): number | null {
+  const [height, setHeight] = React.useState<number | null>(null);
+  React.useEffect(() => {
+    if (!enabled) return;
+    let growths = 0;
+    let lastGrowthAt = 0;
+    let frozen = false;
+    let current = 0;
+    function handleMessage(event: MessageEvent) {
+      if (frozen || !event.source || !frameRef.current || event.source !== frameRef.current.contentWindow) return;
+      const data = event.data as { type?: unknown; height?: unknown } | null;
+      if (data?.type !== HTML_PREVIEW_SIZE_MESSAGE || typeof data.height !== 'number' || !Number.isFinite(data.height)) return;
+      const next = Math.min(FIT_MAX_HEIGHT, Math.max(FIT_MIN_HEIGHT, Math.ceil(data.height)));
+      if (next > current) {
+        const now = Date.now();
+        growths = now - lastGrowthAt < FIT_GROWTH_WINDOW_MS ? growths + 1 : 1;
+        lastGrowthAt = now;
+        if (growths > FIT_GROWTH_LIMIT) {
+          frozen = true;
+          return;
+        }
+      }
+      current = next;
+      setHeight(next);
+    }
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, [enabled, frameRef]);
+  return enabled ? height : null;
+}
+
+function HtmlPreviewSession({ source, fileName, droneId, filePath, onOpenLink, fitContent }: { source: string | null; fileName?: string | null; droneId?: string; filePath?: string; onOpenLink?: (href: string, fromPath?: string) => void; fitContent: boolean }) {
   const confirm = useAppConfirmDialog();
   const frameRef = React.useRef<HTMLIFrameElement>(null);
+  const fittedHeight = useFittedHeight(frameRef, fitContent);
   const onOpenLinkRef = React.useRef(onOpenLink);
   onOpenLinkRef.current = onOpenLink;
   React.useEffect(() => {
@@ -100,7 +149,7 @@ function HtmlPreviewSession({ source, fileName, droneId, filePath, onOpenLink }:
     ? 'External resources enabled: scripts and network requests can run. Storage and direct DroneHub access remain blocked. Click to return to the isolated preview.'
     : 'Isolated preview: local images and inline scripts work; external resources, network, storage, and DroneHub access are blocked. Click to enable external resources.';
   return (
-    <div className="relative flex h-full min-h-0 flex-col bg-white">
+    <div className={`relative flex flex-col bg-white ${fitContent ? '' : 'h-full min-h-0'}`}>
       {/* The preview's isolation, as a small shield in its corner: the page keeps the room. */}
       <button
         type="button"
@@ -131,7 +180,8 @@ function HtmlPreviewSession({ source, fileName, droneId, filePath, onOpenLink }:
         referrerPolicy="no-referrer"
         {...(document != null ? { srcDoc: document } : { src: preview.url! })}
         {...credentiallessIframeProps}
-        className="min-h-0 w-full flex-1 border-0 bg-white"
+        className={`w-full border-0 bg-white ${fitContent ? 'block' : 'min-h-0 flex-1'}`}
+        style={fitContent ? { height: fittedHeight ?? FIT_MIN_HEIGHT } : undefined}
       /> : preview.error ? null : <div role="status" className="p-3 text-12 text-[var(--muted)]">Loading preview…</div>}
     </div>
   );

@@ -147,7 +147,6 @@ export function HomePageSwitchView({
   otherLabel,
   other,
   actions,
-  pageClassName = 'h-[min(70vh,44rem)] min-h-[18rem]',
 }: {
   kind: PageViewKind;
   home: ThingHome | null | undefined;
@@ -155,7 +154,6 @@ export function HomePageSwitchView({
   otherLabel: string;
   other: React.ReactNode;
   actions?: React.ReactNode;
-  pageClassName?: string;
 }) {
   const pagePath = home ? joinRoot(home.root, HOME_PAGE_FILE) : null;
   const remembered = usePageViewChoices((state) => state.choices[kind]);
@@ -191,8 +189,9 @@ export function HomePageSwitchView({
         </div>
       </div>
       {showPage ? (
-        <div className={`flex flex-col overflow-hidden rounded-[var(--radius-medium)] border border-[var(--border-subtle)] ${pageClassName}`}>
-          <IsolatedHtmlPreview source={page} fileName={HOME_PAGE_FILE} droneId={home.workspaceId} filePath={pagePath!} />
+        // The page takes its own height and scrolls with the view it is in, like the description would.
+        <div className="overflow-hidden rounded-[var(--radius-medium)] border border-[var(--border-subtle)]">
+          <IsolatedHtmlPreview source={page} fileName={HOME_PAGE_FILE} droneId={home.workspaceId} filePath={pagePath!} fitContent />
         </div>
       ) : other}
     </div>
