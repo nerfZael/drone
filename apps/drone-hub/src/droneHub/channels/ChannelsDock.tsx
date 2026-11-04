@@ -41,6 +41,7 @@ import { openTopicPage } from '../topics/topic-page-store';
 import { useCurrentTopic } from '../topics/topic-context-store';
 import { topicMemberChatIds } from '@drone/hub-model';
 import { MentionCount } from './MentionCount';
+import { useActiveComposer } from '../chat/ActiveComposerContext';
 
 type Props = {
   droneById: Readonly<Record<string, DroneSummary>>;
@@ -1156,6 +1157,17 @@ export function ChannelSlotPane({ channelId, droneById, onOpenChat, onMessageCha
   const [membersOverlayOpen, setMembersOverlayOpen] = React.useState(false);
   const membersOverlay = width < 920;
   const channel = (list.data ?? []).find((item) => item.id === channelId) ?? null;
+  // Opened in the chat's place, its composer takes Q, W, E, S and Tab at once, as the chat's did.
+  const focusComposer = useActiveComposer().focusComposer;
+  const shown = Boolean(channel);
+  React.useEffect(() => {
+    if (!shown) return;
+    const frame = requestAnimationFrame(() => {
+      const id = rootRef.current?.querySelector<HTMLElement>('[data-active-composer-id]')?.dataset.activeComposerId;
+      if (id) focusComposer(id);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [channelId, focusComposer, shown]);
   const close = (
     <button
       type="button"

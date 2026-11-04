@@ -289,6 +289,14 @@ function viewedDraftText(attachment: DraftChatAttachment): ViewedAttachment {
   return { kind: 'text', name: attachment.name, loadText: () => file.text() };
 }
 
+/**
+ * Side chats, the Chats window's composer and a channel's take shortcuts only once worked in. A channel or your messages
+ * shown in the chat pane's place is that pane's composer, like the chat it replaces.
+ */
+function composerNeedsExplicitFocus(root: HTMLElement | null): boolean {
+  return Boolean(root?.closest('[data-side-chat-name], [data-selected-chats-composer], [data-composer-scope]') && !root.closest('[data-channel-slot]'));
+}
+
 export function ChatInput({
   resetKey,
   sendScopeKey,
@@ -452,7 +460,7 @@ export function ChatInput({
     return activeComposer.registerComposer({
       id: activeComposerTargetId,
       ownerDocument: () => composerRootRef.current?.ownerDocument ?? null,
-      requiresExplicitFocus: Boolean(composerRootRef.current?.closest('[data-side-chat-name], [data-selected-chats-composer], [data-composer-scope]')),
+      requiresExplicitFocus: composerNeedsExplicitFocus(composerRootRef.current),
       isEligible: activeComposerEligible,
       isReadable: companionComposerReadable,
       appendTranscript: (text) => appendContinuousDictationRef.current(text),
@@ -960,7 +968,7 @@ export function ChatInput({
     () =>
       registerChatComposerEditorModeTarget({
         id: editorModeShortcutTargetId,
-        requiresExplicitFocus: Boolean(composerRootRef.current?.closest('[data-side-chat-name], [data-selected-chats-composer], [data-composer-scope]')),
+        requiresExplicitFocus: composerNeedsExplicitFocus(composerRootRef.current),
         primary: focusTargetId === 'primary-chat',
         isEligible: () => {
           const root = composerRootRef.current;

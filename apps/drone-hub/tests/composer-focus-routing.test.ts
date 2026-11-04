@@ -341,6 +341,19 @@ describe('composer scopes', () => {
     expect(h.actions).toEqual(['main:q', 'main:w', 'main:e', 'main:s']);
   });
 
+  test('Dockview focusing its container after a click in a channel window keeps the channel the target', () => {
+    const h = fixture();
+    h.register('channel', true);
+    const container = h.doc.append({ class: 'dv-content-container' });
+    const channel = container.append({ 'data-composer-scope': 'channel' });
+    const message = channel.append();
+    channel.append({ 'data-active-composer-id': 'channel', 'data-editor-mode-target-id': 'channel-editor' });
+    h.focus(message); // pointerdown
+    h.focus(container); // the focusin Dockview sends next
+    h.shortcuts();
+    expect(h.actions).toEqual(['channel:q', 'channel:w', 'channel:e', 'channel:s']);
+  });
+
   test('a scope without its composer yet leaves the target alone', () => {
     const h = fixture();
     h.doc.append({ 'data-composer-scope': 'channel' }).append();
