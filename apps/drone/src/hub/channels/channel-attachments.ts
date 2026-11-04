@@ -214,6 +214,8 @@ export async function sweepChannelAttachments(
     if (!SAFE_SEGMENT.test(channelId)) continue;
     const blobsKept = kept.get(channelId);
     if (!blobsKept) {
+      // No channels at all means the list could not be read: no folder is taken for that.
+      if (kept.size === 0) continue;
       // A channel made after the list was read has a fresh folder: left for the next sweep.
       const folderStat = await fs.stat(path.join(root, channelId)).catch(() => null);
       if (!folderStat || folderStat.mtimeMs > cutoff) continue;

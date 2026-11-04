@@ -139,5 +139,9 @@ describe('the channel files sweep', () => {
     expect(fs.readdirSync(path.join(root, 'chan-a', 'blobs')).sort()).toEqual([blob('a'), blob('c')]);
     expect(fs.existsSync(path.join(root, 'chan-gone'))).toBe(false);
     expect(fs.existsSync(path.join(root, 'chan-new'))).toBe(true);
+    // No channels read at all: no folder is taken for that.
+    fs.utimesSync(path.join(root, 'chan-new'), old, old);
+    expect((await sweepChannelAttachments(new Map(), root)).channels).toBe(0);
+    expect(fs.existsSync(path.join(root, 'chan-new'))).toBe(true);
   });
 });

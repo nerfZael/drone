@@ -308,14 +308,18 @@ test('issues: workspace files linked from comments and descriptions keep a copy,
       const linkStore = (links as any).deps.store;
       const blobsDir = path.join(process.env.DRONE_DATA_DIR!, 'message-links', 'blobs');
       const blobCount = () => fs.readdirSync(blobsDir).flatMap((shard) => fs.readdirSync(path.join(blobsDir, shard))).length;
+      await links.record('chat:c', 'p2', { kind: 'user' }, 'see workspace://host:workspace-guides/plan.md');
       const before = blobCount();
       await call('POST', `/api/issues/${number}/comments/${comment.body.commentId}/delete`, { actor: { chatId: 'a' } });
       const aged = new Date(Date.now() - 2 * 60 * 60_000);
       for (const shard of fs.readdirSync(blobsDir)) for (const name of fs.readdirSync(path.join(blobsDir, shard))) fs.utimesSync(path.join(blobsDir, shard, name), aged, aged);
+      // Every chat looking gone at once is a chat list that could not be read: nothing goes.
+      assert.equal((await linkStore.sweep((source: string) => source.startsWith('chat:'))).rows, 0);
+      await linkStore.forgetSource('chat:c');
       const swept = await linkStore.sweep((source: string) => source === 'chat:b');
       assert.equal(swept.rows, 1);
-      // plan v1 is still the description's copy; v2 was only the chat's.
-      assert.equal(blobCount(), before - 1);
+      // plan v1 is still the description's copy; v2 was only chat b's, v3 only chat c's (forgotten).
+      assert.equal(blobCount(), before - 2);
       assert.equal((await call('GET', `/api/message-links/chat/b/latest/file?file=plan.md&actorChatId=b`)).status, 404);
 
       // An edit records its links again.

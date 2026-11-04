@@ -302,7 +302,14 @@ export class MessageLinkStore {
     const rows = this.database.read((connection) =>
       connection.prepare('SELECT source, message_id, links_json FROM message_links').all() as Array<{ source: string; message_id: string; links_json: string }>,
     );
-    const goneSources = [...new Set(rows.map((row) => row.source))].filter((source) => sourceGone(source));
+    const sources = [...new Set(rows.map((row) => row.source))];
+    let goneSources = sources.filter((source) => sourceGone(source));
+    // Every chat at once looking gone means the chat list could not be read, not that every chat was deleted: as the
+    // chat homes sweep does, nothing is removed then.
+    const chatSources = sources.filter((source) => source.startsWith('chat:'));
+    if (chatSources.length > 1 && chatSources.every((source) => goneSources.includes(source))) {
+      goneSources = goneSources.filter((source) => !source.startsWith('chat:'));
+    }
     if (goneSources.length) {
       await this.database.writeTransaction('forget message links of gone sources', (connection) => {
         const remove = connection.prepare('DELETE FROM message_links WHERE source = ?');
