@@ -26,19 +26,11 @@ import { startAgentInTopic } from './TopicNewAgent';
 import { TopicDropTarget } from './TopicDropTarget';
 import { IconLinked, IconTopic } from './TopicChip';
 import { IconHash } from '../channels/channel-icons';
+import { MentionCount } from '../channels/MentionCount';
 import { chatSlotKey, setCurrentTopic, showChannelInSlot, useChannelSlotStore } from './topic-context-store';
 
 const FOLDED_KEY = 'drone-hub:topics:folded';
 const SECTION_FOLDED_KEY = 'drone-hub:topics:section-folded';
-
-/** Mentions of you, as the sidebar's quiet counters show things: "@2" in the accent colour, no badge. */
-function MentionCount({ count, title }: { count: number; title: string }) {
-  return (
-    <span className="shrink-0 text-11 font-[var(--weight-medium)] tabular-nums leading-none text-[var(--accent)]" title={title} role="img" aria-label={title}>
-      @{count > 99 ? '99+' : count}
-    </span>
-  );
-}
 
 function readSectionFolded(): boolean {
   try {

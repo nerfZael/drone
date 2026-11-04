@@ -39,6 +39,7 @@ import { chooseTopicFor } from '../topics/TopicChooser';
 import { TopicChannelNewAgent } from '../topics/TopicChannelNewAgent';
 import { openTopicPage } from '../topics/topic-page-store';
 import { useCurrentTopic } from '../topics/topic-context-store';
+import { MentionCount } from './MentionCount';
 
 type Props = {
   droneById: Readonly<Record<string, DroneSummary>>;
@@ -311,9 +312,7 @@ function ChannelList({
                     <span className="min-w-0 flex-1 truncate pl-1 text-11 font-[var(--weight-semibold)] text-[var(--muted)]">{group.name}</span>
                   )}
                   {folded && mentions > 0 ? (
-                    <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--red)] px-1 text-[9px] font-[var(--weight-bold)] tabular-nums text-white">
-                      {mentions > 99 ? '99+' : mentions}
-                    </span>
+                    <MentionCount count={mentions} />
                   ) : null}
                 </div>
               ) : null}
@@ -350,9 +349,7 @@ function ChannelList({
                 <IconHash className={`h-4 w-4 shrink-0 ${channel.id === selectedId ? 'text-[var(--accent)]' : 'text-[var(--muted-dim)]'}`} />
                 <span className="min-w-0 flex-1 truncate">{channel.name}</span>
                 {channel.mentionCount > 0 ? (
-                  <span className="mr-1 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--red)] px-1 text-[9px] font-[var(--weight-bold)] tabular-nums text-white" title={`${channel.mentionCount} mention${channel.mentionCount === 1 ? '' : 's'} of you`}>
-                    {channel.mentionCount > 99 ? '99+' : channel.mentionCount}
-                  </span>
+                  <MentionCount count={channel.mentionCount} className="mr-1" />
                 ) : channel.unreadCount > 0 && channel.id !== selectedId ? (
                    <span className="mr-2 h-2 w-2 shrink-0 rounded-full bg-[var(--fg-strong)]" title={`${channel.unreadCount} unread`} />
                 ) : null}
@@ -439,9 +436,7 @@ function ChannelList({
               <IconChevronRight className={`h-3 w-3 shrink-0 transition-transform ${directOpen ? 'rotate-90' : ''}`} />
               <span className="min-w-0 flex-1 truncate">Between agents</span>
               {directMentions > 0 && !directOpen ? (
-                <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--red)] px-1 text-[9px] font-[var(--weight-bold)] tabular-nums text-white">
-                  {directMentions > 99 ? '99+' : directMentions}
-                </span>
+                <MentionCount count={directMentions} />
               ) : (
                 <span className="tabular-nums font-[var(--weight-regular)] text-[var(--muted-dim)]">{direct.length}</span>
               )}
@@ -508,9 +503,7 @@ function UserDirectRow({
         {channel.userMuted ? (
           <IconBellOff className="mr-2 h-3.5 w-3.5 shrink-0 text-[var(--muted-dim)]" />
         ) : channel.mentionCount > 0 && !selected ? (
-          <span className="mr-1 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--red)] px-1 text-[9px] font-[var(--weight-bold)] tabular-nums text-white" title={`${channel.mentionCount} unread`}>
-            {channel.mentionCount > 99 ? '99+' : channel.mentionCount}
-          </span>
+          <MentionCount count={channel.mentionCount} at={false} title={`${channel.mentionCount} unread`} className="mr-1" />
         ) : null}
       </button>
       <div className="shrink-0 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
@@ -592,9 +585,7 @@ function DirectChannelRow({
           ))}
         </span>
         {channel.mentionCount > 0 ? (
-          <span className="mr-1 inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--red)] px-1 text-[9px] font-[var(--weight-bold)] tabular-nums text-white" title={`${channel.mentionCount} mention${channel.mentionCount === 1 ? '' : 's'} of you`}>
-            {channel.mentionCount > 99 ? '99+' : channel.mentionCount}
-          </span>
+          <MentionCount count={channel.mentionCount} className="mr-1" />
         ) : channel.directPaused ? (
           <span className="mr-2 shrink-0 text-[var(--yellow)]" title="Paused until you resume it">
             <IconPause className="h-3.5 w-3.5" />
