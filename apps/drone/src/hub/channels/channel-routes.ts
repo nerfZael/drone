@@ -79,8 +79,40 @@ export function registerChannelRoutes(
       text: body?.text,
       replyTo: body?.replyTo,
       mentions: body?.mentions,
+      attachments: body?.attachments,
     }),
   })));
+  // An attachment as a file, for the Hub UI (images inline, other files to open or save).
+  router.get('/api/channels/:id/messages/:messageId/attachments/:fileName', async (context) => {
+    if (!service) return context.json(503, { ok: false, error: 'channels require the Hub database' });
+    try {
+      const actor = readActor(actorFromQuery(context.url), resolveChat);
+      const found = await service.readAttachment(actor, channelId(actor, context.params.id!), context.params.messageId!, context.params.fileName!);
+      const safeName = found.attachment.name.replace(/["\\\r\n]/g, '_');
+      context.res.writeHead(200, {
+        'content-type': found.kind === 'text' ? `${found.attachment.mime || 'text/plain'}; charset=utf-8` : found.attachment.mime || 'application/octet-stream',
+        'content-length': String(found.bytes.length),
+        'content-disposition': `${found.kind === 'file' ? 'attachment' : 'inline'}; filename="${safeName}"`,
+        'cache-control': 'private, max-age=31536000, immutable',
+        'x-content-type-options': 'nosniff',
+        // An attached HTML or SVG file is shown as a file, never run in the Hub's origin.
+        'content-security-policy': "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox",
+      });
+      context.res.end(found.bytes);
+    } catch (error) {
+      const status = error instanceof ChannelError ? error.status : 400;
+      context.json(status, { ok: false, error: error instanceof Error ? error.message : String(error) });
+    }
+  });
+  // The same for agents (read_channel_attachment): text as text, images as base64 to show the model.
+  router.get('/api/channels/:id/messages/:messageId/attachments/:fileName/content', handle(async ({ actor, params }) => {
+    const found = await service!.readAttachment(actor, channelId(actor, params.id!), params.messageId!, params.fileName!);
+    const { attachment, bytes, kind } = found;
+    const meta = { name: attachment.name, fileName: attachment.fileName, mime: attachment.mime, size: attachment.size, kind };
+    if (kind === 'text') return { attachment: meta, text: bytes.toString('utf8') };
+    if (kind === 'image') return { attachment: meta, dataBase64: bytes.toString('base64') };
+    return { attachment: meta, note: 'A binary file: its bytes are not shown. Ask the user for what it holds, or for it in a format you can read.' };
+  }));
   router.get('/api/channels/:id/members', handle(({ actor, params }) => ({
     members: service!.listMembers(actor, channelId(actor, params.id!)),
   })));

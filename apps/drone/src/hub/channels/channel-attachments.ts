@@ -1,0 +1,86 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { CHAT_ATTACHMENT_POLICY, chatAttachmentKind } from '@drone/assistant-chat';
+import { droneRootPath } from '../../host/paths';
+import { normalizeChatImageAttachments } from '../chat-attachments';
+import type { ChannelMessageAttachment } from './channel-model';
+
+/**
+ * Files sent with channel and direct messages: kept on the Hub, one folder per message under the channel's own, and
+ * read back by the Hub UI (as files) and by member agents (through read_channel_attachment). They go with the channel.
+ */
+export function channelAttachmentsRoot(): string {
+  return droneRootPath('channel-attachments');
+}
+
+const SAFE_SEGMENT = /^[A-Za-z0-9-]+$/;
+
+function channelDir(root: string, channelId: string): string {
+  if (!SAFE_SEGMENT.test(channelId)) throw new Error('invalid channel id');
+  return path.join(root, channelId);
+}
+
+/** Validates the attachments as chat attachments are (types, count and sizes) and writes them. */
+export async function storeChannelAttachments(
+  channelId: string,
+  raw: unknown,
+  root = channelAttachmentsRoot(),
+): Promise<ChannelMessageAttachment[]> {
+  const attachments = normalizeChatImageAttachments(raw);
+  if (!attachments.length) return [];
+  const dir = crypto.randomUUID();
+  const folder = path.join(channelDir(root, channelId), dir);
+  await fs.mkdir(folder, { recursive: true });
+  const stored: ChannelMessageAttachment[] = [];
+  try {
+    for (const attachment of attachments) {
+      const bytes = Buffer.from(attachment.dataBase64, 'base64');
+      await fs.writeFile(path.join(folder, attachment.fileName), bytes, { mode: 0o600 });
+      stored.push({ name: attachment.name, mime: attachment.mime, size: bytes.length, fileName: attachment.fileName, dir });
+    }
+  } catch (error) {
+    await fs.rm(folder, { recursive: true, force: true }).catch(() => undefined);
+    throw error;
+  }
+  return stored;
+}
+
+/** Takes back files written for a message that was then refused. */
+export async function discardChannelAttachments(channelId: string, attachments: readonly ChannelMessageAttachment[], root = channelAttachmentsRoot()) {
+  for (const dir of new Set(attachments.map((attachment) => attachment.dir))) {
+    if (!SAFE_SEGMENT.test(dir)) continue;
+    await fs.rm(path.join(channelDir(root, channelId), dir), { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+export async function removeChannelAttachments(channelId: string, root = channelAttachmentsRoot()): Promise<void> {
+  await fs.rm(channelDir(root, channelId), { recursive: true, force: true }).catch(() => undefined);
+}
+
+/** The stored bytes of one attachment of a message, found by its file name. */
+export async function readChannelAttachment(
+  channelId: string,
+  attachments: readonly ChannelMessageAttachment[],
+  fileName: string,
+  root = channelAttachmentsRoot(),
+): Promise<{ attachment: ChannelMessageAttachment; bytes: Buffer } | null> {
+  const attachment = attachments.find((item) => item.fileName === fileName || item.name === fileName);
+  if (!attachment || !SAFE_SEGMENT.test(attachment.dir) || attachment.fileName !== path.basename(attachment.fileName)) return null;
+  try {
+    const bytes = await fs.readFile(path.join(channelDir(root, channelId), attachment.dir, attachment.fileName));
+    return { attachment, bytes };
+  } catch {
+    return null;
+  }
+}
+
+export function channelAttachmentKind(attachment: Pick<ChannelMessageAttachment, 'mime' | 'name'>): 'image' | 'text' | 'file' {
+  return chatAttachmentKind({ mime: attachment.mime });
+}
+
+export const CHANNEL_ATTACHMENT_LIMITS = {
+  count: CHAT_ATTACHMENT_POLICY.maxCount,
+  bytesEach: CHAT_ATTACHMENT_POLICY.maxBytesEach,
+  bytesTotal: CHAT_ATTACHMENT_POLICY.maxBytesTotal,
+};

@@ -8,6 +8,7 @@ type ChatIdentity = { chatId: string; droneId: string; chatName: string };
 export const CHANNEL_MCP_TOOL_NAMES = [
   'list_channels',
   'read_channel_messages',
+  'read_channel_attachment',
   'send_channel_message',
   'send_direct_message',
   'list_channel_members',
@@ -16,7 +17,7 @@ export const CHANNEL_MCP_TOOL_NAMES = [
   'set_channel_subscription',
 ] as const;
 
-export const CHANNEL_READ_ONLY_MCP_TOOL_NAMES = ['list_channels', 'read_channel_messages', 'list_channel_members'] as const;
+export const CHANNEL_READ_ONLY_MCP_TOOL_NAMES = ['list_channels', 'read_channel_messages', 'read_channel_attachment', 'list_channel_members'] as const;
 
 const channelSchema = z
   .string()
@@ -48,6 +49,39 @@ export function registerChannelMcpTools(
   const post = (path: string, body: Record<string, unknown>) =>
     requestJson(path, { method: 'POST', body: JSON.stringify({ ...body, actor: input.chat() }) });
   const channelPath = (channel: string) => `/api/channels/${encodeURIComponent(channel)}`;
+
+  server.registerTool(
+    'read_channel_attachment',
+    {
+      title: 'Read channel attachment',
+      description:
+        'Read a file sent with a channel or direct message: a message lists them under attachments (name, fileName, mime, kind). Images come back as images, text files as text; other files are named only.',
+      inputSchema: {
+        channel: channelSchema,
+        messageId: z.string().min(1).max(200).describe('The id of the message the file was sent with.'),
+        fileName: z.string().min(1).max(200).describe("The attachment's fileName (or name) as the message lists it."),
+      },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    async (args) => {
+      const result = await requestJson(
+        `${channelPath(args.channel)}/messages/${encodeURIComponent(args.messageId)}/attachments/${encodeURIComponent(args.fileName)}/content?${actorQuery()}`,
+        { method: 'GET' },
+      );
+      const attachment = result?.attachment ?? {};
+      const label = `${attachment.name ?? args.fileName} (${attachment.mime ?? 'unknown type'}, ${attachment.size ?? '?'} bytes)`;
+      if (typeof result?.dataBase64 === 'string') {
+        return {
+          content: [
+            { type: 'image' as const, data: result.dataBase64, mimeType: String(attachment.mime ?? 'image/png') },
+            { type: 'text' as const, text: label },
+          ],
+        };
+      }
+      if (typeof result?.text === 'string') return { content: [{ type: 'text' as const, text: `${label}\n\n${result.text}` }] };
+      return toolResult({ attachment, note: result?.note });
+    },
+  );
 
   server.registerTool(
     'list_channels',

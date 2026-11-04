@@ -1,7 +1,7 @@
 import React from 'react';
 import { ChatInput } from '../chat/ChatInput';
 import { useDroneHubUiStore } from '../app/use-drone-hub-ui-store';
-import type { ChannelMember, ChannelMessage } from './channels-api';
+import type { ChannelAttachmentUpload, ChannelMember, ChannelMessage } from './channels-api';
 import { activeMentionQuery, authorDisplay, insertMention, mentionCandidates, plainPreview, type MentionCandidate } from './channel-presentation';
 import { ChannelAvatar } from './ChannelMessageList';
 import { IconClose, IconReply } from './channel-icons';
@@ -13,7 +13,7 @@ type Props = {
   members: ChannelMember[];
   replyTo: ChannelMessage | null;
   onCancelReply: () => void;
-  onSend: (text: string, replyTo: string | null) => Promise<void>;
+  onSend: (text: string, replyTo: string | null, attachments: ChannelAttachmentUpload[]) => Promise<void>;
 };
 
 /** Where a channel's unsent text and editor mode are kept, like a chat's. */
@@ -165,13 +165,18 @@ export function ChannelComposer({ channelId, label, members, replyTo, onCancelRe
         placeholder={`Message ${label}`}
         promptError={error}
         waiting={false}
-        attachmentsEnabled={false}
+        attachmentMode="files"
         onSend={async (payload) => {
           const text = payload.prompt.trim();
-          if (!text) return false;
+          // Files, images and long pasted text come as attachments with their bytes inline (no uploads here).
+          const attachments = payload.attachments.flatMap((attachment) =>
+            typeof attachment.dataBase64 === 'string'
+              ? [{ name: attachment.name, mime: attachment.mime, size: attachment.size, dataBase64: attachment.dataBase64 }]
+              : []);
+          if (!text && !attachments.length) return false;
           setError(null);
           try {
-            await onSend(text, replyTo?.id ?? null);
+            await onSend(text, replyTo?.id ?? null, attachments);
             return true;
           } catch (cause) {
             setError(cause instanceof Error ? cause.message : String(cause));

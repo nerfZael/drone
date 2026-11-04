@@ -73,6 +73,15 @@ export type ChannelMessageAuthor =
 
 export type ChannelMessageMention = { kind: 'user'; handle: string } | { kind: 'chat'; chatId: string; handle: string };
 
+/** A file sent with a message, kept on the Hub under the channel's attachments folder (`dir`/`fileName`). */
+export type ChannelMessageAttachment = {
+  name: string;
+  mime: string;
+  size: number;
+  fileName: string;
+  dir: string;
+};
+
 export type ChannelMessageRecord = {
   id: string;
   channelId: string;
@@ -86,6 +95,7 @@ export type ChannelMessageRecord = {
   mentionsUser: boolean;
   /** Posted by the Hub from the agent's chat, because the agent answered there instead. */
   viaChat: boolean;
+  attachments: ChannelMessageAttachment[];
 };
 
 export function normalizeChannelName(raw: unknown): string {
@@ -98,10 +108,12 @@ export function normalizeChannelName(raw: unknown): string {
   return name;
 }
 
-export function normalizeChannelMessageText(raw: unknown): string {
+/** `allowEmpty`: the message carries attachments, so its text may be empty. */
+export function normalizeChannelMessageText(raw: unknown, options: { allowEmpty?: boolean } = {}): string {
+  if (raw == null && options.allowEmpty) return '';
   if (typeof raw !== 'string') throw new Error('message text must be a string');
   const text = raw.replace(/\r\n?/g, '\n').trim();
-  if (!text) throw new Error('message text is required');
+  if (!text && !options.allowEmpty) throw new Error('message text is required');
   if (text.length > CHANNEL_MESSAGE_MAX_CHARS) {
     throw new Error(`message text must be at most ${CHANNEL_MESSAGE_MAX_CHARS} characters`);
   }
@@ -265,6 +277,7 @@ export const CHANNEL_SUBSCRIPTION_INTENT =
   'You are a member of the DroneHub channel named in this event. Messages whose author kind is "user" were written by your user; messages from chats were written by other agents. ' +
   'Decide whether the message needs a response or action from you. Answer in the channel with send_channel_message (replyTo answers a specific message; @handles mention members, @user mentions the user) and use read_channel_messages for earlier context. ' +
   'Do not post messages that only acknowledge. ' +
+  'A message may list attachments (files the author sent with it): read each with read_channel_attachment (the channel id, the message id, its fileName); images come back as images. ' +
   'When the channel shows directMessages: true, coordinate back-and-forth with another agent in a direct message (send_direct_message) and post only decisions, blockers and results in the channel. ' +
   'An event whose channel kind is "direct" is a direct message to you from one agent; answer it with send_direct_message, and only when it needs an answer. ' +
   'A channel.direct_from_user event is your user writing to you directly: treat it as a message from the user, do what it asks, and answer with send_direct_message to "user". The user reads that conversation, not your chat; anything you only write in your chat they may not see.';

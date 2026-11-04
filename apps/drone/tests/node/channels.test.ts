@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { getHubDatabase, closeHubDatabase } from '../../src/host/hub-database';
+import { droneRootPath } from '../../src/host/paths';
 import { getPromptQueueRepository } from '../../src/host/prompt-queue-repository';
 import { createInProcessDroneHubMcpClient } from '../../src/hub/assistant/in-process-drone-hub-mcp';
 import { HubRouter } from '../../src/hub/hub-router';
@@ -526,5 +527,79 @@ test('the user and an agent message each other directly, and replies left in the
     // It is a fixed pair: no members join, and agents never pause in it.
     assert.equal((await ui('POST', `/api/channels/${summary.id}/members`, { members: [{ chatId: beta.chatId }] })).status, 400);
     assert.equal((await callRaw(1, 'read_channel_messages', { channel: summary.id })).isError, true);
+  });
+});
+
+test('files sent with channel messages reach member agents, who read them back; the channel takes them when deleted', async () => {
+  await withChannelsHarness(async ({ alpha, delta, ui, call, callRaw, pending, deliver, clients }) => {
+    const tools = (await clients[0]!.listTools()).tools;
+    assert.equal(tools.find((tool: any) => tool.name === 'read_channel_attachment')?.annotations?.readOnlyHint, true);
+
+    const created = await ui('POST', '/api/channels', { name: 'design' });
+    const channelId = created.json.channel.id as string;
+    await ui('POST', `/api/channels/${channelId}/members`, { members: [{ chatId: alpha.chatId }] });
+
+    // A message needs text or files.
+    assert.equal((await ui('POST', `/api/channels/${channelId}/messages`, { text: '  ' })).status, 400);
+
+    const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const notes = 'Clip order: intro, b-roll, outro.\n';
+    const sent = await ui('POST', `/api/channels/${channelId}/messages`, {
+      text: '@alpha the mockup and notes',
+      attachments: [
+        { name: 'mockup.png', mime: 'image/png', size: Buffer.from(png, 'base64').length, dataBase64: png },
+        { name: 'notes.txt', mime: 'text/plain', size: Buffer.byteLength(notes), dataBase64: Buffer.from(notes).toString('base64') },
+        { name: 'cut.zip', mime: 'application/zip', size: 4, dataBase64: Buffer.from([1, 2, 3, 4]).toString('base64') },
+      ],
+    });
+    assert.equal(sent.status, 200, JSON.stringify(sent.json));
+    const message = sent.json.message;
+    assert.deepEqual(message.attachments.map((attachment: any) => [attachment.name, attachment.kind, attachment.size]), [
+      ['mockup.png', 'image', 70],
+      ['notes.txt', 'text', Buffer.byteLength(notes)],
+      ['cut.zip', 'file', 4],
+    ]);
+    assert.equal(
+      message.attachments[0].url,
+      `/api/channels/${channelId}/messages/${message.id}/attachments/${message.attachments[0].fileName}`,
+    );
+    // Files alone are a message too.
+    const filesOnly = await ui('POST', `/api/channels/${channelId}/messages`, {
+      text: '',
+      attachments: [{ name: 'later.txt', mime: 'text/plain', size: 2, dataBase64: Buffer.from('hi').toString('base64') }],
+    });
+    assert.equal(filesOnly.status, 200, JSON.stringify(filesOnly.json));
+    assert.equal(filesOnly.json.message.text, '');
+
+    // The mentioned agent is told about the files and how to read them.
+    await deliver();
+    const prompt = pending(alpha)[0]!;
+    assert.match(prompt, /mockup\.png/);
+    assert.match(prompt, /notes\.txt/);
+    assert.match(prompt, /read_channel_attachment/);
+
+    // It sees them in the history, and reads each: the image as an image, the text as text, the zip named only.
+    const history = await call(0, 'read_channel_messages', { channel: channelId });
+    assert.deepEqual(history.messages[0].attachments.map((attachment: any) => attachment.fileName), message.attachments.map((attachment: any) => attachment.fileName));
+    const image = await callRaw(0, 'read_channel_attachment', { channel: channelId, messageId: message.id, fileName: message.attachments[0].fileName });
+    assert.notEqual(image.isError, true, JSON.stringify(image));
+    const imagePart = (image.content as any[]).find((part) => part.type === 'image');
+    assert.equal(imagePart.data, png);
+    assert.equal(imagePart.mimeType, 'image/png');
+    const text = await callRaw(0, 'read_channel_attachment', { channel: '#design', messageId: message.id, fileName: 'notes.txt' });
+    assert.match((text.content as any[])[0].text, /Clip order: intro, b-roll, outro\./);
+    const zip = await call(0, 'read_channel_attachment', { channel: channelId, messageId: message.id, fileName: 'cut.zip' });
+    assert.equal(zip.attachment.kind, 'file');
+    assert.match(zip.note, /binary file/);
+
+    // Only members read them.
+    assert.equal((await callRaw(3, 'read_channel_attachment', { channel: channelId, messageId: message.id, fileName: 'notes.txt' })).isError, true);
+    void delta;
+
+    // Deleting the channel deletes its files.
+    const folder = droneRootPath('channel-attachments', channelId);
+    assert.ok(fs.existsSync(folder), `missing ${folder}`);
+    await ui('DELETE', `/api/channels/${channelId}`);
+    assert.equal(fs.existsSync(folder), false);
   });
 });

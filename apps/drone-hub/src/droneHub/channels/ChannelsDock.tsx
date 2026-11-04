@@ -1101,8 +1101,8 @@ function ChannelView({
           members={members.filter((member) => member.available)}
           replyTo={replyTo}
           onCancelReply={() => setReplyTo(null)}
-          onSend={async (text, replyToId) => {
-            await sendChannelMessage(channel.id, text, replyToId);
+          onSend={async (text, replyToId, attachments) => {
+            await sendChannelMessage(channel.id, text, replyToId, attachments);
             setReplyTo(null);
             setFirstUnreadSeq(null);
             refresh(channel.id);
