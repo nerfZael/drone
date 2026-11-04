@@ -4,13 +4,15 @@ import { useCrossWindowFocus } from '../use-cross-window-focus';
 import { cn } from '../cn';
 import { UiIconButton } from './Button';
 
-export type UiDialogSize = 'small' | 'medium' | 'large';
+export type UiDialogSize = 'small' | 'medium' | 'large' | 'fullscreen';
 export type UiDialogTone = 'neutral' | 'accent' | 'danger';
 
 const sizeClassName: Record<UiDialogSize, string> = {
   small: 'max-w-[27rem]',
   medium: 'max-w-[36rem]',
   large: 'max-w-[48rem]',
+  // The whole window but a margin: an image to look at closely.
+  fullscreen: 'max-w-none w-[calc(100vw-2rem)]',
 };
 
 const toneClassName: Record<UiDialogTone, string> = {

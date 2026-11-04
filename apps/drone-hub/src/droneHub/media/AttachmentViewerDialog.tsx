@@ -18,8 +18,8 @@ const MAX_ZOOM = 12;
 const headerButton = 'rounded px-2 py-1 text-sm text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg)] disabled:opacity-40';
 
 /** Wheel zooms around the pointer, dragging pans, double-click toggles between fit and 2×. */
-function ImageViewer({ src, fallbackSrcs = [], alt, view, setView }: {
-  src: string; fallbackSrcs?: string[]; alt: string;
+function ImageViewer({ src, fallbackSrcs = [], alt, view, setView, frameHeightClass = 'h-[70vh] max-h-[calc(100dvh-8rem)]' }: {
+  src: string; fallbackSrcs?: string[]; alt: string; frameHeightClass?: string;
   view: { scale: number; x: number; y: number };
   setView: React.Dispatch<React.SetStateAction<{ scale: number; x: number; y: number }>>;
 }) {
@@ -58,7 +58,7 @@ function ImageViewer({ src, fallbackSrcs = [], alt, view, setView }: {
       else if (event.key === '-') setView(current => zoomedView(current, 0.8, 0, 0));
       else if (event.key === '0') setView({ scale: 1, x: 0, y: 0 });
     }}
-    className={`flex h-[70vh] max-h-[calc(100dvh-8rem)] touch-none select-none items-center justify-center overflow-hidden bg-[var(--surface-inset-faint)] outline-none ${view.scale > 1 ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in'}`}>
+    className={`flex ${frameHeightClass} touch-none select-none items-center justify-center overflow-hidden bg-[var(--surface-inset-faint)] outline-none ${view.scale > 1 ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in'}`}>
     <img src={[src, ...fallbackSrcs][failed] ?? src} alt={alt} draggable={false} onError={() => setFailed(count => Math.min(count + 1, fallbackSrcs.length))} className="max-h-full max-w-full object-contain"
       style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, imageRendering: view.scale >= 3 ? 'pixelated' : undefined }} />
   </div>;
@@ -113,7 +113,8 @@ export function AttachmentViewerDialog({ attachment, onClose, portalContainer }:
     return () => { cancelled = true; };
   }, [loadText]);
   const text = attachment.kind === 'text' ? attachment.text ?? loaded.text : null;
-  return <UiDialog open onClose={onClose} title={attachment.name} size="large" hideHeader portalContainer={portalContainer} bodyClassName="min-h-0 !p-0">
+  // Images fill the window, to look at closely; text keeps a reading width.
+  return <UiDialog open onClose={onClose} title={attachment.name} size={attachment.kind === 'image' ? 'fullscreen' : 'large'} hideHeader portalContainer={portalContainer} bodyClassName="min-h-0 !p-0">
     <div className="flex items-center gap-1 border-b border-[var(--border)] px-3 py-1.5">
       <span className="min-w-0 flex-1 truncate text-sm text-[var(--muted)]" title={attachment.name}>
         {attachment.name}{text != null ? ` · ${text.length.toLocaleString()} characters` : ''}
@@ -125,7 +126,7 @@ export function AttachmentViewerDialog({ attachment, onClose, portalContainer }:
       </> : null}
       <button type="button" aria-label="Close dialog" onClick={onClose} className={headerButton}>✕</button>
     </div>
-    {attachment.kind === 'image' ? <ImageViewer src={attachment.src} fallbackSrcs={attachment.fallbackSrcs} alt={attachment.name} view={view} setView={setView} />
+    {attachment.kind === 'image' ? <ImageViewer src={attachment.src} fallbackSrcs={attachment.fallbackSrcs} alt={attachment.name} view={view} setView={setView} frameHeightClass="h-[calc(100dvh-5.5rem)]" />
       : text != null ? <TextViewer text={text} name={attachment.name} detached={detached} />
       : <div role={loaded.error ? 'alert' : 'status'} className={`flex h-40 items-center justify-center px-6 text-center text-sm ${loaded.error ? 'text-[var(--red)]' : 'text-[var(--muted)]'}`}>{loaded.error ?? 'Loading…'}</div>}
   </UiDialog>;

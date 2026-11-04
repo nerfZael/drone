@@ -11,6 +11,7 @@ import { formatClockTime, formatLongDay } from '../app/date-format';
 import { authorDisplay, avatarInitial, avatarTone, groupChannelMessages, plainPreview, sharedDroneName, type AvatarTone } from './channel-presentation';
 import { IconArrowDown, IconCheckSmall, IconHash, IconReply } from './channel-icons';
 import { IconTrash } from '../icons';
+import { AttachmentViewerDialog, portalContainerOf, type ViewedAttachment } from '../media/AttachmentViewerDialog';
 
 const TONE_COLOR: Record<AvatarTone | 'self', string> = {
   accent: 'var(--accent)',
@@ -126,6 +127,8 @@ function AuthorName({ author, onOpenChat, onMessageChat }: {
 
 /** Files sent with a message: images shown, other files as chips. Each opens the stored file. */
 function MessageAttachments({ attachments }: { attachments: readonly ChannelAttachment[] }) {
+  // Images open in the viewer (full window, zoom and pan); a middle- or modifier-click still opens the file.
+  const [viewed, setViewed] = React.useState<{ attachment: ViewedAttachment; container?: HTMLElement } | null>(null);
   if (!attachments.length) return null;
   const images = attachments.filter((attachment) => attachment.kind === 'image');
   const files = attachments.filter((attachment) => attachment.kind !== 'image');
@@ -140,7 +143,12 @@ function MessageAttachments({ attachments }: { attachments: readonly ChannelAtta
               target="_blank"
               rel="noreferrer"
               title={`${attachment.name} · ${formatBytes(attachment.size)}`}
-              className="block overflow-hidden rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--panel-alt)]"
+              onClick={(event) => {
+                if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                setViewed({ attachment: { kind: 'image', name: attachment.name, src: attachment.url }, container: portalContainerOf(event.currentTarget) });
+              }}
+              className="block cursor-zoom-in overflow-hidden rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--panel-alt)]"
             >
               <img src={attachment.url} alt={attachment.name} loading="lazy" className="block max-h-60 max-w-[min(24rem,100%)] object-contain" />
             </a>
@@ -170,6 +178,7 @@ function MessageAttachments({ attachments }: { attachments: readonly ChannelAtta
           ))}
         </div>
       ) : null}
+      {viewed ? <AttachmentViewerDialog attachment={viewed.attachment} portalContainer={viewed.container} onClose={() => setViewed(null)} /> : null}
     </div>
   );
 }
