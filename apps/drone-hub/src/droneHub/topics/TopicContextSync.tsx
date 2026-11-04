@@ -17,17 +17,27 @@ export function TopicContextSync() {
   const pageTopicId = useTopicPageStore((state) => state.topicId);
   const droneId = selectedChat?.droneId ?? '';
   const chatName = selectedChat?.chatName ?? '';
-  const chatId = droneById[droneId]?.chatIds?.[chatName] ?? '';
+  const drone = droneById[droneId];
+  const chatId = drone?.chatIds?.[chatName] ?? '';
+  // A listed drone's chat without an id is in no Topic; a drone not listed (yet) leaves the Topic as it is.
+  const droneListed = Boolean(drone);
+  const chatKnown = Boolean(chatId);
+  const chatKey = selectedChat ? `${droneId}\u0000${chatName}` : '';
 
   React.useEffect(() => {
     if (enabled && pageTopicId) setCurrentTopic(pageTopicId);
   }, [enabled, pageTopicId]);
 
+  // Also when the page closes: the Topic it made current stays only while the open chat is in it.
   React.useEffect(() => {
-    if (!enabled || !loaded || !chatId || useTopicPageStore.getState().topicId) return;
+    if (!enabled || !loaded || !chatKey || !droneListed || pageTopicId) return;
+    if (!chatKnown) {
+      setCurrentTopic(null);
+      return;
+    }
     const state = useCanvasTopicsStore.getState();
     setCurrentTopic(topicForChat(state, useCurrentTopicStore.getState().topicId, chatId));
-  }, [chatId, enabled, loaded]);
+  }, [chatId, chatKey, chatKnown, droneListed, enabled, loaded, pageTopicId]);
 
   return null;
 }

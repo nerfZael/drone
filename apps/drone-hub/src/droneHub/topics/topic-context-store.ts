@@ -119,6 +119,7 @@ export function showChannelInSlot(slot: ChannelSlot): void {
 
 /** The channel to show in place of the chat `droneId`/`chatName`, if one is open over it. */
 export function useChannelInSlot(droneId: string, chatName: string | null | undefined): ChannelSlot | null {
+  const enabled = useTopicsEnabled();
   const slot = useChannelSlotStore((state) => state.slot);
-  return slot && slot.chatKey === chatSlotKey(droneId, chatName) ? slot : null;
+  return enabled && slot && slot.chatKey === chatSlotKey(droneId, chatName) ? slot : null;
 }

@@ -258,7 +258,7 @@ export function TopicsSidebarSection() {
           .map((channelId) => (channels.data ?? []).find((channel) => channel.id === channelId))
           .filter((channel): channel is NonNullable<typeof channel> => Boolean(channel))
           .sort((a, b) => Number(b.id === topic.defaultChannelId) - Number(a.id === topic.defaultChannelId) || a.name.localeCompare(b.name));
-        // Shown on the row itself, so a folded Topic still says its agents are busy.
+        // Shown on a folded Topic's row, so it still says its agents are busy; unfolded, its rows say it.
         const working = members.filter(({ found }) => {
           const { drone, chatName } = found!;
           return (drone.busyChats ?? []).includes(chatName) || busyChatNodeIds.has(createCanvasChatNodeId(drone.id, chatName));
@@ -310,7 +310,7 @@ export function TopicsSidebarSection() {
                 >
                   <IconTopic className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
                   <span className="min-w-0 flex-1 truncate text-[var(--sidebar-fg)]">{topic.name}</span>
-                  {working > 0 ? (
+                  {!open && working > 0 ? (
                     <span
                       className="h-2 w-2 shrink-0 rounded-full bg-[var(--yellow)]"
                       title={`${working} working`}
@@ -318,7 +318,7 @@ export function TopicsSidebarSection() {
                       aria-label={`${working} working`}
                     />
                   ) : null}
-                  {mentions > 0 ? (
+                  {!open && mentions > 0 ? (
                     <span
                       className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--red)] px-1 text-[9px] font-[var(--weight-bold)] tabular-nums text-white"
                       title={`${mentions} mention${mentions === 1 ? '' : 's'} of you in its channels`}

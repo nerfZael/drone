@@ -2113,9 +2113,10 @@ export function useDroneHubAppModel(): DroneHubAppModel {
   // The selected drone's File Explorer shows the workspaces added to it as roots below its own files, whichever of its
   // chats is open. Their files open in the drone's editor, beside its own.
   // In a Topic, the explorer's roots are the Topic's (starting with its workspaces), whichever drone of it is open.
-  const currentTopic = useCurrentTopic();
+  // By id: the Topic object changes with every Topic edit, the explorer's owner does not.
+  const currentTopicId = useCurrentTopic()?.id ?? null;
   const currentTopicWorkspaceIds = useCurrentTopicWorkspaceIds();
-  const explorerKey = currentTopic ? topicExplorerKey(currentTopic.id) : currentDroneId;
+  const explorerKey = currentTopicId ? topicExplorerKey(currentTopicId) : currentDroneId;
   const { roots: explorerRoots, ownOpen: explorerOwnOpen, workspaces: explorerWorkspaces } = useExplorerRoots({
     drone: currentDrone,
     droneById,
@@ -4133,12 +4134,12 @@ export function useDroneHubAppModel(): DroneHubAppModel {
         return;
       }
       setFsPathForDrone(targetDrone, droneHomePath(targetDrone));
-      setExplorerRootOpen(currentTopic ? topicExplorerKey(currentTopic.id) : droneId, OWN_EXPLORER_ROOT, true);
+      setExplorerRootOpen(currentTopicId ? topicExplorerKey(currentTopicId) : droneId, OWN_EXPLORER_ROOT, true);
       showDroneWorkspace(droneId);
       openEditorLocation({ droneId, path, name });
       requestRightPanelTab('editor');
     },
-    [currentDroneId, currentTopic, openEditorLocation, openRootFileInEditor, openedEditorFileTabs, requestRightPanelTab, setFsPathForDrone, showDroneWorkspace],
+    [currentDroneId, currentTopicId, openEditorLocation, openRootFileInEditor, openedEditorFileTabs, requestRightPanelTab, setFsPathForDrone, showDroneWorkspace],
   );
   const openFileInPanelFromFilesPane = React.useCallback(
     (next: {
@@ -6300,7 +6301,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
             if (!containerPath) return;
             const slash = containerPath.lastIndexOf('/');
             setFsPathForDrone(drone, slash > 0 ? containerPath.slice(0, slash) : '/');
-            setExplorerRootOpen(currentTopic ? topicExplorerKey(currentTopic.id) : drone.id, OWN_EXPLORER_ROOT, true);
+            setExplorerRootOpen(currentTopicId ? topicExplorerKey(currentTopicId) : drone.id, OWN_EXPLORER_ROOT, true);
             showDroneWorkspace(drone.id);
             requestRightPanelTab('editor');
           }}
@@ -6349,7 +6350,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     },
     [
       explorerKey,
-      currentTopic,
+      currentTopicId,
       explorerRoots,
       explorerOwnOpen,
       explorerRootsEditor,
