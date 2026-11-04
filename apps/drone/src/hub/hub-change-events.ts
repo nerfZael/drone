@@ -13,6 +13,9 @@ const resourceDeliveryListeners = new Set<Listener<void>>();
 const userWorkspaceListeners = new Set<Listener<void>>();
 const canvasTopicListeners = new Set<Listener<void>>();
 const issueListeners = new Set<Listener<void>>();
+/** A change request that changed, and the repository its lists are of. */
+export type ChangeRequestChange = { requestNumber: number; repoRoot: string; droneId: string | null; status: string };
+const changeRequestListeners = new Set<Listener<ChangeRequestChange>>();
 /** What changed in a channel, so open windows refetch only that. */
 export type ChannelChangeScope = 'all' | 'messages' | 'members' | 'read';
 type ChannelChange = { channelId: string | null; scope: ChannelChangeScope };
@@ -70,6 +73,16 @@ export const hubChangeEvents = {
   onIssuesChange(listener: Listener<void>): () => void {
     issueListeners.add(listener);
     return () => issueListeners.delete(listener);
+  },
+  /** A change request changed (created, updated, commented, landed); its windows read again. */
+  emitChangeRequestChange(change: ChangeRequestChange): void {
+    for (const listener of changeRequestListeners) {
+      try { listener(change); } catch { /* A disconnected UI must not interrupt a change request write. */ }
+    }
+  },
+  onChangeRequestChange(listener: Listener<ChangeRequestChange>): () => void {
+    changeRequestListeners.add(listener);
+    return () => changeRequestListeners.delete(listener);
   },
   /** A channel changed (null: the channel list as a whole did); `scope` says which part. */
   emitChannelsChange(channelId: string | null = null, scope: ChannelChangeScope = 'all'): void {

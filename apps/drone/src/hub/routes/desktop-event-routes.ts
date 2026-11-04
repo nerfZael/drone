@@ -74,6 +74,11 @@ export function registerDesktopEventRoutes(
     const unsubscribeIssues = hubChangeEvents.onIssuesChange(() => {
       deps.writeSseEvent(res, 'issues_changed', { at: deps.nowIso() });
     });
+    // On this one stream rather than one per Change requests window: a browser keeps six connections per server,
+    // and each long-lived stream holds one, so other requests queued behind them.
+    const unsubscribeChangeRequests = hubChangeEvents.onChangeRequestChange((change) => {
+      deps.writeSseEvent(res, 'change_request_changed', { ...change, at: deps.nowIso() });
+    });
     const unsubscribeChannels = hubChangeEvents.onChannelsChange(({ channelId, scope }) => {
       deps.writeSseEvent(res, 'channels_changed', { channelId, scope, at: deps.nowIso() });
     });
@@ -117,6 +122,7 @@ export function registerDesktopEventRoutes(
       unsubscribeWorkspaces();
       unsubscribeChannels();
       unsubscribeIssues();
+      unsubscribeChangeRequests();
       unsubscribeCanvasTopics();
       deps.droneRegistryBroadcaster.stopIfIdle();
       deps.droneChatBroadcaster.stopIfIdle();
