@@ -184,10 +184,33 @@ export function isMessageLinkSource(source: string): boolean {
   return SOURCE.test(source);
 }
 
+/** What copies of linked files outside channels may take; past it, links are still recorded, without a copy. */
+export const MESSAGE_LINK_COPIES_MAX_BYTES = 2 * 1024 ** 3;
+
+async function folderBytes(folder: string): Promise<number> {
+  let total = 0;
+  let entries: import('node:fs').Dirent[];
+  try {
+    entries = await fs.readdir(folder, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  for (const entry of entries) {
+    const full = path.join(folder, entry.name);
+    if (entry.isDirectory()) total += await folderBytes(full);
+    else if (entry.isFile()) total += (await fs.stat(full).catch(() => null))?.size ?? 0;
+  }
+  return total;
+}
+
 export class MessageLinkStore {
+  /** What the copies take, read from disk once and kept as copies are added. */
+  private usage: Promise<number> | null = null;
+
   constructor(
     private readonly database: HubDatabase,
     readonly root: string = droneRootPath('message-links'),
+    private readonly maxBytes: number = MESSAGE_LINK_COPIES_MAX_BYTES,
   ) {
     this.database.read((connection) => applyHubDatabaseMigrations(connection, MIGRATIONS, 'message-links'));
   }
@@ -197,17 +220,26 @@ export class MessageLinkStore {
     return path.join(this.root, 'blobs', blob.slice(0, 2), blob);
   }
 
-  /** Keeps bytes once by content; answers how the copy is named. */
+  /** Keeps bytes once by content; answers how the copy is named. Refused past the store's limit. */
   async keep(name: string, bytes: Buffer): Promise<StoredLinkCopy> {
     const blob = sha256Hex(bytes);
     const file = this.blobPath(blob);
     try {
       await fs.access(file);
     } catch {
+      this.usage ??= folderBytes(this.root);
+      const used = await this.usage;
+      if (used + bytes.length > this.maxBytes) throw new Error('copies of linked files have reached their limit');
       await fs.mkdir(path.dirname(file), { recursive: true });
       const partial = `${file}.${process.pid}.${crypto.randomUUID()}.partial`;
-      await fs.writeFile(partial, bytes, { mode: 0o600 });
-      await fs.rename(partial, file);
+      try {
+        await fs.writeFile(partial, bytes, { mode: 0o600 });
+        await fs.rename(partial, file);
+      } catch (error) {
+        await fs.rm(partial, { force: true }).catch(() => undefined);
+        throw error;
+      }
+      this.usage = Promise.resolve(used + bytes.length);
     }
     const { mime } = attachmentFromBytes(name, bytes.subarray(0, 8192));
     return { blob, name, mime, size: bytes.length, kind: describeFileBytes(name, bytes).kind };

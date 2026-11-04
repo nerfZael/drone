@@ -46,8 +46,9 @@ function DescriptionEditor({ detail, initial, onSave, onCancel }: {
   return (
     <CommentComposer
       autoFocus
-      placeholder="Markdown. Attach images and files; mention other issues as I-12."
+      placeholder="Markdown. Attach images and files; mention other issues as I-12. Ctrl+Enter saves."
       submitLabel="Save"
+      longForm
       initialBody={initial}
       home={detail.home}
       onCancel={onCancel}

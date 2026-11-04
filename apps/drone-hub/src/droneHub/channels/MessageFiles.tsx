@@ -139,6 +139,9 @@ export function LinkedFiles({ source, messageId, text, droneById }: {
       ),
     enabled: linked,
     staleTime: 30_000,
+    // A message just sent may be shown before its links are recorded (a chat's prompt records them after it goes):
+    // asked again a few times until they are.
+    refetchInterval: (query) => (query.state.data?.links.length || query.state.dataUpdateCount >= 5 ? false : 2_000),
   });
   if (!linked || !found.data?.links.length) return null;
   const open = (file: MessageFile) => {
@@ -302,7 +305,9 @@ function Links({ links, states, onGive, onOpenCopy, onSave }: {
                   onClick={() => void give(link, state)}
                   disabled={granting !== null}
                   className={`${iconButton} text-[var(--yellow)] hover:text-[var(--yellow)]`}
-                  title={`${cannotOpen.map((member) => `@${member.handle}`).join(', ')} cannot open this live (no access to ${link.workspaceName ?? 'its workspace'}) and get${cannotOpen.length === 1 ? 's' : ''} the copy from when it was sent. Click to give ${cannotOpen.length === 1 ? 'it' : 'them'} Read access to ${link.workspaceName ?? 'the workspace'}.`}
+                  title={`${cannotOpen.map((member) => `@${member.handle}`).join(', ')} cannot open this live (no access to ${link.workspaceName ?? 'its workspace'}) ${
+                    copy ? `and get${cannotOpen.length === 1 ? 's' : ''} the copy from when it was sent` : 'and no copy was kept'
+                  }. Click to give ${cannotOpen.length === 1 ? 'it' : 'them'} Read access to ${link.workspaceName ?? 'the workspace'}.`}
                   aria-label={`Give ${cannotOpen.map((member) => member.handle).join(', ')} Read access to ${link.workspaceName ?? 'the workspace'}`}
                 >
                   <WarningIcon />

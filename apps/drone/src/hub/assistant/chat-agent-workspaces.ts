@@ -271,11 +271,9 @@ export class AgentChatWorkspaces {
   }
 
   /**
-   * A file's bytes from one of the chat's workspaces, with the same read check as its workspace tools: for the Hub to
-   * take a file the chat names, such as one it attaches to a channel message. `path` may be a workspace link; without
-   * `workspace`, the chat's default workspace.
+   * The workspace and path a chat names a file by (a path in a workspace, or a workspace link; without `workspace`, the
+   * chat's default workspace), checked for Read.
    */
-  /** The workspace and path a chat names a file by (a path in a workspace, or a workspace link), checked for Read. */
   private async resolveReadable(chat: AgentChat, input: { workspace?: string; path: string }) {
     const catalog = await this.catalog(chat);
     let workspaceRef = String(input.workspace ?? '').trim();
@@ -365,8 +363,9 @@ export class AgentChatWorkspaces {
   /** The workspaces (ids) the chat may read now: those whose links open for it. None for a native chat. */
   async readableWorkspaces(chat: AgentChat): Promise<Set<string>> {
     if (await this.store.native?.(chat)) return new Set();
-    const catalog = await this.catalog(chat).catch(() => null);
-    return new Set((catalog?.access.targets ?? []).filter((target) => target.read).map((target) => target.id));
+    // The chat's selection only: asked for every member of a channel a link is sent to, so no catalog is built.
+    const access = await this.read(chat).catch(() => null);
+    return new Set((access?.targets ?? []).filter((target) => target.read).map((target) => target.id));
   }
 
   /** Runs one blip workspace tool over the chat's current selection. */

@@ -260,6 +260,11 @@ export type ChatInputProps = {
   continuousVoiceEnabled?: boolean;
   editorCtrlEnterBehavior?: ChatEditorCtrlEnterBehavior;
   /**
+   * Opens in the full editor, where Enter starts a new line and Ctrl+Enter sends: for long text such as a description.
+   * Applies without a persistence key (with one, the kept mode wins).
+   */
+  startInEditorMode?: boolean;
+  /**
    * Uploads a plain file ahead of the prompt and returns its upload id. Given, plain files may be as
    * large as the uploaded-file limit, since the agent only gets their path; images and text are
    * shown to the model and keep the inline limit.
@@ -337,6 +342,7 @@ export function ChatInput({
   allowSendWhileWaiting = false,
   continuousVoiceEnabled = true,
   editorCtrlEnterBehavior = 'queue',
+  startInEditorMode = false,
   uploadAttachmentFile,
   onSend,
   onSendInNewChat,
@@ -354,7 +360,7 @@ export function ChatInput({
   const [dragActive, setDragActive] = React.useState(false);
   const [voiceActionInFlight, setVoiceActionInFlight] = React.useState(false);
   const [composerFocused, setComposerFocused] = React.useState(false);
-  const [uncontrolledEditorMode, setUncontrolledEditorMode] = React.useState(false);
+  const [uncontrolledEditorMode, setUncontrolledEditorMode] = React.useState(startInEditorMode);
   const [editorFullHeightRequested, setEditorFullHeightRequested] = React.useState(false);
   const composerRootRef = React.useRef<HTMLDivElement | null>(null);
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
@@ -2099,8 +2105,9 @@ export function ChatInput({
                     <path d="M18 6L6 18" />
                   </svg>
                 </button>
-              ) : attachmentsOn ? (
+              ) : (
                 <>
+                {attachmentsOn ? (
                 <button
                   type="button"
                   onClick={openPicker}
@@ -2113,6 +2120,8 @@ export function ChatInput({
                     <path d="M5 12h14" />
                   </svg>
                 </button>
+                ) : null}
+                {/* Links are text: every composer can link a file, attachments or not. */}
                 <button
                   type="button"
                   onClick={(event) => setLinkPicker({ container: portalContainerOf(event.currentTarget) })}
@@ -2127,7 +2136,7 @@ export function ChatInput({
                   </svg>
                 </button>
                 </>
-              ) : null}
+              )}
 
               {!voiceRecordingActive && !continuousVoiceActive && composerLeadingControls ? (
                 <div

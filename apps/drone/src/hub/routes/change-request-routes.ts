@@ -119,12 +119,17 @@ export function registerChangeRequestRoutes(
 
   route.post('/api/change-requests', async ({ readJson, json }) => {
     const body = await readJson<Record<string, unknown>>();
-    let request = await service().create({
+    const actor = requestActor(body.actor);
+    // Mentions become links to their chats before it is made.
+    const description = typeof body.description === 'string'
+      ? await prepareChatMentions(body.description, null, actor.kind === 'chat' ? actor.id : null)
+      : body.description;
+    const request = await service().create({
       droneRef: String(body.droneRef ?? body.droneId ?? ''),
       chatName: optionalString(body.chatName),
       chatId: typeof body.chatId === 'string' ? body.chatId : null,
       title: String(body.title ?? ''),
-      description: optionalString(body.description),
+      description: optionalString(description),
       source: optionalString(body.source),
       destinationBranch: optionalString(body.destinationBranch),
       destinationLocation: optionalString(body.destinationLocation),
@@ -132,11 +137,6 @@ export function registerChangeRequestRoutes(
       actor: requestActor(body.actor),
     });
     await deps.grantAuthorHome?.(request);
-    const actor = requestActor(body.actor);
-    if (request.description) {
-      const description = await prepareChatMentions(request.description, { kind: 'change-request', number: request.number }, actor.kind === 'chat' ? actor.id : null);
-      if (description !== request.description) request = await service().update(request.number, { description, actor });
-    }
     const notes = await recordMessageLinks(`change-request:${request.number}`, 'description', actor.kind === 'chat' ? actor.id : null, request.description ?? '');
     // Made from the Hub UI for one of a drone's chats: that chat hears about comments, as if it had made it.
     let subscriptionWarning: string | undefined;
@@ -235,11 +235,7 @@ export function registerChangeRequestRoutes(
     const body = await readJson<Record<string, unknown>>();
     if (typeof body.description === 'string') {
       const editor = requestActor(body.actor);
-      body.description = await prepareChatMentions(
-        body.description,
-        { kind: 'change-request', number: service().record(params.requestNumber).number },
-        editor.kind === 'chat' ? editor.id : null,
-      );
+      body.description = await prepareChatMentions(body.description, null, editor.kind === 'chat' ? editor.id : null);
     }
     const request = await service().update(params.requestNumber, {
       title: optionalString(body.title),
@@ -422,8 +418,12 @@ export function registerChangeRequestRoutes(
           // Change request agents: once someone answered, a new finding goes in a reply, where the thread keeps it.
           { refuseAfterReplies: body.refuseAfterReplies === true },
         );
-        const actor = requestActor(body.actor);
-        await recordMessageLinks(`change-request:${Number(params.requestNumber)}`, String(params.commentId), actor.kind === 'chat' ? actor.id : null, String(body.body ?? ''));
+        await recordMessageLinks(
+          `change-request:${service().record(params.requestNumber).number}`,
+          String(params.commentId),
+          editor.kind === 'chat' ? editor.id : null,
+          String(body.body ?? ''),
+        );
       }
       json(200, { ok: true });
     },

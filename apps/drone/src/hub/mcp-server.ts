@@ -3704,6 +3704,17 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
     async (args) => {
       const chat = await resolveTargetChat(args.drone, args.chat);
       const sender = chatActor(context);
+      // Attached files are read with the sending chat's own access, before anything is sent or made: one it cannot read stops the call with nothing done.
+      let attachments: unknown[] = [];
+      if (args.attachments?.length) {
+        if (!sender) throw new Error('attachments are sent from a chat\'s workspaces; this connection is not a chat');
+        const read = await requestJson(
+          `/api/drones/${encodeURIComponent(sender.droneId)}/chats/${encodeURIComponent(sender.chatName)}/workspaces/attachments`,
+          { method: 'POST', body: JSON.stringify({ files: args.attachments }) },
+          60_000,
+        );
+        attachments = Array.isArray(read?.attachments) ? read.attachments : [];
+      }
       let subscription: Record<string, unknown> = {};
       if (args.createChat) {
         await requireContainerDroneForManagedChat(context, args.drone, 'create chats');
@@ -3716,17 +3727,6 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
         });
         // Subscribe before the prompt starts so the first run's idle event is not missed.
         if (created) subscription = await subscribeCreatorToCreatedChat(context, created.chatId, args);
-      }
-      // Attached files are read with the sending chat's own access, before anything is sent.
-      let attachments: unknown[] = [];
-      if (args.attachments?.length) {
-        if (!sender) throw new Error('attachments are sent from a chat\'s workspaces; this connection is not a chat');
-        const read = await requestJson(
-          `/api/drones/${encodeURIComponent(sender.droneId)}/chats/${encodeURIComponent(sender.chatName)}/workspaces/attachments`,
-          { method: 'POST', body: JSON.stringify({ files: args.attachments }) },
-          60_000,
-        );
-        attachments = Array.isArray(read?.attachments) ? read.attachments : [];
       }
       // Linked files the recipient cannot open live go with the message as copies, and the sender is told.
       let linkNotes: string[] = [];

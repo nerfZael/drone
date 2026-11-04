@@ -1696,8 +1696,10 @@ function linkNotes(links: readonly ChannelMessageLink[], access: readonly Channe
   const notes: string[] = [];
   for (const item of access) {
     const who = item.cannotOpen.map((member) => `@${member.handle}`).join(', ');
+    const kept = Boolean(links[item.index]?.copy);
     notes.push(
-      `${who} cannot open ${item.name} live (no access to workspace ${item.workspaceId}); they get the copy from when you sent it.` +
+      `${who} cannot open ${item.name} live (no access to workspace ${item.workspaceId}); ` +
+        (kept ? 'they get the copy from when you sent it.' : 'no copy was kept (too large), so they cannot read it at all.') +
         (agent ? ` To let them open the live file, grant_workspace_access with that workspace (Read).` : ''),
     );
   }

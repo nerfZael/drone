@@ -81,3 +81,23 @@ Checked:
 - Hub tests cover comment link copies, live or copy reads, `send_message` copies, and mention delivery (only mentioning comments wake a mentions subscription).
 - A live check in the browser test hub covered `I-12` and `CR #1` links in channels.
 - The Issues and change request windows are Electron-only tool windows, so the composer and chips there were not seen live.
+
+## Review (2026-11-04)
+
+Fixed:
+- **Channel member access check.** It read each member's saved workspace selection instead of building a full workspace catalog per member on every send and link-state check.
+- **Sender notes.** They no longer say a member "gets the copy" when no copy was kept (too large). The UI warning says the same.
+- **Uploaded channel files.** Files up to 100 MB are hashed as a stream and copied into place, not read whole into memory. Partial files are removed when a write fails, in channels and in the link store.
+- **Link store limit.** Copies of files linked outside channels have a limit (2 GB). Past it, links are still recorded without a copy.
+- **Mentions in descriptions.** They become links before the issue or request is saved, so create no longer makes a second update. They subscribe nobody, since only comments are announced. The change request comment edit records its links under the request's own number.
+- **`send_message` with `createChat`.** It reads attachments before making the chat, so a file the sender cannot read leaves no empty chat behind.
+- **Link a file.** Every composer offers it, even where attachments are off (a comment with no home).
+- **New prompts' link chips.** The UI asks again for a short while when the links are not recorded yet.
+- **Comment drafts.** They are now kept in the chat-draft store. Before, they were controlled state and never saved, contrary to what was reported.
+- **Description editor.** It opens in the full editor, where Enter is a new line and Ctrl+Enter saves. In the chat box, Enter would have saved mid-paragraph.
+- A stray doc comment and a stale file header.
+
+Known limits:
+- The `@` menu works in the text box, not in the full editor (as in channels).
+- The two change request description fields inside forms are still textareas.
+- Agents cannot read a chat prompt's link copies.

@@ -7,8 +7,9 @@ import { normalizeChatImageAttachments } from '../chat-attachments';
 import type { ChannelMessageAttachment } from './channel-model';
 
 /**
- * Files sent with channel and direct messages: kept on the Hub, one folder per message under the channel's own, and
- * read back by the Hub UI (as files) and by member agents (through read_message_file). They go with the channel.
+ * Files sent with channel and direct messages, and copies of files they link: kept on the Hub under the channel's
+ * folder, once per distinct content (`blobs/<sha256>`), and read back by the Hub UI (as files) and by member agents
+ * (read_message_file). They go with the channel (into the archive when it is deleted).
  */
 export function channelAttachmentsRoot(): string {
   return droneRootPath('channel-attachments');
@@ -88,19 +89,16 @@ export async function storeChannelAttachments(
   await fs.mkdir(blobs, { recursive: true });
   const stored: ChannelMessageAttachment[] = [];
   for (const attachment of attachments) {
-    let bytes: Buffer;
-    if (attachment.sourcePath) {
-      // Uploaded ahead: read once to name it by its content.
-      bytes = await fs.readFile(attachment.sourcePath);
-    } else {
-      bytes = Buffer.from(attachment.dataBase64 ?? '', 'base64');
-    }
-    const blob = crypto.createHash('sha256').update(bytes).digest('hex');
+    // Inline bytes, or a file uploaded ahead (up to 100 MB), which is streamed rather than held in memory.
+    const inline = attachment.sourcePath ? null : Buffer.from(attachment.dataBase64 ?? '', 'base64');
+    const { blob, size, head } = inline
+      ? { blob: crypto.createHash('sha256').update(inline).digest('hex'), size: inline.length, head: inline.subarray(0, 8192) }
+      : await hashFile(attachment.sourcePath!);
     const target = blobPath(root, channelId, blob);
     if (!(await exists(target))) {
       if (opts.quotaBytes != null) {
         const used = await channelAttachmentsUsage(root);
-        if (used + bytes.length > opts.quotaBytes) {
+        if (used + size > opts.quotaBytes) {
           throw new Error(
             `Channel file storage is full (${formatSize(used)} of ${formatSize(opts.quotaBytes)}). ` +
               'Delete channels you no longer need, purge archived channel files in Settings → Archive, or raise the limit there.',
@@ -109,21 +107,53 @@ export async function storeChannelAttachments(
       }
       // Written aside and moved in, so a reader never sees half a file.
       const partial = `${target}.${process.pid}.${crypto.randomUUID()}.partial`;
-      await fs.writeFile(partial, bytes, { mode: 0o600 });
-      await fs.rename(partial, target);
-      adjustUsage(root, bytes.length);
+      try {
+        if (inline) await fs.writeFile(partial, inline, { mode: 0o600 });
+        else {
+          await fs.copyFile(attachment.sourcePath!, partial);
+          await fs.chmod(partial, 0o600);
+        }
+        await fs.rename(partial, target);
+      } catch (error) {
+        await fs.rm(partial, { force: true }).catch(() => undefined);
+        throw error;
+      }
+      adjustUsage(root, size);
     }
     stored.push({
       name: attachment.name,
       mime: attachment.mime,
-      size: bytes.length,
+      size,
       fileName: attachment.fileName,
       dir: 'blobs',
       blob,
-      kind: sniffKind(attachment.mime, bytes),
+      kind: sniffKind(attachment.mime, head),
     });
   }
   return stored;
+}
+
+/** A file's sha256, size and first 8 KB, read as a stream. */
+async function hashFile(file: string): Promise<{ blob: string; size: number; head: Buffer }> {
+  const hash = crypto.createHash('sha256');
+  let size = 0;
+  const chunks: Buffer[] = [];
+  let headBytes = 0;
+  const handle = await fs.open(file, 'r');
+  try {
+    for await (const chunk of handle.createReadStream()) {
+      const buffer = chunk as Buffer;
+      hash.update(buffer);
+      size += buffer.length;
+      if (headBytes < 8192) {
+        chunks.push(buffer.subarray(0, 8192 - headBytes));
+        headBytes += Math.min(buffer.length, 8192 - headBytes);
+      }
+    }
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+  return { blob: hash.digest('hex'), size, head: Buffer.concat(chunks) };
 }
 
 function formatSize(bytes: number): string {

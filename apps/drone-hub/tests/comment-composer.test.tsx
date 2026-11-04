@@ -43,6 +43,16 @@ test('a comment is written in the chat composer: @ offers chats, picking one ins
     // The chat composer, with its recording control.
     expect(composer.querySelector('.dh-chat-composer')).not.toBeNull();
     const textarea = composer.querySelector('textarea') as unknown as HTMLTextAreaElement;
+    const typeInto = async (box: HTMLTextAreaElement, value: string) => {
+      await act(async () => {
+        box.focus();
+        const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box), 'value')!.set!;
+        setter.call(box, value);
+        box.setSelectionRange(value.length, value.length);
+        box.dispatchEvent(new dom.Event('input', { bubbles: true }) as any);
+        box.dispatchEvent(new dom.KeyboardEvent('keyup', { key: value.at(-1), bubbles: true }) as any);
+      });
+    };
     const type = async (value: string) => {
       await act(async () => {
         textarea.focus();
@@ -67,6 +77,26 @@ test('a comment is written in the chat composer: @ offers chats, picking one ins
     expect(textarea.value).toBe('Over to [@Editor](chat://chat-editor) ');
     await press('Enter');
     expect(sent).toEqual(['Over to [@Editor](chat://chat-editor)']);
+
+    // A new comment's unsent text is kept, like a chat's draft, and comes back with its composer.
+    const render = async (key: number) => {
+      await act(async () => {
+        root.render(
+          <TopicsContext.Provider value={{ droneById } as any}>
+            <ActiveComposerProvider>
+              <CommentComposer key={key} placeholder="Comment" home={null} draftKey="issue:7" onSubmit={async () => {}} />
+            </ActiveComposerProvider>
+          </TopicsContext.Provider>,
+        );
+      });
+    };
+    await render(1);
+    const kept = () => container.querySelector('[data-comment-composer] textarea') as unknown as HTMLTextAreaElement;
+    await typeInto(kept(), 'Half a thought');
+    expect(kept().value).toBe('Half a thought');
+    await act(async () => root.render(<div />));
+    await render(2);
+    expect(kept().value).toBe('Half a thought');
   } finally {
     await act(async () => root.unmount());
     for (const [key, descriptor] of originals) {

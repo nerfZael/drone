@@ -18,10 +18,11 @@ export function setChatMentionHooks(next: Deps | null): void {
 }
 
 /**
- * Before a comment or description is saved: `@drone/chat` becomes a mention link, and each chat it mentions (not its
- * author) hears about mentions there. Answers the text to save. A failure to subscribe never stops the comment.
+ * Before a comment or description is saved: `@drone/chat` becomes a mention link. For a comment (`target` given),
+ * each chat it mentions (not its author) also hears about mentions there; a description's mentions are links only,
+ * since only comments are announced. Answers the text to save. A failure to subscribe never stops the comment.
  */
-export async function prepareChatMentions(text: string, target: MentionTarget, authorChatId: string | null): Promise<string> {
+export async function prepareChatMentions(text: string, target: MentionTarget | null, authorChatId: string | null): Promise<string> {
   if (!deps || !text) return text;
   // Each `@drone/chat` looked up once, then the text rewritten with what was found.
   const found = new Map<string, { chatId: string; chatName: string } | null>();
@@ -30,6 +31,7 @@ export async function prepareChatMentions(text: string, target: MentionTarget, a
     if (!found.has(key)) found.set(key, await deps.resolve(match[1]!, match[2]!).catch(() => null));
   }
   const normalized = found.size ? normalizeChatMentions(text, (drone, chat) => found.get(`${drone}/${chat}`) ?? null) : text;
+  if (!target) return normalized;
   for (const chatId of chatMentionIds(normalized)) {
     if (chatId === authorChatId) continue;
     await deps.subscribeMentioned(target, chatId).catch(() => undefined);

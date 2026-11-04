@@ -84,13 +84,13 @@ export function registerIssueRoutes(
   const authorChatId = (actor: IssueActor) => (actor.kind === 'chat' ? actor.id : null);
 
   router.post('/api/issues', handle(async ({ body, actor }) => {
-    let issue = await service.create({ title: body?.title, description: body?.description, scope: body?.scope, assignee: body?.assignee }, actor);
-    // The files go into the new issue's home, and mentions become links to their chats, then into its description.
-    let description = Array.isArray(body?.attachments) && body.attachments.length
-      ? await attached(issue.number, body?.description, body.attachments, actor)
-      : String(body?.description ?? '');
-    description = await prepareChatMentions(description, { kind: 'issue', number: issue.number }, authorChatId(actor));
-    if (description !== String(body?.description ?? '')) issue = await service.update(issue.number, { description }, actor);
+    // Mentions become links to their chats before it is made.
+    const written = body?.description === undefined ? undefined : await prepareChatMentions(String(body.description), null, authorChatId(actor));
+    let issue = await service.create({ title: body?.title, description: written, scope: body?.scope, assignee: body?.assignee }, actor);
+    if (Array.isArray(body?.attachments) && body.attachments.length) {
+      // The files go into the new issue's home, then into its description.
+      issue = await service.update(issue.number, { description: await attached(issue.number, written, body.attachments, actor) }, actor);
+    }
     return { issue, ...(await links(issue.number, 'description', issue.description, actor)) };
   }));
 
@@ -114,7 +114,7 @@ export function registerIssueRoutes(
     const patch: Record<string, unknown> = {};
     for (const field of ['title', 'description', 'status', 'scope', 'assignee'] as const) if (body?.[field] !== undefined) patch[field] = body[field];
     if (typeof patch.description === 'string') {
-      patch.description = await prepareChatMentions(patch.description, { kind: 'issue', number: number(params.number) }, authorChatId(actor));
+      patch.description = await prepareChatMentions(patch.description, null, authorChatId(actor));
     }
     const issue = await service.update(number(params.number), patch, actor);
     return { issue, ...(body?.description !== undefined ? await links(issue.number, 'description', issue.description, actor) : {}) };

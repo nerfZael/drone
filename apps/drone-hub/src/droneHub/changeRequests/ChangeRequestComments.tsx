@@ -5,6 +5,7 @@ import { LinkedFiles, type LinkedFilesSource } from '../channels/MessageFiles';
 import { MentionAutocomplete, type MentionOption } from '../messages/MentionAutocomplete';
 import { chatMentionLink } from '../messages/chat-mention-links';
 import { useTopicsContext } from '../topics/TopicsContext';
+import { useDroneHubUiStore } from '../app/use-drone-hub-ui-store';
 import type {
   ChangeRequestActor,
   ChangeRequestComment,
@@ -75,6 +76,7 @@ export function CommentComposer({
   initialBody = '',
   home,
   draftKey,
+  longForm = false,
   onSubmit,
   onCancel,
 }: {
@@ -86,12 +88,23 @@ export function CommentComposer({
   home?: ThingHome | null;
   /** Keeps an unsent comment across reloads, like a chat's draft. */
   draftKey?: string;
+  /** Long text (a description): opens in the full editor, where Enter is a new line and Ctrl+Enter saves. */
+  longForm?: boolean;
   onSubmit: (body: string) => Promise<void>;
   onCancel?: () => void;
 }) {
   const fallbackKey = React.useId();
   const key = `comment:${draftKey ?? fallbackKey}`;
-  const [body, setBody] = React.useState(initialBody);
+  // A new comment's text is kept where chat and channel drafts are, so it survives a reload; an edit starts from the
+  // comment and is not kept.
+  const kept = useDroneHubUiStore((state) => (draftKey ? state.chatInputDrafts[key] : undefined));
+  const setChatInputDraft = useDroneHubUiStore((state) => state.setChatInputDraft);
+  const [local, setLocal] = React.useState(initialBody);
+  const body = draftKey ? kept ?? '' : local;
+  const setBody = React.useCallback(
+    (next: string) => (draftKey ? setChatInputDraft(key, next) : setLocal(next)),
+    [draftKey, key, setChatInputDraft],
+  );
   const [error, setError] = React.useState<string | null>(null);
   const contextHome = React.useContext(ComposerHomeContext);
   const target = home === undefined ? contextHome : home;
@@ -132,6 +145,7 @@ export function CommentComposer({
         waiting={false}
         autoFocus={autoFocus}
         sendLabel={submitLabel}
+        startInEditorMode={longForm}
         draftValue={body}
         onDraftValueChange={setBody}
         attachmentsEnabled={Boolean(target)}
