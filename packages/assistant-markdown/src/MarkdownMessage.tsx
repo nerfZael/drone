@@ -1204,6 +1204,15 @@ function StableMarkdownImage({ node: _node, src, alt, ...props }: React.Componen
       referrerPolicy="no-referrer"
       title={props.title ?? 'Click to zoom'}
       style={{ ...props.style, cursor: 'zoom-in' }}
+      // Reachable and opened by keyboard too, unless a link already is.
+      role="button"
+      tabIndex={0}
+      onKeyDown={(event) => {
+        props.onKeyDown?.(event);
+        if (event.defaultPrevented || (event.key !== 'Enter' && event.key !== ' ') || event.currentTarget.closest('a[href]')) return;
+        event.preventDefault();
+        onOpenImage({ src: resolved, alt: alt ?? '', written, element: event.currentTarget });
+      }}
       onClick={(event) => {
         props.onClick?.(event);
         // An image that is a link's content stays a link.

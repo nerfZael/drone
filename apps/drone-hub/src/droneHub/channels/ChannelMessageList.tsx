@@ -11,6 +11,7 @@ import { formatClockTime, formatLongDay } from '../app/date-format';
 import { authorDisplay, avatarInitial, avatarTone, groupChannelMessages, plainPreview, sharedDroneName, type AvatarTone } from './channel-presentation';
 import { IconArrowDown, IconCheckSmall, IconHash, IconReply } from './channel-icons';
 import { IconTrash } from '../icons';
+import { copyImageToClipboard, downloadFile } from '../media/image-actions';
 import { AttachmentViewerDialog, portalContainerOf, type ViewedAttachment } from '../media/AttachmentViewerDialog';
 
 const TONE_COLOR: Record<AvatarTone | 'self', string> = {
@@ -299,6 +300,7 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
     message: ChannelMessage;
     selection: string;
     link: string | null;
+    image: { src: string; name: string } | null;
   } | null>(null);
   const openMessageMenu = (event: React.MouseEvent<HTMLElement>, message: ChannelMessage) => {
     const row = event.currentTarget;
@@ -309,7 +311,13 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
     const selected = view?.getSelection();
     const selection = selected && !selected.isCollapsed && selected.anchorNode && row.contains(selected.anchorNode) ? selected.toString() : '';
     const anchor = event.target instanceof Element ? event.target.closest('a[href]') : null;
-    setMessageMenu({ x: event.clientX, y: event.clientY, view, message, selection, link: anchor?.getAttribute('href') ?? null });
+    const imageElement = event.target instanceof Element ? event.target.closest('img') : null;
+    const image = imageElement?.currentSrc || imageElement?.src
+      ? { src: imageElement.currentSrc || imageElement.src, name: imageElement.alt || 'image' }
+      : null;
+    // An image's link is the image itself (an attachment): Copy image covers it.
+    const link = image && anchor?.querySelector('img') === imageElement ? null : anchor?.getAttribute('href') ?? null;
+    setMessageMenu({ x: event.clientX, y: event.clientY, view, message, selection, link, image });
   };
   const scrollRef = React.useRef<HTMLDivElement>(null);
   const atBottomRef = React.useRef(true);
@@ -541,6 +549,12 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
             { id: 'copy', label: 'Copy message', onSelect: () => void copyText(messageMenu.message.text) },
             ...(messageMenu.link
               ? [{ id: 'copy-link', label: 'Copy link', onSelect: () => void copyText(messageMenu.link!) }]
+              : []),
+            ...(messageMenu.image
+              ? [
+                  { id: 'copy-image', label: 'Copy image', onSelect: () => void copyImageToClipboard(messageMenu.image!.src).catch(() => undefined) },
+                  { id: 'download-image', label: 'Download image', onSelect: () => downloadFile(messageMenu.image!.src, messageMenu.image!.name) },
+                ]
               : []),
             ...(messageMenu.message.author.kind === 'chat'
               ? [{

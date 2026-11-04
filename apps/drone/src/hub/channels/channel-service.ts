@@ -1,5 +1,5 @@
 import { hubChangeEvents } from '../hub-change-events';
-import { reportIssueMentions } from '../issues/issue-hooks';
+import { forgetIssueMentions, reportIssueMentions } from '../issues/issue-hooks';
 import type { HubDatabaseConnection } from '../../host/hub-database';
 import type { ResourceEvent, ResourceSubscription } from '../subscriptions/resource-subscription-types';
 import type { ResourceSubscriptionService } from '../subscriptions/resource-subscription-service';
@@ -910,6 +910,8 @@ export class ChannelService {
     );
     if (!message) throw new ChannelError(404, 'That message is not in this channel.');
     if (message.attachments?.length) await discardChannelAttachments(channel.id, message.attachments, this.deps.attachmentsRoot);
+    // Issues it mentioned no longer list it.
+    forgetIssueMentions('channel', message.id);
     hubChangeEvents.emitChannelsChange(channel.id, 'messages');
   }
 

@@ -28,8 +28,9 @@ export function MarkdownMessage(props: MarkdownMessageProps) {
   const [viewed, setViewed] = React.useState<{ attachment: ViewedAttachment; container?: HTMLElement } | null>(null);
   const openImage = React.useCallback(({ src, alt, written, element }: { src: string; alt: string; written: string; element: HTMLElement }) => {
     // Named by its alt text, else the file as the Markdown names it (not the address it loads from).
-    const name = alt || decodeURIComponentSafe(written.split(/[?#]/)[0]?.split('/').pop() ?? '') || 'Image';
-    setViewed({ attachment: { kind: 'image', name, src }, container: portalContainerOf(element) });
+    const fileName = decodeURIComponentSafe(written.split(/[?#]/)[0]?.split('/').pop() ?? '') || undefined;
+    const name = alt || fileName || 'Image';
+    setViewed({ attachment: { kind: 'image', name, src, fileName }, container: portalContainerOf(element) });
   }, []);
   return (
     <>

@@ -330,6 +330,12 @@ export class IssueRepository {
     });
   }
 
+  /** Mentions from a source that is gone; answers whether any were. */
+  async forgetMentions(sourceKind: string, sourceId: string): Promise<boolean> {
+    return await this.database.writeTransaction('forget issue mentions', (connection) =>
+      connection.prepare('DELETE FROM issue_mentions WHERE source_kind = ? AND source_id = ?').run(sourceKind, sourceId).changes > 0);
+  }
+
   mentions(number: number): IssueMention[] {
     return this.database.read((connection) =>
       (connection.prepare('SELECT * FROM issue_mentions WHERE issue_number = ? ORDER BY at DESC').all(number) as any[]).map((row) => {

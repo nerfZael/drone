@@ -12,15 +12,22 @@ import {
 
 /** Something to look at in full: an image by URL, or text given directly or fetched when the viewer opens. */
 export type ViewedAttachment =
-  | { kind: 'image'; name: string; src: string; fallbackSrcs?: string[] }
+  | {
+      kind: 'image';
+      name: string;
+      src: string;
+      fallbackSrcs?: string[];
+      /** What Download saves it as, when the name is not a file name (an image's alt text). */
+      fileName?: string;
+    }
   | { kind: 'text'; name: string; text?: string; loadText?: () => Promise<string> };
 
 const MAX_ZOOM = 12;
 const headerButton = 'rounded px-2 py-1 text-sm text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg)] disabled:opacity-40';
 
 /** Wheel zooms around the pointer, dragging pans, double-click toggles between fit and 2×. */
-function ImageViewer({ src, fallbackSrcs = [], alt, view, setView, frameHeightClass = 'h-[70vh] max-h-[calc(100dvh-8rem)]' }: {
-  src: string; fallbackSrcs?: string[]; alt: string; frameHeightClass?: string;
+function ImageViewer({ src, fallbackSrcs = [], alt, fileName, view, setView, frameHeightClass = 'h-[70vh] max-h-[calc(100dvh-8rem)]' }: {
+  src: string; fallbackSrcs?: string[]; alt: string; fileName?: string; frameHeightClass?: string;
   view: { scale: number; x: number; y: number };
   setView: React.Dispatch<React.SetStateAction<{ scale: number; x: number; y: number }>>;
 }) {
@@ -83,7 +90,7 @@ function ImageViewer({ src, fallbackSrcs = [], alt, view, setView, frameHeightCl
     {notice ? <div role="status" className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--panel-raised)] px-3 py-1.5 text-12 text-[var(--fg-secondary)] shadow-[var(--shadow-menu)]">{notice}</div> : null}
     {menu ? <ImageMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} items={[
       { label: 'Copy image', run: () => void copyImageToClipboard(shownSrc).then(() => setNotice('Image copied'), (error: unknown) => setNotice(error instanceof Error ? error.message : String(error))) },
-      { label: 'Download', run: () => downloadFile(shownSrc, alt) },
+      { label: 'Download', run: () => downloadFile(shownSrc, fileName ?? alt) },
     ]} /> : null}
   </div>;
 }
@@ -91,6 +98,16 @@ function ImageViewer({ src, fallbackSrcs = [], alt, view, setView, frameHeightCl
 /** The viewer's right-click menu, inside its frame: closes on a choice, Escape, or a press elsewhere. */
 function ImageMenu({ x, y, items, onClose }: { x: number; y: number; items: Array<{ label: string; run: () => void }>; onClose: () => void }) {
   const ref = React.useRef<HTMLDivElement>(null);
+  // Kept inside the frame: near its right or bottom edge it opens to the left or above.
+  const [position, setPosition] = React.useState({ left: x, top: y });
+  React.useLayoutEffect(() => {
+    const element = ref.current;
+    const frame = element?.offsetParent as HTMLElement | null;
+    if (!element || !frame) return;
+    const left = x + element.offsetWidth > frame.clientWidth - 4 ? Math.max(4, x - element.offsetWidth) : x;
+    const top = y + element.offsetHeight > frame.clientHeight - 4 ? Math.max(4, y - element.offsetHeight) : y;
+    setPosition({ left, top });
+  }, [x, y]);
   React.useEffect(() => {
     const element = ref.current;
     const doc = element?.ownerDocument;
@@ -102,7 +119,8 @@ function ImageMenu({ x, y, items, onClose }: { x: number; y: number; items: Arra
     doc.addEventListener('keydown', onKeyDown, true);
     return () => { doc.removeEventListener('pointerdown', onPointerDown, true); doc.removeEventListener('keydown', onKeyDown, true); };
   }, [onClose]);
-  return <div ref={ref} data-image-menu="" role="menu" aria-label="Image" style={{ left: x, top: y }}
+  return <div ref={ref} data-image-menu="" role="menu" aria-label="Image" style={position}
+    onKeyDown={event => event.stopPropagation()}
     onPointerDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}
     className="absolute z-20 min-w-[10rem] rounded-[var(--radius-medium)] border border-[var(--border)] bg-[var(--panel-overlay)] p-1 shadow-[var(--shadow-menu)]">
     {items.map(item => <button key={item.label} type="button" role="menuitem"
@@ -160,8 +178,10 @@ export function AttachmentViewerDialog({ attachment, onClose, portalContainer }:
     return () => { cancelled = true; };
   }, [loadText]);
   const text = attachment.kind === 'text' ? attachment.text ?? loaded.text : null;
-  // Images fill the window, to look at closely; text keeps a reading width.
-  return <UiDialog open onClose={onClose} title={attachment.name} size={attachment.kind === 'image' ? 'fullscreen' : 'large'} hideHeader portalContainer={portalContainer} bodyClassName="min-h-0 !p-0">
+  // Images fill the window, to look at closely; text keeps a reading width. Its events stop at its edge: it is often
+  // opened from inside something clickable (a message that expands on click, a channel message with its own menu),
+  // and React passes a portal's events up to the component that rendered it.
+  return <StopEvents><UiDialog open onClose={onClose} title={attachment.name} size={attachment.kind === 'image' ? 'fullscreen' : 'large'} hideHeader portalContainer={portalContainer} bodyClassName="min-h-0 !p-0">
     <div className="flex items-center gap-1 border-b border-[var(--border)] px-3 py-1.5">
       <span className="min-w-0 flex-1 truncate text-sm text-[var(--muted)]" title={attachment.name}>
         {attachment.name}{text != null ? ` · ${text.length.toLocaleString()} characters` : ''}
@@ -173,10 +193,17 @@ export function AttachmentViewerDialog({ attachment, onClose, portalContainer }:
       </> : null}
       <button type="button" aria-label="Close dialog" onClick={onClose} className={headerButton}>✕</button>
     </div>
-    {attachment.kind === 'image' ? <ImageViewer src={attachment.src} fallbackSrcs={attachment.fallbackSrcs} alt={attachment.name} view={view} setView={setView} frameHeightClass="h-[calc(100dvh-5.5rem)]" />
+    {attachment.kind === 'image' ? <ImageViewer src={attachment.src} fallbackSrcs={attachment.fallbackSrcs} alt={attachment.name} fileName={attachment.fileName} view={view} setView={setView} frameHeightClass="h-[calc(100dvh-5.5rem)]" />
       : text != null ? <TextViewer text={text} name={attachment.name} detached={detached} />
       : <div role={loaded.error ? 'alert' : 'status'} className={`flex h-40 items-center justify-center px-6 text-center text-sm ${loaded.error ? 'text-[var(--red)]' : 'text-[var(--muted)]'}`}>{loaded.error ?? 'Loading…'}</div>}
-  </UiDialog>;
+  </UiDialog></StopEvents>;
+}
+
+/** Keeps a portal's events from reaching the components around where it was rendered; adds nothing to the layout. */
+function StopEvents({ children }: { children: React.ReactNode }) {
+  const stop = (event: React.SyntheticEvent) => event.stopPropagation();
+  return <div style={{ display: 'contents' }} onClick={stop} onDoubleClick={stop} onMouseDown={stop} onMouseUp={stop}
+    onPointerDown={stop} onPointerUp={stop} onContextMenu={stop} onKeyDown={stop} onKeyUp={stop} onWheel={stop}>{children}</div>;
 }
 
 /** Dialogs open in the window the click came from: the main one, or a floating or detached one. */

@@ -1373,7 +1373,13 @@ export function OpenedDroneFilePanel({
                   };
                   setOpenedFileImagePanning(true);
                 }}
-                onContextMenu={(event) => event.preventDefault()}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  // A right button press opens the menu when it comes up (above); a Ctrl-click on a Mac or the Menu
+                  // key arrive here without one.
+                  if (imageRightDownRef.current) return;
+                  setImageMenu({ x: event.clientX, y: event.clientY, view: event.currentTarget.ownerDocument.defaultView ?? undefined });
+                }}
               >
                 <img
                   ref={imageDiagnosticRef}

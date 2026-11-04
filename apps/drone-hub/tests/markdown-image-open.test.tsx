@@ -33,6 +33,12 @@ test('a clicked Markdown image opens in the viewer; one inside a link stays a li
       (images[1] as HTMLElement).click();
     });
     expect(opened).toEqual([{ src: '/media?path=shots%2Ffx%2520off.png', alt: 'Effect controls', written: 'shots/fx%20off.png' }]);
+    // By keyboard too: it can be focused and opened with Enter.
+    expect((images[0] as HTMLElement).getAttribute('tabindex')).toBe('0');
+    await act(async () => {
+      (images[0] as HTMLElement).dispatchEvent(new (dom as any).KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    });
+    expect(opened.length).toBe(2);
   } finally {
     await act(async () => root.unmount());
     for (const [key, descriptor] of originals) {

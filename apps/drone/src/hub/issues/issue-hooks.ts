@@ -15,6 +15,18 @@ export function setIssueMentionHook(next: typeof hook): void {
   hook = next;
 }
 
+let forgetHook: ((sourceKind: IssueMentionSource['sourceKind'], sourceId: string) => Promise<unknown>) | null = null;
+
+export function setIssueMentionForgetHook(next: typeof forgetHook): void {
+  forgetHook = next;
+}
+
+/** Text that mentioned issues is gone (a deleted channel message): its mentions leave the issues' backlinks. */
+export function forgetIssueMentions(sourceKind: IssueMentionSource['sourceKind'], sourceId: string): void {
+  if (!forgetHook || !sourceId) return;
+  void forgetHook(sourceKind, sourceId).catch(() => undefined);
+}
+
 export function reportIssueMentions(text: string, source: IssueMentionSource): void {
   if (!hook || !text || !/(?:I-|issue:\/\/)\d/.test(text)) return;
   void hook(text, source).catch(() => undefined);
