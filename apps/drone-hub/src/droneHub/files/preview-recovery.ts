@@ -16,7 +16,8 @@ export function rememberPreviewRecovery(fileKey: string, sourceOnly: boolean): v
 }
 
 export function shouldRecoverPreviewAsSource(fileKey: string): boolean {
-  const recovering = new URLSearchParams(window.location.search).get('droneRecovery') === 'source';
+  const search = typeof window === 'undefined' ? '' : window.location.search;
+  const recovering = new URLSearchParams(search).get('droneRecovery') === 'source';
   if (recovering) rememberPreviewRecovery(fileKey, true);
   return recovering || recoveredFiles().includes(fileKey);
 }

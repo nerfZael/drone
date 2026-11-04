@@ -31,6 +31,8 @@ const productionSurfaces = [
   {
     name: 'Canvas',
     path: '../src/droneHub/canvas/DroneCanvasDock.tsx',
+    // Its empty state lives in its own file since the canvas render split.
+    also: ['../src/droneHub/canvas/CanvasEmptyState.tsx'],
     components: ['UiMenuSelect', 'UiPaneState', 'UiPanel', 'UiPanelToolbar', 'UiToolbarButton'],
   },
   {
@@ -79,10 +81,11 @@ describe('application pattern adoption', () => {
   for (const surface of productionSurfaces) {
     test(`${surface.name} composes the shared component library`, () => {
       const source = readFileSync(new URL(surface.path, import.meta.url), 'utf8');
+      const parts = [source, ...(('also' in surface ? surface.also : []) as readonly string[]).map((path) => readFileSync(new URL(path, import.meta.url), 'utf8'))].join('\n');
 
       expect(source).toContain("from '../../ui/components'");
       for (const component of surface.components) {
-        expect(source).toContain(`<${component}`);
+        expect(parts).toContain(`<${component}`);
       }
     });
   }

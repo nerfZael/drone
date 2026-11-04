@@ -19,7 +19,7 @@ import { useChatContextMenu } from './use-chat-context-menu';
 import { readSideChatWorkspaceState, saveSideChatWorkspaceState } from './side-chat-workspace-state';
 import React from 'react';
 import { useChannelInSlot } from '../topics/topic-context-store';
-import { ChannelInChatSlot } from '../topics/ChannelInChatSlot';
+import { ChannelInChatSlot, useChannelSlotTitle } from '../topics/ChannelInChatSlot';
 import { TopicHeaderCrumb } from '../topics/TopicHeaderCrumb';
 import { openChatWorkspaces } from './chat-workspaces-store';
 import { useWorkspaceSideChats } from './use-workspace-side-chats';
@@ -762,6 +762,7 @@ export function SelectedDroneWorkspace({
   // A Topic's channel opened from the sidebar shows in the chat's place, over the chat it was opened on.
   const channelSlot = useChannelInSlot(currentDrone.id, explicitSelectedChat);
   const channelSlotContent = channelSlot ? <ChannelInChatSlot slot={channelSlot} /> : null;
+  const channelSlotTitle = useChannelSlotTitle(channelSlot);
   const loadTranscriptActivity = React.useCallback(
     (turnId: string, signal: AbortSignal) =>
       fetchDroneChatTurnActivity({
@@ -2569,6 +2570,7 @@ export function SelectedDroneWorkspace({
         sideChats={sideChatWorkspace.sideChats}
         mainChatName={activeChatName}
         visitedChat={visitedChatContent && visit ? { droneId: visit.droneId, chatName: visit.chatName } : null}
+        chatSlotTitle={channelSlotTitle}
         displacedMainChatName={displacedMainChatName}
         onRestoreMainChat={() => { if (displacedMainChatName) setSelectedChat(displacedMainChatName); }}
         renderDisplacedMainChat={(chatName) => (

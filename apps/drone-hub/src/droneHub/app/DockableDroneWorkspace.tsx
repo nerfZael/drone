@@ -94,6 +94,8 @@ type DockableDroneWorkspaceProps = {
   mainChatName?: string;
   /** Another drone's chat showing in the main chat's place; the main chat tab names it instead. */
   visitedChat?: { droneId: string; chatName: string } | null;
+  /** Something else showing in the main chat's place (a Topic's channel): the tab's title then, with no cost. */
+  chatSlotTitle?: string | null;
   displacedMainChatName?: string;
   renderDisplacedMainChat?: (chatName: string) => React.ReactNode;
   onRestoreMainChat?: () => void;
@@ -645,14 +647,14 @@ function CanvasChatPanel({ droneId, chatName, chatContent, top }: {
 }
 
 function ChatPanel({ containerApi }: IDockviewPanelProps) {
-  const { chatContent, mainChatName, visitedChat, droneId } = React.useContext(DockableDroneWorkspaceContext);
+  const { chatContent, mainChatName, visitedChat, chatSlotTitle, droneId } = React.useContext(DockableDroneWorkspaceContext);
   // In the canvas's full view the chat can show in a panel over the canvas instead; it is mounted in one place.
   const inCanvasPanel = useCanvasFullViewStore((state) => state.fullView && state.chatPanelOpen);
   const content = inCanvasPanel ? null : chatContent;
   React.useEffect(() => {
     const panel = containerApi.getPanel(CHAT_PANEL_ID);
-    if (panel) panel.api.setTitle(visitedChat?.chatName ?? (mainChatName || DEFAULT_CHAT_NAME));
-  }, [containerApi, mainChatName, visitedChat?.chatName]);
+    if (panel) panel.api.setTitle(chatSlotTitle || visitedChat?.chatName || mainChatName || DEFAULT_CHAT_NAME);
+  }, [chatSlotTitle, containerApi, mainChatName, visitedChat?.chatName]);
   return <UiPanel flush className="h-full outline-none" data-main-workspace-chat="true" data-chat-drone-id={droneId} data-chat-name={mainChatName}><React.Fragment key={droneId}>{content}</React.Fragment></UiPanel>;
 }
 
@@ -665,7 +667,7 @@ function MainChatTab({ api }: IDockviewPanelHeaderProps) {
   return (
     <div className="dv-default-tab" data-testid="dockview-dv-default-tab" title={title}
       data-chat-drone-id={droneId} data-chat-name={chatName}>
-      <span className="dv-default-tab-content">{title} <ChatUsageBadge droneId={droneId} chatName={chatName} /></span>
+      <span className="dv-default-tab-content">{title} {ctx.chatSlotTitle ? null : <ChatUsageBadge droneId={droneId} chatName={chatName} />}</span>
       <span className="dh-dock-tab-controls"><ExpandOnFocusButton api={api} /></span>
     </div>
   );
@@ -1014,6 +1016,7 @@ const DockableDroneWorkspaceContext = React.createContext<{
   chatContent: React.ReactNode;
   mainChatName?: string;
   visitedChat?: { droneId: string; chatName: string } | null;
+  chatSlotTitle?: string | null;
   displacedMainChatName?: string;
   renderDisplacedMainChat?: (chatName: string) => React.ReactNode;
   onRestoreMainChat?: () => void;
@@ -1063,6 +1066,7 @@ export function DockableDroneWorkspace({
   sideChats = [],
   mainChatName = '',
   visitedChat = null,
+  chatSlotTitle = null,
   displacedMainChatName,
   renderDisplacedMainChat,
   onRestoreMainChat,
@@ -1189,6 +1193,7 @@ export function DockableDroneWorkspace({
       droneId: currentDrone.id,
       mainChatName,
       visitedChat,
+      chatSlotTitle,
       displacedMainChatName,
       renderDisplacedMainChat,
       onRestoreMainChat,
@@ -1212,7 +1217,7 @@ export function DockableDroneWorkspace({
       setExplorerTabControls,
       tabBarShown: workspacePanelCount > 1,
     }),
-    [currentDrone.id, chatContent, mainChatName, visitedChat, displacedMainChatName, renderDisplacedMainChat, onRestoreMainChat, mainChatControls, sideChats, renderSideChat, renderSideChatHeaderActions, onCloseSideChat, onRenameSideChat, markPreviewHostChanged, previewTab, renderToolPane, renderFilePane, openFileTabIdSet, dirtyFileTabIdSet, changesExplorerHost, changesExplorerTabSlot, explorerTabControls, workspacePanelCount],
+    [currentDrone.id, chatContent, mainChatName, visitedChat, chatSlotTitle, displacedMainChatName, renderDisplacedMainChat, onRestoreMainChat, mainChatControls, sideChats, renderSideChat, renderSideChatHeaderActions, onCloseSideChat, onRenameSideChat, markPreviewHostChanged, previewTab, renderToolPane, renderFilePane, openFileTabIdSet, dirtyFileTabIdSet, changesExplorerHost, changesExplorerTabSlot, explorerTabControls, workspacePanelCount],
   );
   const components = React.useMemo(() => ({ chat: ChatPanel, tool: ToolPanel, sideChat: SideChatPanel, file: FilePanel }), []);
 

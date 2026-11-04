@@ -151,10 +151,10 @@ test('a pane shown for another drone gets that drone\'s home path and no borrowe
   expect(source).toContain("selectedChat={isSelectedDrone ? selectedChat : ''}");
   expect(source).toContain("defaultFsPathForCurrentDrone={isSelectedDrone ? defaultFsPathForCurrentDrone : droneHomePath(drone) || '/'}");
   // Files opened from another drone's Changes/Requests resolve against that drone and bring the Hub to it.
-  expect(source).toContain("onOpenChangesFileInEditor={isSelectedDrone ? openChangesFileInEditor : (repoRelativePath) => {");
-  expect(source).toContain("const containerPath = resolveDroneRepoFilePath(drone, repoRelativePath);");
+  expect(source).toContain("onOpenChangesFileInEditor={isSelectedDrone ? openChangesFileInEditor : (repoRelativePath, repoRoot) => {");
+  expect(source).toContain("const containerPath = resolveDroneRepoFilePath(drone, repoRelativePath, repoRoot);");
   expect(source).toContain("openFileDictationTarget({ droneId: drone.id, path: containerPath,");
-  expect(source).toContain("onRevealChangesFileInFiles={isSelectedDrone ? revealChangesFileInFiles : (_pane, repoRelativePath) => {");
+  expect(source).toContain("onRevealChangesFileInFiles={isSelectedDrone ? revealChangesFileInFiles : (_pane, repoRelativePath, repoRoot) => {");
   expect(source).toContain("setFsPathForDrone(drone, slash > 0 ? containerPath.slice(0, slash) : '/');");
   // Every tool tab except the preview offers the desktop window from its dock tab.
   const dock = fs.readFileSync(path.join(import.meta.dir, '../src/droneHub/app/DockableDroneWorkspace.tsx'), 'utf8');

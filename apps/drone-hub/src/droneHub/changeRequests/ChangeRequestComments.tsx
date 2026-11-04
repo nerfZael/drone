@@ -359,7 +359,7 @@ function CommentItem({
             // Comment text at the UI size, not chat prose, and at a readable line length however wide the panel.
             <CollapsibleMarkdown
               text={comment.body}
-              className="dh-markdown dh-cr-comment max-w-[var(--chat-prose-max)] !text-[length:var(--type-ui)] !leading-[1.6]"
+              className="dh-markdown dh-cr-comment max-w-[var(--chat-prose-max)] !text-ui !leading-[1.6]"
               fadeTo={THREAD_BACKGROUND}
               maxHeightPx={280}
               collapseAfterLines={18}
@@ -441,7 +441,7 @@ function CommentVersions({
           </div>
           <CollapsibleMarkdown
             text={version.body}
-            className="dh-markdown dh-cr-comment max-w-[var(--chat-prose-max)] !text-[length:var(--type-ui)] !leading-[1.6] text-[var(--muted)]"
+            className="dh-markdown dh-cr-comment max-w-[var(--chat-prose-max)] !text-ui !leading-[1.6] text-[var(--muted)]"
             fadeTo={THREAD_BACKGROUND}
             maxHeightPx={200}
             collapseAfterLines={12}

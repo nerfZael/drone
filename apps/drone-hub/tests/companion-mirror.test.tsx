@@ -1,12 +1,13 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Window } from 'happy-dom';
-import { expect, mock, test } from 'bun:test';
+import { expect, test } from 'bun:test';
+import { mockModuleForFile } from './support/mock-module-for-file';
 import { CompanionMirrorProvider } from '../src/droneHub/companion/CompanionMirrorContext';
 import { CompanionMirrorSettings } from '../src/droneHub/companion/CompanionMirrorSettings';
 import { CompanionMirrorOverlay } from '../src/droneHub/companion/CompanionMirrorOverlay';
 
-mock.module('../src/droneHub/chat/ChatMessageBody', () => ({ ChatMessageBody: ({ text }: { text: string }) => <div>{text}</div> }));
+await mockModuleForFile(import.meta.url, '../src/droneHub/chat/ChatMessageBody', (real) => ({ ...real, ChatMessageBody: ({ text }: { text: string }) => <div>{text}</div> }));
 
 test('desktop mirrors proposals, routes clicks, synchronizes auto-approve, and keeps disconnected controls disabled', async () => {
   const dom = new Window({ url: 'http://localhost' });

@@ -718,6 +718,7 @@ function ChannelHeader({
   onToggleMembers,
   listToggle,
   onRename,
+  compact = false,
 }: {
   channel: ChannelSummary;
   members: ChannelMember[];
@@ -727,6 +728,8 @@ function ChannelHeader({
   onToggleMembers: () => void;
   listToggle: React.ReactNode;
   onRename?: () => void;
+  /** Chat width (a channel in the chat's place): the name may shrink, the rest goes to icons. */
+  compact?: boolean;
 }) {
   const sharedDrone = sharedDroneName(members, messages);
   const droneCount = new Set(members.map((member) => member.droneId)).size;
@@ -739,14 +742,14 @@ function ChannelHeader({
       {listToggle}
       <button
         type="button"
-        className="flex min-w-0 shrink-0 items-center gap-1.5 rounded-[var(--radius-medium)] py-1 pl-1.5 pr-2 text-left hover:bg-[var(--hover)]"
+        className={`flex min-w-0 items-center gap-1.5 rounded-[var(--radius-medium)] py-1 pl-1.5 pr-2 text-left hover:bg-[var(--hover)] ${compact ? '' : 'shrink-0'}`}
         onDoubleClick={onRename}
         title={onRename ? 'Double-click to rename' : `#${channel.name}`}
       >
         <IconHash className="h-[18px] w-[18px] shrink-0 text-[var(--muted)]" />
         <span className="min-w-0 truncate text-14 font-[var(--weight-semibold)] text-[var(--fg-strong)]">{channel.name}</span>
       </button>
-      {context || working.length ? (
+      {!compact && (context || working.length) ? (
         <div className="flex min-w-0 items-center gap-2 text-12 text-[var(--muted)]">
           <span aria-hidden="true" className="h-4 w-px shrink-0 bg-[var(--border-subtle)]" />
           {context ? <span className="min-w-0 truncate" title={sharedDrone ? `Every member chat is on ${sharedDrone}` : undefined}>{context}</span> : null}
@@ -762,7 +765,7 @@ function ChannelHeader({
         </div>
       ) : null}
       <span className="min-w-0 flex-1" aria-hidden="true" />
-      <TopicChannelNewAgent channelId={channel.id} channelName={channel.name} />
+      <TopicChannelNewAgent channelId={channel.id} channelName={channel.name} compact={compact} />
       {channel.kind !== 'direct' ? <ThingRelated kind="channel" id={channel.id} /> : null}
       <button
         type="button"
@@ -773,7 +776,7 @@ function ChannelHeader({
           membersOpen ? 'bg-[var(--selected)] text-[var(--fg)]' : 'text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg-secondary)]'
         }`}
       >
-        {stack.length ? (
+        {stack.length && !compact ? (
           <span className="flex items-center -space-x-1.5">
             {stack.map((member) => (
               <ChannelAvatar
@@ -817,6 +820,7 @@ function ChannelView({
 }) {
   const rootRef = React.useRef<HTMLDivElement>(null);
   const refresh = useRefreshChannels();
+  const viewWidth = useElementWidth(rootRef);
   const detail = useChannelDetail(channel.id);
   const latest = useChannelMessages(channel.id);
   const [older, setOlder] = React.useState<{ messages: ChannelMessage[]; hasMore: boolean } | null>(null);
@@ -1015,6 +1019,7 @@ function ChannelView({
           onToggleMembers={onToggleMembers}
           listToggle={listToggle}
           onRename={onRename}
+          compact={viewWidth > 0 && viewWidth < 560}
         />}
         {error || loadError ? (
           <UiPanelStatusStrip
