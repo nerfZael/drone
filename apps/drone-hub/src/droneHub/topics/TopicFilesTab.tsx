@@ -3,7 +3,7 @@ import type { CanvasTopic } from '@drone/hub-model';
 import { UiActionMenu, UiButton } from '../../ui';
 import { FolderWorkspaceFiles } from '../files/FolderWorkspaceFiles';
 import { loadUserWorkspaces, type UserWorkspace } from '../workspaces/workspaces-client';
-import { topicsApi, type TopicDetail, type TopicWorkspaceView } from './topics-api';
+import { topicsApi, type TopicDetail } from './topics-api';
 import { TopicNameInput } from './TopicsSidebarSection';
 
 const errorText = (cause: any) => String(cause?.message ?? cause);

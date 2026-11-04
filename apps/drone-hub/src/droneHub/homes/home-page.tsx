@@ -32,10 +32,19 @@ export function useWorkspaceTextFile(workspaceId: string | null | undefined, fil
         });
     };
     read();
-    // Agents edit these files; the view follows.
+    // Agents edit these files; the view follows. A snapshot repeating a revision already seen (a reconnection with
+    // nothing new) isn't read again; a file that appears comes as a snapshot or a change and is.
+    let revision: string | undefined;
     const stop = subscribeFileEvents(workspaceId, filePath, (event) => {
-      if (event.event === 'changed' || event.event === 'snapshot') read();
-      else if (event.event === 'deleted') setState({ key, text: null });
+      if (event.event === 'deleted') {
+        revision = undefined;
+        setState({ key, text: null });
+        return;
+      }
+      if (event.event !== 'changed' && event.event !== 'snapshot') return;
+      const repeat = event.revision !== undefined && event.revision === revision;
+      revision = event.revision;
+      if (!repeat) read();
     });
     return () => {
       cancelled = true;
@@ -142,6 +151,9 @@ export function HomePageSwitchView({
   const pagePath = home ? joinRoot(home.root, HOME_PAGE_FILE) : null;
   const remembered = usePageViewChoices((state) => state.choices[kind]);
   const choose = usePageViewChoices((state) => state.choose);
+  // Still finding out whether there is a page: show nothing yet rather than the other view flashing first, unless
+  // the other view is the one picked anyway.
+  if (home && page === undefined && remembered !== 'other') return <div className="min-h-8" aria-busy="true" />;
   if (!home || page == null) {
     return (
       <div className="flex flex-col gap-2">

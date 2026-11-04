@@ -283,7 +283,8 @@ export class TopicViews {
         branch: request.sourceBranch,
       })),
       // The Topic's page (index.html) and status (status.md) live at this workspace's root.
-      pageWorkspaceId: (detail.workspaces.find((workspace) => workspace.default) ?? detail.workspaces.find((workspace) => workspace.owned))?.browseId ?? null,
+      pageWorkspaceId: (detail.workspaces.find((workspace) => workspace.default && !workspace.missing)
+        ?? detail.workspaces.find((workspace) => workspace.owned && !workspace.missing))?.browseId ?? null,
     };
   }
 
