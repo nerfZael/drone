@@ -195,5 +195,6 @@ closes the chat keeps reading but no longer writes; 30 days after that the Hub m
 description and comments, and `read_change_request_home_file`, still read it from the archive. Checked soon after the
 Hub starts and every six hours.
 
-✏️ 2026-11-04: the page is called the **Visual** in the app: a change request's tabs read Visual · Description ·
-Conversation · Files changed (Description was Overview); issues and Topics show VISUAL · DESCRIPTION and VISUAL · STATUS.
+✏️ 2026-11-04: the page is called the **Index** in the app (after its file, index.html): a change request's tabs read Index ·
+Description · Conversation · Files changed (Description was Overview); issues and Topics show INDEX · DESCRIPTION and
+INDEX · STATUS.
