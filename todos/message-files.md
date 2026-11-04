@@ -51,3 +51,9 @@ Both use one reference, one chip, one reader and one tool parameter.
 - Archived channels have no browser in the UI and no MCP tool yet.
 - Bare `workspace://` text (not in a Markdown link or code) is not clickable in the text; its chip is.
 - The send-time check covers channels and DMs; `send_message` and issue/CR comments do not check links in their text yet.
+- Built differently from the decisions:
+  - `@`-picking a file became a "Link a workspace file" picker, because `@` already mentions members.
+  - The link/copy switch on composer chips became Alt+drop.
+  - Whether an agent can read a link live is decided when it reads (`read_message_file` says live or copy), not listed per recipient in the event.
+  - Only `save_message_file` returns a ready link; the other write tools are unchanged.
+- Links you send are read on this device only: a link into another device's shared workspace gets no copy. Agents' links read through their own access, which includes shared workspaces.
