@@ -681,24 +681,43 @@ function UserDirectHeader({
 }
 
 /** Under your newest message to an agent: whether it has it yet. */
+function DeliveryIcon({ state }: { state: 'sending' | 'waiting' | 'delivered' | 'working' | 'failed' }) {
+  const stroke = { fill: 'none', stroke: 'currentColor', strokeWidth: 1.4, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
+  if (state === 'failed') {
+    return <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true" {...stroke}><circle cx="8" cy="8" r="5.75" /><path d="M8 5v3.5M8 11h.01" /></svg>;
+  }
+  if (state === 'sending' || state === 'waiting') {
+    return <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true" {...stroke}><circle cx="8" cy="8" r="5.75" /><path d="M8 5v3.25l2 1.25" /></svg>;
+  }
+  if (state === 'working') {
+    // Two ticks: it has the message, and is on it.
+    return <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true" {...stroke}><path d="m1.75 8.5 2.75 2.75 5.5-6" /><path d="m7.75 11.25 5.5-6" /></svg>;
+  }
+  return <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true" {...stroke}><path d="m3.5 8.5 3 3 6-6.5" /></svg>;
+}
+
+/** Under your newest message to an agent: an icon for where it is, the words on hover (and spelled out when it failed). */
 function DeliveryStatus({ message, agentName, working }: { message: ChannelMessage; agentName: string; working: boolean }) {
   if (message.author.kind !== 'user' || !message.delivery) return null;
-  const text =
-    message.delivery === 'failed'
-      ? `Couldn't deliver to ${agentName}. Try again, or write in its chat.`
-      : message.delivery === 'delivered'
-        ? working
-          ? `${agentName} has it and is working`
-          : 'Delivered'
-        : working
-          ? `Waiting: ${agentName} is busy and gets it when it can`
-          : 'Sending…';
+  const state = message.delivery === 'failed'
+    ? 'failed'
+    : message.delivery === 'delivered'
+      ? working ? 'working' : 'delivered'
+      : working ? 'waiting' : 'sending';
+  const text = {
+    failed: `Couldn't deliver to ${agentName}. Try again, or write in its chat.`,
+    working: `${agentName} has it and is working`,
+    delivered: `Delivered to ${agentName}`,
+    waiting: `Waiting: ${agentName} is busy and gets it when it can`,
+    sending: 'Sending…',
+  }[state];
+  const tone = { failed: 'text-[var(--red)]', working: 'text-[var(--accent)]', delivered: 'text-[var(--muted)]', waiting: 'text-[var(--yellow)]', sending: 'text-[var(--muted-dim)]' }[state];
   return (
-    <div
-      className={`px-5 pb-1 pl-[4.25rem] text-11 ${message.delivery === 'failed' ? 'text-[var(--red)]' : 'text-[var(--muted)]'}`}
-      role="status"
-    >
-      {text}
+    <div className="flex px-5 pb-1 pl-[4.25rem]" role="status" aria-label={text}>
+      <span className={`inline-flex items-center gap-1 text-11 ${tone}`} title={text}>
+        <DeliveryIcon state={state} />
+        {state === 'failed' ? <span>Not delivered</span> : null}
+      </span>
     </div>
   );
 }
