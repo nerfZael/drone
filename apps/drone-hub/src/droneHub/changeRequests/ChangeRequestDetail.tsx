@@ -798,14 +798,14 @@ function ChangeRequestDetailBody({
             ...(hasPage
               ? [{
                   value: 'page' as const,
-                  label: 'Page',
+                  label: 'Visual',
                   tabId: `change-request-${request.number}-page-tab`,
                   panelId: `change-request-${request.number}-page-panel`,
                 }]
               : []),
             {
               value: 'overview',
-              label: 'Overview',
+              label: 'Description',
               tabId: `change-request-${request.number}-overview-tab`,
               panelId: `change-request-${request.number}-overview-panel`,
             },
@@ -983,7 +983,7 @@ function ChangeRequestDetailBody({
         {header}
         {renderTabs(
           <UiToolbarButton size="xsmall" onClick={() => openHomePageInEditor(pageHome)} title="Open index.html in the editor">
-            Edit page
+            Edit visual
           </UiToolbarButton>,
         )}
         <div

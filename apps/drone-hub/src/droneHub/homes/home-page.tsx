@@ -199,7 +199,7 @@ export function HomePageSwitchView({
       <div className="flex min-h-5 items-center gap-3" role={hasPage ? 'tablist' : undefined} aria-label={hasPage ? 'View' : undefined}>
         {hasPage ? (
           <>
-            <HeadingTab selected={showPage} onClick={() => choosePageView(kind, 'page')}>Page</HeadingTab>
+            <HeadingTab selected={showPage} onClick={() => choosePageView(kind, 'page')}>Visual</HeadingTab>
             <HeadingTab selected={!showPage} onClick={() => choosePageView(kind, 'other')}>{otherLabel}</HeadingTab>
           </>
         ) : (
@@ -208,7 +208,7 @@ export function HomePageSwitchView({
         <div className="ml-auto flex items-center gap-2">
           {showPage ? (
             <button type="button" onClick={() => openHomePageInEditor(home!)} className={linkButton} title={`Open ${HOME_PAGE_FILE} in the editor`}>
-              Edit page
+              Edit visual
             </button>
           ) : actions}
         </div>

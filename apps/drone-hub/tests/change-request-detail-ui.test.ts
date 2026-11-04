@@ -40,13 +40,13 @@ describe('change request presentation', () => {
     );
   });
 
-  test('offers overview and files-changed tabs for native and GitHub requests', () => {
+  test('offers description and files-changed tabs for native and GitHub requests', () => {
     const detail = source('../src/droneHub/changeRequests/ChangeRequestDetail.tsx');
     const changes = source('../src/droneHub/changes/DroneChangesDock.tsx');
     const github = source('../../drone/src/hub/github-pull-requests.ts');
 
     expect(detail).toContain('label="Change request sections"');
-    expect(detail).toContain("label: 'Overview'");
+    expect(detail).toContain("label: 'Description'");
     expect(detail).toContain("label: 'Files changed'");
     expect(detail).toContain('<ChangeRequestOverview');
     expect(changes).toContain('label="Pull request sections"');
