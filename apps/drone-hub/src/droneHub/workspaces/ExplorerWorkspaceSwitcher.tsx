@@ -17,8 +17,8 @@ import {
 } from './workspaces-client';
 import { chatPathRef } from '../app/chat-identity';
 
-const CATEGORIES: BrowsableWorkspace['category'][] = ['Home', 'Workspaces', 'Repositories', 'Folders', 'Chat homes', 'Host drones', 'Container drones'];
-const DRONE_CATEGORIES = new Set<BrowsableWorkspace['category']>(['Chat homes', 'Host drones', 'Container drones']);
+const CATEGORIES: BrowsableWorkspace['category'][] = ['Home', 'Workspaces', 'Repositories', 'Folders', 'Chat homes', 'Issue homes', 'Change request homes', 'Host drones', 'Container drones'];
+const DRONE_CATEGORIES = new Set<BrowsableWorkspace['category']>(['Chat homes', 'Issue homes', 'Change request homes', 'Host drones', 'Container drones']);
 /** Drones shown per group before "more", as in the workspace picker; a search looks through all of them. */
 const DRONE_CAP = 5;
 

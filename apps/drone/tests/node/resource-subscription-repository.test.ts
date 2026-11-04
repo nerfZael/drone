@@ -1061,3 +1061,41 @@ test('recovery finds merged receipts after their chat is renamed', async () => {
     close();
   }
 });
+
+test('issue events reach subscribers of the scope, except the chat that made the change', async () => {
+  const { database, close } = memoryHubDatabase();
+  try {
+    const { issueResourceEvents } = await import('../../src/hub/subscriptions/issue-subscription-events');
+    const repository = new ResourceSubscriptionRepository(database);
+    for (const chatId of ['watcher', 'maker']) {
+      await repository.upsert({
+        subscriber: { chatId, droneId: 'drone-a', chatName: chatId },
+        provider: 'drone-hub',
+        resourceType: 'issues',
+        resourceId: 'all',
+        events: ['issue.created'],
+        intent: '',
+        maxActive: 50,
+      });
+    }
+    const issue = {
+      id: 'i1', number: 1, title: 'Log me', description: '', status: 'open' as const, scope: { kind: 'profile' as const },
+      createdBy: { kind: 'chat' as const, id: 'maker', label: 'maker' }, assignee: { kind: 'user' as const, id: null, label: 'You' },
+      createdAt: '2026-11-04T00:00:00.000Z', updatedAt: '2026-11-04T00:00:00.000Z', closedAt: null,
+    };
+    for (const event of issueResourceEvents({ kind: 'created', issue: issue as any, actor: issue.createdBy, at: issue.createdAt })) {
+      await repository.appendEvent(event);
+    }
+    const reached = database.read((connection) =>
+      connection
+        .prepare(
+          `SELECT s.subscriber_chat_id AS chat FROM subscription_deliveries d JOIN resource_subscriptions s ON s.id = d.subscription_id`,
+        )
+        .all()
+        .map((row: any) => row.chat),
+    );
+    assert.deepEqual(reached, ['watcher']);
+  } finally {
+    close();
+  }
+});

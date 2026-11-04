@@ -1,5 +1,7 @@
 import crypto from 'node:crypto';
 
+import { isEventNotificationPrompt } from '@drone/assistant-chat';
+import { reportIssueMentions } from '../issues/issue-hooks';
 import {
   normalizeAgentRunActivity,
   normalizePromptQueueInterruptionResolution,
@@ -207,6 +209,13 @@ export function createChatPromptRouteHandler(
         try {
           body = parseRequestSchema(chatPromptBodySchema, await readJsonBody(req), 'chat prompt');
           timer.mark('body');
+          // Event notifications quote issue events (I-12 in their summaries); they aren't mentions.
+          if (!isEventNotificationPrompt(body?.prompt)) reportIssueMentions(String(body?.prompt ?? ''), {
+            sourceKind: 'chat',
+            sourceId: `${droneRef}/${chatName}/${String(body?.promptId ?? Date.now())}`,
+            sourceLabel: `${chatName} (message)`,
+            source: { droneId: droneRef, chatName },
+          });
         } catch (e: any) {
           timer.setHeader(res);
           logSlowHubRequest('chat prompt', timer, {

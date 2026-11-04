@@ -19,6 +19,10 @@ export const RESOURCE_SUBSCRIPTION_EVENTS = [
   'channel.mention',
   'channel.direct_from_user',
   'workspace.files_changed',
+  'issue.created',
+  'issue.updated',
+  'issue.status_changed',
+  'issue.comment.created',
 ] as const;
 
 export type ResourceSubscriptionEventType = (typeof RESOURCE_SUBSCRIPTION_EVENTS)[number];
@@ -32,7 +36,9 @@ export type ResourceSubscriptionType =
   | 'question_request'
   | 'custom_event'
   | 'channel'
-  | 'workspace';
+  | 'workspace'
+  | 'issue'
+  | 'issues';
 export type ResourceSubscriptionStatus = 'active' | 'completed' | 'cancelled' | 'paused';
 export const RESOURCE_SUBSCRIPTION_PAUSE_REASONS = [
   'subscriber_chat_trashed',

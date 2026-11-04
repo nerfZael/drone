@@ -53,6 +53,12 @@ import {
 } from './resource-subscription-repository';
 import { readResourceSubscriptionSettings } from './resource-subscription-settings';
 import {
+  issueResourceEvents,
+  normalizeIssueSubscriptionId,
+  normalizeIssuesScopeSubscriptionId,
+} from './issue-subscription-events';
+import type { IssueDomainEvent } from '../issues/issue-service';
+import {
   type ResourceEvent,
   type ResourceSubscription,
   type ResourceSubscriptionEventType,
@@ -129,6 +135,9 @@ export type ResourceSubscriptionServiceDependencies = {
   resolveChannelName?: (channelId: string) => string | null;
   wakePromptQueue: (droneId: string, chatName: string) => void;
   resolveChangeRequest?: (requestNumber: number) => ChangeRequestSubscriptionTarget | null;
+  /** An issue's title while it exists, for checks and labels; a scope key as people read it. */
+  resolveIssue?: (issueNumber: number) => { number: number; title: string } | null;
+  issueScopeLabel?: (scopeKey: string) => string | null;
   resolveChangeRequests?: (
     requestNumbers: number[],
   ) => Map<number, ChangeRequestSubscriptionTarget>;
@@ -393,6 +402,14 @@ export class ResourceSubscriptionService {
       const workspace = parseWorkspaceSubscriptionConfig(subscription.resourceConfig)?.workspace;
       return workspace ? { ...subscription, resourceLabel: workspace.name } : subscription;
     }
+    if (subscription.provider === 'drone-hub' && subscription.resourceType === 'issue') {
+      const issue = this.deps.resolveIssue?.(Number(subscription.resourceId));
+      return { ...subscription, resourceLabel: `I-${subscription.resourceId}${issue ? ` ${issue.title}` : ''}` };
+    }
+    if (subscription.provider === 'drone-hub' && subscription.resourceType === 'issues') {
+      const scope = subscription.resourceId === 'all' ? 'all' : this.deps.issueScopeLabel?.(subscription.resourceId) ?? subscription.resourceId;
+      return { ...subscription, resourceLabel: `Issues · ${scope}` };
+    }
     if (subscription.provider === 'drone-hub' && subscription.resourceType === 'channel') {
       const name = this.deps.resolveChannelName?.(subscription.resourceId);
       // Direct channels are named by their members' @handles.
@@ -461,6 +478,9 @@ export class ResourceSubscriptionService {
       (resource.resourceType === 'repository' || resource.resourceType === 'pull_request')
     ) {
       await validateGithubSubscriptionResource(resource.resourceType, resource.resourceId);
+    }
+    if (resource.provider === 'drone-hub' && resource.resourceType === 'issue' && this.deps.resolveIssue) {
+      if (!this.deps.resolveIssue(Number(resource.resourceId))) throw new Error(`unknown issue: I-${resource.resourceId}`);
     }
     let changeRequestResource: ChangeRequestSubscriptionTarget | null = null;
     if (resource.provider === 'drone-hub' && resource.resourceType === 'change_request') {
@@ -778,6 +798,10 @@ export class ResourceSubscriptionService {
     return subscriber;
   }
 
+  async publishIssue(event: IssueDomainEvent): Promise<void> {
+    for (const resourceEvent of issueResourceEvents(event)) await this.deps.repository.appendEvent(resourceEvent);
+  }
+
   async publishChangeRequest(event: ChangeRequestDomainEvent): Promise<void> {
     if (!isChangeRequestSubscriptionEvent(event.eventType)) return;
     await this.deps.repository.appendEvent(changeRequestSubscriptionEvent(event));
@@ -1072,7 +1096,9 @@ export class ResourceSubscriptionService {
         subscription.resourceType === 'question_request' ||
         subscription.resourceType === 'custom_event' ||
         subscription.resourceType === 'channel' ||
-        subscription.resourceType === 'workspace'
+        subscription.resourceType === 'workspace' ||
+        subscription.resourceType === 'issue' ||
+        subscription.resourceType === 'issues'
       )
         continue;
       if (subscription.resourceType === 'cron') {
@@ -1481,6 +1507,12 @@ function normalizeResource(
       resourceType,
       resourceId: normalizeChangeRequestSubscriptionId(resourceId),
     };
+  }
+  if (provider === 'drone-hub' && resourceType === 'issue') {
+    return { provider, resourceType, resourceId: normalizeIssueSubscriptionId(resourceId) };
+  }
+  if (provider === 'drone-hub' && resourceType === 'issues') {
+    return { provider, resourceType, resourceId: normalizeIssuesScopeSubscriptionId(resourceId) };
   }
   if (provider === 'drone-hub' && resourceType === 'workspace') {
     const id = String(resourceId ?? '').trim();

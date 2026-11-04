@@ -65,6 +65,7 @@ import { registerWorkflowMcpTools } from './workflows/workflow-mcp-tools';
 import { registerAgentChatWorkspaceTools } from './mcp-workspace-tools';
 import { registerCurrentWorktreeTool } from './mcp-worktree-tools';
 import { registerCanvasTopicTools } from './mcp-canvas-topic-tools';
+import { registerIssueMcpTools } from './issues/issue-mcp-tools';
 import { topicsEnabledForAgents } from './topics/topic-hooks';
 import { CHANNEL_READ_ONLY_MCP_TOOL_NAMES, registerChannelMcpTools } from './channels/channel-mcp-tools';
 import type { WorkspaceToolDefinition } from './assistant/workspace-tool-definitions';
@@ -325,6 +326,7 @@ export function droneHubMcpInstructions(): string {
 const DRONE_HUB_MCP_INSTRUCTION_LINES = [
   "Worktrees: whenever you create a git worktree, cd into one, or switch which worktree you work in, call set_current_worktree right away with its path or branch; call it with clear: true when you are back in the drone's main checkout. The user's canvas and Changes explorer show each chat's worktree from this report only.",
   "Canvas topics are the user's boards for one piece of work; list_canvas_topics reads them and add_to_canvas_topic puts drones, chats, groups, workspaces, files, worktrees or change requests on one when the user asks.",
+  "When you find work that shouldn't be done now (a follow-up, a bug, an idea), log it with create_issue instead of doing it or noting it in the repository; list_issues with assignee 'me' shows the issues assigned to you. Refer to issues as I-12.",
 ];
 
 function toolResult(data: Record<string, unknown>): any {
@@ -2917,6 +2919,18 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
     });
   }
 
+  // Issues: work logged for later, by the user and agents.
+  if (workspaceChat) {
+    registerIssueMcpTools(server, {
+      chat: () => {
+        const principal = chatPrincipal(context) ?? workspaceChat;
+        return { chatId: principal.chatId, droneId: principal.droneId, chatName: principal.chatName };
+      },
+      requestJson,
+      toolResult,
+    });
+  }
+
   // Channels the user added this chat to: read, post, and choose what wakes it.
   if (workspaceChat) {
     registerChannelMcpTools(server, {
@@ -4089,10 +4103,10 @@ function registerTools(server: McpServer, context: McpToolRegistrationContext) {
     {
       title: 'Subscribe to resource events',
       description:
-        'Subscribe this conversation to events. DroneHub chat IDs support chat.idle, chat.failed, and chat.questions_asked (the chat asked new questions with ask_questions; answer them with answer_questions or leave them for the user). Chat subscriptions also return idle, the current idle status; the subscription remains active for future events. If already idle, read_chat can retrieve its reply now. Native DroneHub change-request numbers support change_request.updated, change_request.merged, change_request.closed, change_request.comment.created (a new comment or reply; comments you write yourself are not delivered to you), change_request.comment.edited (someone changed the text of their comment; the event has the old and new text; your own edits are not delivered to you), and change_request.stack_updated (the Hub added a revision because of a stack: a request stacked on it landed into its source branch, or the request it was stacked on landed and it moved onto the destination of that request). Chat idle subscriptions do not require target-drone read access; without it, delivery includes status only, not message content. Chat failure, chat question, and change-request subscriptions require read access to their target drone. GitHub owner/repository supports pull_request.opened, pull_request.comment.created, pull_request.merged, and pull_request.closed. GitHub owner/repository#number supports pull_request.comment.created, pull_request.merged, and pull_request.closed. GitHub resources are validated directly with the Hub GitHub identity and do not need to be registered in DroneHub. DroneHub workspaces (resourceType workspace, resourceId a workspace id, name or link from list_workspaces this chat can read) support workspace.files_changed: each event lists the changed paths relative to the workspace root, marking removed ones; paths narrows it to glob patterns. Inside a git repository only files git does not ignore are reported. Changes this chat makes itself are reported too. Delivery uses the global or per-event queued/ASAP setting in DroneHub. Cursors are managed by DroneHub.',
+        'Subscribe this conversation to events. DroneHub chat IDs support chat.idle, chat.failed, and chat.questions_asked (the chat asked new questions with ask_questions; answer them with answer_questions or leave them for the user). Chat subscriptions also return idle, the current idle status; the subscription remains active for future events. If already idle, read_chat can retrieve its reply now. Native DroneHub change-request numbers support change_request.updated, change_request.merged, change_request.closed, change_request.comment.created (a new comment or reply; comments you write yourself are not delivered to you), change_request.comment.edited (someone changed the text of their comment; the event has the old and new text; your own edits are not delivered to you), and change_request.stack_updated (the Hub added a revision because of a stack: a request stacked on it landed into its source branch, or the request it was stacked on landed and it moved onto the destination of that request). Chat idle subscriptions do not require target-drone read access; without it, delivery includes status only, not message content. Chat failure, chat question, and change-request subscriptions require read access to their target drone. GitHub owner/repository supports pull_request.opened, pull_request.comment.created, pull_request.merged, and pull_request.closed. GitHub owner/repository#number supports pull_request.comment.created, pull_request.merged, and pull_request.closed. GitHub resources are validated directly with the Hub GitHub identity and do not need to be registered in DroneHub. DroneHub workspaces (resourceType workspace, resourceId a workspace id, name or link from list_workspaces this chat can read) support workspace.files_changed: each event lists the changed paths relative to the workspace root, marking removed ones; paths narrows it to glob patterns. Inside a git repository only files git does not ignore are reported. Changes this chat makes itself are reported too. Issues: resourceType issue with resourceId an issue number (12 or I-12) supports issue.updated (title, description, assignee or scope changed), issue.status_changed and issue.comment.created; resourceType issues with resourceId all, profile, repo:<repository root> or topic:<topic id> supports issue.created and issue.status_changed for every issue in that scope. Issue changes and comments this chat makes itself are not delivered to it. Being assigned an issue does not notify a chat; subscribe to hear about it. Delivery uses the global or per-event queued/ASAP setting in DroneHub. Cursors are managed by DroneHub.',
       inputSchema: {
         provider: z.enum(['drone-hub', 'github']),
-        resourceType: z.enum(['chat', 'repository', 'pull_request', 'change_request', 'workspace']),
+        resourceType: z.enum(['chat', 'repository', 'pull_request', 'change_request', 'workspace', 'issue', 'issues']),
         resourceId: z.string(),
         events: z.array(resourceEventSchema).min(1),
         intent: z.string().optional(),
@@ -4497,6 +4511,10 @@ const CHANGE_REQUEST_AGENT_REFUSED_TOOLS = new Set<string>([
   'clone_chat',
   'create_drone',
   'clone_drone',
+  // Issues are written by chats doing the work; a review agent reports in its comments.
+  'create_issue',
+  'update_issue',
+  'comment_on_issue',
 ]);
 
 function authorizeChangeRequestAgentTool(name: string, requestNumber: number, tool: string, args: any): void {

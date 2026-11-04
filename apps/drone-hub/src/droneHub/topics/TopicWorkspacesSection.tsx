@@ -1,45 +1,20 @@
 import React from 'react';
-import { formatWorkspaceLink } from '@drone/assistant-chat';
 import type { CanvasTopic } from '@drone/hub-model';
 import { UiActionMenu, UiButton } from '../../ui';
-import { requestJson } from '../http';
 import { loadUserWorkspaces, type UserWorkspace } from '../workspaces/workspaces-client';
-import type { DroneFsEntry, DroneFsListPayload } from '../types';
-import { topicsApi, type TopicDetail, type TopicWorkspaceView } from './topics-api';
+import { topicsApi, type TopicDetail } from './topics-api';
 import { TopicNameInput } from './TopicsSidebarSection';
 import { IconLinked } from './TopicChip';
 
 const errorText = (cause: any) => String(cause?.message ?? cause);
 
-/** Markdown files at the top of a workspace: candidates for the status document. */
-function useMarkdownFiles(workspace: TopicWorkspaceView | null): DroneFsEntry[] {
-  const [entries, setEntries] = React.useState<DroneFsEntry[]>([]);
-  React.useEffect(() => {
-    if (!workspace) return;
-    let cancelled = false;
-    requestJson<Extract<DroneFsListPayload, { ok: true }>>(`/api/drones/${encodeURIComponent(workspace.browseId)}/fs/list?path=`)
-      .then((listing) => {
-        if (!cancelled) setEntries(listing.entries.filter((entry) => entry.kind === 'file' && /\.(md|markdown)$/i.test(entry.name)));
-      })
-      .catch(() => {
-        if (!cancelled) setEntries([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [workspace]);
-  return entries;
-}
-
 /**
  * The Topic's workspaces, on its Overview: its own first, then linked ones, with making one, linking one you have,
- * unlinking, and picking the status document. Their files show in the File Explorer while you work in the Topic.
+ * and unlinking. The default one's index.html and status.md show above, as the Topic's page and status. Their files show in the File Explorer while you work in the Topic.
  */
 export function TopicWorkspacesSection({ topic, detail, onError }: { topic: CanvasTopic; detail: TopicDetail; onError: (message: string) => void }) {
   const [creating, setCreating] = React.useState(false);
   const [linkable, setLinkable] = React.useState<UserWorkspace[] | null>(null);
-  const statusHome = detail.workspaces.find((workspace) => workspace.default) ?? detail.workspaces[0] ?? null;
-  const markdown = useMarkdownFiles(statusHome);
   const run = (work: Promise<unknown>) => void work.catch((cause) => onError(errorText(cause)));
 
   React.useEffect(() => {
@@ -106,26 +81,6 @@ export function TopicWorkspacesSection({ topic, detail, onError }: { topic: Canv
           : [{ kind: 'label' as const, id: 'none', label: 'Every workspace is here already' }]}
         onSelect={(id) => run(topicsApi.linkWorkspace(topic.id, id))}
       />
-      {statusHome && markdown.length ? (
-        <UiActionMenu
-          label="Status document"
-          triggerContent={<span className="px-1 text-12">Status document…</span>}
-          size="small"
-          entries={[
-            ...markdown.map((entry) => ({
-              id: entry.name,
-              label: entry.name,
-              checked: topic.statusDocLink === formatWorkspaceLink({ workspace: statusHome.name, path: entry.name, line: null, column: null }),
-              selectionRole: 'radio' as const,
-            })),
-            ...(topic.statusDocLink ? [{ kind: 'separator' as const, id: 'separator' }, { id: '', label: 'No status document' }] : []),
-          ]}
-          onSelect={(name) => run(topicsApi.setStatusDocument(
-            topic.id,
-            name ? formatWorkspaceLink({ workspace: statusHome.name, path: name, line: null, column: null }) : '',
-          ))}
-        />
-      ) : null}
     </div>
   );
 }

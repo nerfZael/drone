@@ -551,11 +551,6 @@ export class TopicService {
     });
   }
 
-  async setStatusDocument(topicId: string, link: string): Promise<void> {
-    await this.requireTopic(topicId);
-    await this.deps.topics.applyInternal([{ type: 'set-status-doc', topicId, link }]);
-  }
-
   // ---------------------------------------------------------------------------------------------------- trash
 
   /**

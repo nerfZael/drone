@@ -22,6 +22,7 @@ export function RequestOverview({
   resolveImageSrc,
   aside,
   children,
+  frameDescription,
 }: {
   id: string;
   labelledBy: string;
@@ -33,6 +34,8 @@ export function RequestOverview({
   aside?: React.ReactNode;
   /** Extra content under the description, such as a timeline. */
   children?: React.ReactNode;
+  /** Wraps the description, such as with tabs for a page beside it. */
+  frameDescription?: (description: React.ReactNode) => React.ReactNode;
 }) {
   const normalizedDescription = description.trim();
   return (
@@ -44,16 +47,18 @@ export function RequestOverview({
     >
       <div className="grid w-full max-w-5xl gap-8 lg:grid-cols-[minmax(0,1fr)_18.5rem] lg:gap-10">
         <section className="min-w-0">
-          {normalizedDescription ? (
-            <MarkdownMessage
-              text={normalizedDescription}
-              className="dh-markdown text-11"
-              resolveImageSrc={resolveImageSrc}
-            />
-          ) : (
-            <p className="text-11 italic text-[var(--muted)]">
-              No description was provided.
-            </p>
+          {(frameDescription ?? ((node: React.ReactNode) => node))(
+            normalizedDescription ? (
+              <MarkdownMessage
+                text={normalizedDescription}
+                className="dh-markdown text-11"
+                resolveImageSrc={resolveImageSrc}
+              />
+            ) : (
+              <p className="text-11 italic text-[var(--muted)]">
+                No description was provided.
+              </p>
+            ),
           )}
           {children}
         </section>

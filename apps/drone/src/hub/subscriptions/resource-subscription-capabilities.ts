@@ -1,4 +1,5 @@
 import { CHANGE_REQUEST_SUBSCRIPTION_EVENTS } from './change-request-subscription-events';
+import { ISSUE_SUBSCRIPTION_EVENTS, ISSUES_SUBSCRIPTION_EVENTS } from './issue-subscription-events';
 import type {
   ResourceEvent,
   ResourceSubscriptionEventType,
@@ -29,6 +30,8 @@ export const MCP_RESOURCE_SUBSCRIPTION_EVENTS = [
   ...GITHUB_REPOSITORY_EVENTS,
   ...CHANGE_REQUEST_SUBSCRIPTION_EVENTS,
   ...WORKSPACE_EVENTS,
+  'issue.created',
+  ...ISSUE_SUBSCRIPTION_EVENTS,
 ] as const;
 
 type ResourceSubscriptionCapability = {
@@ -68,6 +71,14 @@ const RESOURCE_SUBSCRIPTION_CAPABILITIES: Partial<
   },
   'drone-hub/workspace': {
     supportedEvents: WORKSPACE_EVENTS,
+    terminalEvents: [],
+  },
+  'drone-hub/issue': {
+    supportedEvents: ISSUE_SUBSCRIPTION_EVENTS,
+    terminalEvents: [],
+  },
+  'drone-hub/issues': {
+    supportedEvents: ISSUES_SUBSCRIPTION_EVENTS,
     terminalEvents: [],
   },
   'github/repository': {

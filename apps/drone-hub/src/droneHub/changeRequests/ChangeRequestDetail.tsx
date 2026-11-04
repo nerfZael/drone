@@ -38,6 +38,8 @@ import { ChangeRequestTimeline } from './ChangeRequestTimeline';
 import { ChangeRequestGithubMirrorPanel } from './ChangeRequestGithubMirrorPanel';
 import { ChangeRequestLandPanel } from './ChangeRequestLandPanel';
 import { requestOpenChangeRequest } from './change-request-navigation';
+import { ComposerHomeContext, HomeFiles, insertAtCursor, useHomeAttachments, type ThingHome } from '../homes/home-attachments';
+import { HomePageSwitch } from '../homes/home-page';
 import { CommentComposer, CommentThread, RequestDroneContext, useChangeRequestThreads } from './ChangeRequestComments';
 import type { DiffComments, DiffCommentSide } from '../changes/DiffBlock';
 import {
@@ -51,6 +53,7 @@ import {
   revertChangeRequest,
   setChangeRequestFollowSource,
   updateChangeRequest,
+  loadChangeRequestHome,
 } from './change-request-api';
 import {
   readPullRequestMergeMethod,
@@ -71,7 +74,34 @@ import {
 type ChangesPayload = Pick<ChangeRequestChanges, 'counts' | 'entries' | 'revision'> & { ok: true };
 type ReviewPayload = Extract<RepoPullRequestChangesPayload, { ok: true }>;
 
-export function ChangeRequestDetail({
+/** The request's home, once known: pasted and dropped files in its description and comments go there. */
+function useChangeRequestHome(requestNumber: number): ThingHome | null {
+  const [home, setHome] = React.useState<ThingHome | null>(null);
+  React.useEffect(() => {
+    let cancelled = false;
+    setHome(null);
+    loadChangeRequestHome(requestNumber)
+      .then((value) => {
+        if (!cancelled) setHome(value);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [requestNumber]);
+  return home;
+}
+
+export function ChangeRequestDetail(props: React.ComponentProps<typeof ChangeRequestDetailBody>) {
+  const home = useChangeRequestHome(props.request.number);
+  return (
+    <ComposerHomeContext.Provider value={home}>
+      <ChangeRequestDetailBody {...props} />
+    </ComposerHomeContext.Provider>
+  );
+}
+
+function ChangeRequestDetailBody({
   request,
   droneId,
   showChatName,
@@ -107,6 +137,12 @@ export function ChangeRequestDetail({
   const [showLand, setShowLand] = React.useState(false);
   const [draftTitle, setDraftTitle] = React.useState(request.title);
   const [draftDescription, setDraftDescription] = React.useState(request.description);
+  const descriptionRef = React.useRef<HTMLTextAreaElement>(null);
+  const descriptionAttachments = useHomeAttachments(
+    React.useContext(ComposerHomeContext),
+    (snippet) => insertAtCursor(descriptionRef.current, setDraftDescription, snippet),
+    "the request's home",
+  );
   const [draftDestination, setDraftDestination] = React.useState(request.destinationBranch);
   const [draftLocation, setDraftLocation] = React.useState(destinationLocationId(request));
   const [draftCreateFrom, setDraftCreateFrom] = React.useState(request.destination.createFrom ?? '');
@@ -596,11 +632,16 @@ export function ChangeRequestDetail({
           <label className="min-w-0 text-9 text-[var(--muted-dim)] md:col-span-2">
             Description
             <textarea
+              ref={descriptionRef}
               value={draftDescription}
               onChange={(event) => setDraftDescription(event.target.value)}
+              onPaste={descriptionAttachments.onPaste}
+              onDrop={descriptionAttachments.onDrop}
+              placeholder="Markdown. Paste or drop screenshots to save them in the request's home."
               rows={2}
               className="mt-1 w-full resize-y rounded-[var(--radius-medium)] border border-[var(--field-border)] bg-[var(--field-bg)] px-2.5 py-2 text-11 text-[var(--field-fg)] focus:border-[var(--accent-muted)] focus:outline-none"
             />
+            {descriptionAttachments.note ? <span className="mt-1 block text-10 text-[var(--muted)]">{descriptionAttachments.note}</span> : null}
           </label>
           <div className="flex justify-end gap-1 md:col-span-2">
             <UiToolbarButton size="xsmall" onClick={() => setEditing(false)}>
@@ -985,6 +1026,7 @@ function ChangeRequestOverview({
   followDisabled: boolean;
   onSetFollow: (enabled: boolean) => void;
 }) {
+  const home = React.useContext(ComposerHomeContext);
   const follow = request.followSource ?? { enabled: false, pausedReason: null };
   // Read on every render: the drone summaries re-render the app, and with it this view.
   const author = chatPresence(request.chatId, request.droneId);
@@ -1019,6 +1061,10 @@ function ChangeRequestOverview({
       labelledBy={`change-request-${request.number}-overview-tab`}
       description={request.description}
       resolveImageSrc={resolveImageSrc}
+      // An index.html in the request's home is its page; the description is a tab beside it.
+      frameDescription={(description) => (
+        <HomePageSwitch kind="change-request" home={home} otherLabel="Description" other={description} />
+      )}
       facts={[
         {
           label: 'Created by',
@@ -1090,6 +1136,22 @@ function ChangeRequestOverview({
                   >
                     {follow.enabled ? (follow.pausedReason ? 'Resume' : 'Turn off') : 'Turn on'}
                   </UiToolbarButton>
+                ),
+              },
+            ]
+          : []),
+        ...(home
+          ? [
+              {
+                label: 'Home',
+                value: 'Files beside the change: screenshots and notes',
+                content: (
+                  <HomeFiles
+                    home={home}
+                    listUrl={`/api/change-requests/${request.number}/home-file?path=`}
+                    revision={revision}
+                    emptyText="Nothing yet. The request's chat can save screenshots here; paste or drop them into a comment."
+                  />
                 ),
               },
             ]

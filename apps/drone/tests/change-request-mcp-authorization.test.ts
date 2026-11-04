@@ -74,3 +74,14 @@ test('comment tools are open to any chat that can read the request', () => {
     ).not.toThrow();
   }
 });
+
+test("a change request's review agent reads issues and homes but doesn't write issues", () => {
+  const agent = { ...principal, changeRequestAgent: { requestNumber: 4 } };
+  for (const tool of ['list_issues', 'get_issue', 'read_issue_file', 'read_change_request_home_file']) {
+    expect(() => authorizeDroneHubMcpTool({ principal: agent } as any, tool, { issue: 'I-1', requestNumber: 4 })).not.toThrow();
+  }
+  for (const tool of ['create_issue', 'update_issue', 'comment_on_issue']) {
+    expect(() => authorizeDroneHubMcpTool({ principal: agent } as any, tool, { title: 'x', issue: 'I-1' })).toThrow('change request agent');
+  }
+  expect(() => authorizeDroneHubMcpTool({ principal } as any, 'create_issue', { title: 'x' })).not.toThrow();
+});

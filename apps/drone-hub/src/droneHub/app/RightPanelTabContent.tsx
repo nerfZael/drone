@@ -48,6 +48,7 @@ const loadDroneTerminalDock = async () => (await import('../terminal/DroneTermin
 const loadWhiteboardDock = async () => (await import('../whiteboard/WhiteboardDock')).WhiteboardDock;
 const loadDroneWorkflowsDock = async () => (await import('../workflows/DroneWorkflowsDock')).DroneWorkflowsDock;
 const loadChannelsDock = async () => (await import('../channels/ChannelsDock')).ChannelsDock;
+const loadIssuesDock = async () => (await import('../issues/IssuesDock')).IssuesDock;
 const loadDroneEditorDock = async () => (await import('./DroneEditorDock')).DroneEditorDock;
 const loadDroneEditorWorkspace = async () => (await import('./DroneEditorWorkspace')).DroneEditorWorkspace;
 
@@ -392,6 +393,12 @@ export function RightPanelTabContent(props: RightPanelTabContentProps) {
       return (
         <PaneModule tab={tab} load={loadChannelsDock}>
           {(ChannelsDock) => <ChannelsDock droneById={droneById} onOpenChat={onActivateChatFromCanvas} followCurrentTopic />}
+        </PaneModule>
+      );
+    case 'issues':
+      return (
+        <PaneModule tab={tab} load={loadIssuesDock}>
+          {(IssuesDock) => <IssuesDock />}
         </PaneModule>
       );
     case 'workflows':

@@ -1,6 +1,5 @@
 import React from 'react';
 import { useAppConfirmDialog } from '../../ui/AppConfirmDialog';
-import { UiButton } from '../../ui/components';
 import {
   buildIsolatedHtmlPreviewDocument,
   HTML_PREVIEW_IFRAME_SANDBOX,
@@ -97,25 +96,29 @@ function HtmlPreviewSession({ source, fileName, droneId, filePath, onOpenLink }:
     }
   }
 
+  const isolationText = allowExternalResources
+    ? 'External resources enabled: scripts and network requests can run. Storage and direct DroneHub access remain blocked. Click to return to the isolated preview.'
+    : 'Isolated preview: local images and inline scripts work; external resources, network, storage, and DroneHub access are blocked. Click to enable external resources.';
   return (
-    <div className="flex h-full min-h-0 flex-col bg-white">
-      <div className="flex shrink-0 items-center gap-2 border-b border-[var(--border-subtle)] bg-[var(--panel-alt)] px-3 py-1.5 text-10 text-[var(--muted)]">
-        <span
-          className={`inline-block h-1.5 w-1.5 shrink-0 rounded-full ${allowExternalResources ? 'bg-[var(--yellow)]' : 'bg-[var(--green)]'}`}
-          aria-hidden="true"
-        />
-        <span className="flex-1">
-          {allowExternalResources
-            ? 'External resources enabled: scripts and network requests can run. Storage and direct DroneHub access remain blocked.'
-            : 'Isolated preview: local images and inline scripts work; external resources, network, storage, and DroneHub access are blocked.'}
-        </span>
-        <UiButton
-          disabled={confirming}
-          onClick={() => allowExternalResources ? setAllowExternalResources(false) : void enableExternalResources()}
-        >
-          {allowExternalResources ? 'Return to isolated preview' : 'Enable external resources'}
-        </UiButton>
-      </div>
+    <div className="relative flex h-full min-h-0 flex-col bg-white">
+      {/* The preview's isolation, as a small shield in its corner: the page keeps the room. */}
+      <button
+        type="button"
+        disabled={confirming}
+        onClick={() => allowExternalResources ? setAllowExternalResources(false) : void enableExternalResources()}
+        title={isolationText}
+        aria-label={isolationText}
+        aria-pressed={allowExternalResources}
+        className={`absolute right-1.5 top-1.5 z-10 inline-flex h-6 w-6 items-center justify-center rounded-full border bg-[var(--panel)] shadow-sm transition-opacity hover:opacity-100 focus-visible:opacity-100 ${
+          // Enabled external resources stay plainly visible; the usual isolated state stays faint.
+          allowExternalResources ? 'border-[var(--yellow)] text-[var(--yellow)]' : 'border-[var(--border-subtle)] text-[var(--green)] opacity-60'
+        }`}
+      >
+        <svg viewBox="0 0 24 24" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M12 3l7 3v5c0 4.5-3 8.2-7 10-4-1.8-7-5.5-7-10V6l7-3z" />
+          {allowExternalResources ? <path d="M12 8v4M12 16h.01" /> : <path d="M9 12l2 2 4-4" />}
+        </svg>
+      </button>
       {preview.error ? <div role={source == null ? 'alert' : 'status'} className="shrink-0 bg-[var(--panel-alt)] px-3 py-1.5 text-10 text-[var(--muted)]">
         {source == null ? `Could not load the preview: ${preview.error}` : `Local images are unavailable: ${preview.error}`}
       </div> : null}

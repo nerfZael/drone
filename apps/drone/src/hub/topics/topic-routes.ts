@@ -159,10 +159,6 @@ export function registerTopicRoutes(
     await service.setMemberAccess(params.id!, String(body?.chatId ?? ''), String(body?.workspaceId ?? ''), level);
   }));
 
-  router.post('/api/topics/:id/status-document', handle(async ({ actor, params, body }) => {
-    userOnly(actor, 'choose the status document');
-    await service.setStatusDocument(params.id!, String(body?.link ?? ''));
-  }));
 }
 
 function actorFromQuery(url: URL) {

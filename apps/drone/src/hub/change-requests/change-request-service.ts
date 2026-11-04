@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 
 import { guessImageMimeType, guessVideoMimeType } from '../filesystem-media';
+import { reportIssueMentions } from '../issues/issue-hooks';
 
 import {
   ChangeRequestAgentCheckouts,
@@ -276,6 +277,12 @@ export class ChangeRequestService {
         revision,
       );
       await this.rememberSourceTip(store, created, source.headSha);
+      reportIssueMentions(`${created.title}\n${created.description}`, {
+        sourceKind: 'change-request',
+        sourceId: created.id,
+        sourceLabel: `#${created.number} ${created.title}`,
+        source: { number: created.number, droneId: created.droneId },
+      });
       return await this.view(created);
     } catch (error) {
       if (revision) await this.capture.discard(store, revision);
@@ -492,6 +499,14 @@ export class ChangeRequestService {
         : {}),
     };
     if (Object.keys(changes).length === 0) return;
+    if (changes.title || changes.description) {
+      reportIssueMentions(`${after.title}\n${after.description}`, {
+        sourceKind: 'change-request',
+        sourceId: after.id,
+        sourceLabel: `#${after.number} ${after.title}`,
+        source: { number: after.number, droneId: after.droneId },
+      });
+    }
     await this.deps.repository.insertActivity(after.id, {
       id: crypto.randomUUID(),
       requestNumber: after.number,
@@ -1098,6 +1113,12 @@ export class ChangeRequestService {
       input,
       actor,
     );
+    reportIssueMentions(String(input.body ?? ''), {
+      sourceKind: 'change-request',
+      sourceId: added.commentId,
+      sourceLabel: `#${record.number} comment`,
+      source: { number: record.number, droneId: record.droneId },
+    });
     const threads = await this.comments.list(store, record, this.currentRevision(record));
     return { thread: threads.find((thread) => thread.threadId === added.threadId)! };
   }

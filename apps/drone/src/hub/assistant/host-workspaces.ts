@@ -8,6 +8,8 @@ import { loadDroneSummaryRegistry } from '../drone-summary-registry';
 import { readCanonicalDroneLifecycleModel } from '../canonical-drone-read-model';
 import { userWorkspaces, userWorkspaceTargetId } from '../user-workspaces';
 import { chatHomes, chatHomeTargetId, type ChatHome } from '../chat-homes';
+import { issueHomes, issueHomeTargetId, type IssueHome } from '../issues/issue-homes';
+import { changeRequestHomes, changeRequestHomeTargetId } from '../change-requests/change-request-homes';
 
 export type HostWorkspace = {
   id: string;
@@ -21,6 +23,10 @@ export type HostWorkspace = {
   userWorkspace?: true;
   /** Set when the folder is an agent chat's home, deleted with the chat. */
   chatHome?: { chatId: string; droneId: string; chatName: string; droneName: string };
+  /** Set when the folder is an issue's home (`I-12`). */
+  issueHome?: { number: number };
+  /** Set when the folder is a change request's home (`CR-12`). */
+  changeRequestHome?: { number: number };
 };
 
 export function hostWorkspaceFilesystemEntry(workspace: HostWorkspace) {
@@ -74,6 +80,8 @@ export function buildHostWorkspaces(
   repositories: string[],
   added: Array<{ id: string; name: string; root: string }> = [],
   homes: ChatHome[] = [],
+  issueHomeFolders: IssueHome[] = [],
+  changeRequestHomeFolders: Array<{ number: number; root: string }> = [],
 ): HostWorkspace[] {
   const repoPaths = new Set(
     [...repositories, ...drones.map((drone) => drone.repoPath ?? '')]
@@ -124,22 +132,48 @@ export function buildHostWorkspaces(
       chatHome: { chatId: item.chatId, droneId: item.droneId, chatName: item.chatName, droneName },
     };
   });
-  return [...discovered, ...user, ...home].sort((a, b) => a.path.localeCompare(b.path));
+  const issue: HostWorkspace[] = issueHomeFolders.map((item) => {
+    const id = issueHomeTargetId(item.number);
+    return {
+      id,
+      workspaceId: id.slice('host:'.length),
+      name: `I-${item.number} home`,
+      path: path.resolve(item.root),
+      repository: false,
+      issueHome: { number: item.number },
+    };
+  });
+  const changeRequest: HostWorkspace[] = changeRequestHomeFolders.map((item) => {
+    const id = changeRequestHomeTargetId(item.number);
+    return {
+      id,
+      workspaceId: id.slice('host:'.length),
+      name: `Change request #${item.number} home`,
+      path: path.resolve(item.root),
+      repository: false,
+      changeRequestHome: { number: item.number },
+    };
+  });
+  return [...discovered, ...user, ...home, ...issue, ...changeRequest].sort((a, b) => a.path.localeCompare(b.path));
 }
 
 /** Resolve from the device's catalog, never from a client-supplied filesystem path. */
 export async function listHostWorkspaces(): Promise<HostWorkspace[]> {
-  const [registry, repositories, added, homes] = await Promise.all([
+  const [registry, repositories, added, homes, issueFolders, changeRequestFolders] = await Promise.all([
     // Folders need only each drone's runtime and paths, not its chats: this runs for every host file listing.
     readCanonicalDroneLifecycleModel() ?? loadDroneSummaryRegistry(),
     listCanonicalRepositories(),
     userWorkspaces().available(),
     chatHomes().list(),
+    issueHomes().list(),
+    changeRequestHomes().list(),
   ]);
   return buildHostWorkspaces(
     [...Object.values(registry.drones ?? {}), ...Object.values(registry.pending ?? {})] as any[],
     repositories.map((repo) => repo.path),
     added,
     homes,
+    issueFolders,
+    changeRequestFolders,
   );
 }

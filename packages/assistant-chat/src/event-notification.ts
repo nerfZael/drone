@@ -257,6 +257,8 @@ export function eventNotificationResourceTypeLabel(resourceTypeRaw: unknown): st
   if (resourceType === 'custom_event') return 'Custom event';
   if (resourceType === 'channel') return 'Channel';
   if (resourceType === 'workspace') return 'Workspace';
+  if (resourceType === 'issue') return 'Issue';
+  if (resourceType === 'issues') return 'Issues';
   return resourceType.replace(/_/g, ' ') || 'Resource';
 }
 
@@ -282,6 +284,10 @@ export function eventNotificationEventLabel(eventTypeRaw: unknown): string {
     'channel.mention': 'Channel mention',
     'channel.direct_from_user': 'Your direct messages',
     'workspace.files_changed': 'Files changed',
+    'issue.created': 'Issue logged',
+    'issue.updated': 'Issue changed',
+    'issue.status_changed': 'Issue status',
+    'issue.comment.created': 'Issue comment',
   };
   return (
     labels[eventType] ||
@@ -407,6 +413,17 @@ export function eventNotificationResourceLabel(input: {
       const timeZone = String(content?.timeZone ?? '').trim();
       const schedule = [description || expression, timeZone].filter(Boolean).join(' · ');
       if (schedule) return `${type} · ${schedule}`;
+    } catch {
+      // Fall back to the resource ID for legacy or truncated notifications.
+    }
+  }
+  if (['issue', 'issues'].includes(String(input.resourceType ?? '').trim())) {
+    try {
+      const content = JSON.parse(String(input.providerContentText ?? '')) as Record<string, unknown>;
+      const reference = String(content?.reference ?? '').trim();
+      const title = String(content?.title ?? '').trim();
+      const label = [reference, title].filter(Boolean).join(' ');
+      if (label) return `${type} · ${label}`;
     } catch {
       // Fall back to the resource ID for legacy or truncated notifications.
     }

@@ -306,7 +306,7 @@ const ASSISTANT_TOOL_SUMMARY_DEFINITIONS: AssistantToolSummary[] = [
     label: 'Subscribe to resource events',
     category: 'chats',
     description:
-      'Resume this conversation when selected DroneHub chat, change-request, or GitHub events occur.',
+      'Resume this conversation when selected DroneHub chat, change-request, issue, or GitHub events occur.',
   },
   {
     name: 'list_custom_events',
@@ -520,6 +520,12 @@ const ASSISTANT_TOOL_SUMMARY_DEFINITIONS: AssistantToolSummary[] = [
     description: 'Read comment threads on a change request, with current or outdated positions.',
   },
   {
+    name: 'read_change_request_home_file',
+    label: "Read a CR's home",
+    category: 'context',
+    description: "List or read files in a change request's home: screenshots and notes beside the change.",
+  },
+  {
     name: 'comment_on_change_request',
     label: 'Comment on CR',
     category: 'actions',
@@ -678,6 +684,7 @@ const DRONE_HUB_MCP_TOOL_NAMES = new Set([
   'publish_change_request',
   'revert_change_request',
   'list_change_request_comments',
+  'read_change_request_home_file',
   'comment_on_change_request',
   'resolve_change_request_thread',
   'edit_change_request_comment',

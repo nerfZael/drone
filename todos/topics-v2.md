@@ -621,3 +621,7 @@ directly.
   `~/drone/topics/<topic>/<workspace>`, next to the existing `~/drone` workspaces and
   Companion home. Renaming the Topic doesn't move the folder.
   ✅ ✏️ The proposal.
+
+✏️ 2026-11-04 (built on feat/issues): the status document setting is replaced by files at the root of the Topic's
+workspace: `index.html` (its page) and `status.md`, shown on the Overview with Page / Status tabs; with neither, the
+Overview lists members. See todos/issues.md, "Pages".

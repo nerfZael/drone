@@ -10,7 +10,7 @@ import { getArchiveStore } from './archive/archive-store';
 import { captureLegacyTerminalSnapshot } from './terminal-legacy-snapshot';
 import { readChatIdleStatus } from './chat-idle-status';
 import { getChatQuestionRequestService } from './chat-question-requests';
-import { ExpiringMap } from '@drone/hub-model';
+import { ExpiringMap, issueScopeFromKey } from '@drone/hub-model';
 import { getCodexOpenRouterCatalog } from './codex-openrouter-catalog';
 import { registerUsageRoutes } from './routes/usage-routes';
 import { registerChatStepsRoutes } from './routes/chat-steps-routes';
@@ -356,6 +356,10 @@ import { registerCanvasTopicRoutes } from './routes/canvas-topic-routes';
 import { canvasTopics } from './canvas-topics';
 import { userWorkspaces } from './user-workspaces';
 import { setUpTopics } from './topics/topic-setup';
+import { setUpIssues } from './issues/issue-setup';
+import { createChangeRequestHomeKeeper } from './change-requests/change-request-home-access';
+import { changeRequestHomes } from './change-requests/change-request-homes';
+import type { IssueService } from './issues/issue-service';
 import { appendBranchHistory, chatBranches } from './topics/topic-branches';
 import { chatHomes } from './chat-homes';
 import { registerFolderWorkspace, resolveFolderWorkspace } from './folder-workspaces';
@@ -5807,6 +5811,8 @@ async function startDroneHubApiServerWithLifecycle(
     if (!option.path) throw new Error(`Workspace ${target.name} has no folder to watch.`);
     return { id: target.id, name: option.name, runtime: 'host', root: option.path };
   };
+  // Set once issues are up (further down); subscriptions read issue titles and scope names through it.
+  let issueServiceForSubscriptions: IssueService | null = null;
   const resourceSubscriptionService = resourceSubscriptionRepository
     ? new ResourceSubscriptionService({
         repository: resourceSubscriptionRepository,
@@ -5822,6 +5828,14 @@ async function startDroneHubApiServerWithLifecycle(
         readCustomEventHistorySourceIds:
           createCustomEventHistorySourceReader(loadCanonicalActiveModel),
         resolveChannelName: (channelId) => channelRepository?.getChannel(channelId)?.name ?? null,
+        resolveIssue: (issueNumber) => {
+          const issue = issueServiceForSubscriptions?.find(issueNumber);
+          return issue ? { number: issue.number, title: issue.title } : null;
+        },
+        issueScopeLabel: (scopeKey) => {
+          const scope = issueScopeFromKey(scopeKey);
+          return scope && issueServiceForSubscriptions ? issueServiceForSubscriptions.scopeLabel(scope) : null;
+        },
         authorizeDelivery: createResourceSubscriptionDeliveryAuthorizer({
           resolveChatResource: (resourceId) =>
             resourceSubscriptionRepository.resolveChatResource(resourceId),
@@ -6092,6 +6106,11 @@ async function startDroneHubApiServerWithLifecycle(
   registerChatQuestionRoutes(apiRouter, hubApplication.questions);
   registerClaudeBackgroundTaskRoutes(apiRouter, claudeBackgroundTasksForChat);
   registerAgentRunDiffRoutes(apiRouter);
+  const changeRequestHomeKeeper = createChangeRequestHomeKeeper({
+    homes: changeRequestHomes(),
+    workspaces: agentChatWorkspaces,
+    log: hubLog,
+  });
   const changeRequestFeature = registerChangeRequestFeature(apiRouter, {
     writeSseEvent: writeHubSseEvent,
     nowIso,
@@ -6158,10 +6177,29 @@ async function startDroneHubApiServerWithLifecycle(
     onGithubChanged: clearGithubPullRequestListCache,
     deliverEvent: async (event) => {
       await resourceSubscriptionService?.publishChangeRequest(event);
+      await changeRequestHomeKeeper.follow({ ...event.request, number: event.requestNumber });
     },
+    grantAuthorHome: (request) => changeRequestHomeKeeper.follow(request),
     log: hubLog,
   });
   registerBackgroundResource('change request events', changeRequestFeature.stop);
+  // Homes of requests that landed or closed a month ago go to the archive: soon after start, then every six hours.
+  const sweepChangeRequestHomes = () => {
+    void changeRequestHomeKeeper
+      .sweep((requestNumber) => getChangeRequestRepository().getByNumber(requestNumber))
+      .then((archived) => {
+        if (archived.length) hubLog('info', 'archived change request homes', { requestNumbers: archived });
+      })
+      .catch((error: unknown) => hubLog('warn', 'change request home sweep failed', { error: error instanceof Error ? error.message : String(error) }));
+  };
+  const changeRequestHomeSweepStart = setTimeout(sweepChangeRequestHomes, 5 * 60_000);
+  changeRequestHomeSweepStart.unref?.();
+  const changeRequestHomeSweep = setInterval(sweepChangeRequestHomes, 6 * 60 * 60_000);
+  changeRequestHomeSweep.unref?.();
+  registerBackgroundResource('change request home sweep', async () => {
+    clearTimeout(changeRequestHomeSweepStart);
+    clearInterval(changeRequestHomeSweep);
+  });
   const changeRequestService = changeRequestFeature.service;
   const changeRequestAgentFeature = registerChangeRequestAgentFeature(apiRouter, {
     changeRequests: changeRequestService
@@ -6388,6 +6426,20 @@ async function startDroneHubApiServerWithLifecycle(
     channelService,
     (chatId) => resourceSubscriptionRepository?.resolveChatResource(chatId) ?? null,
   );
+  const issueService = setUpIssues({
+    router: apiRouter,
+    database: resourceSubscriptionDatabase ?? null,
+    resolveChat: (chatId) => resourceSubscriptionRepository?.resolveChatResource(chatId) ?? null,
+    workspaces: agentChatWorkspaces,
+    repoOf: (chat) => {
+      const model: any = readCanonicalChatActivityModel(chat.droneId, chat.chatName);
+      const drone = model?.drones?.[chat.droneId];
+      return String(drone?.repoPath ?? '').trim() || null;
+    },
+    publish: (event) => resourceSubscriptionService?.publishIssue(event),
+    log: hubLog,
+  });
+  issueServiceForSubscriptions = issueService;
   setUpTopics({
     router: apiRouter,
     channels: channelService,
