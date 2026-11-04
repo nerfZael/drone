@@ -9,8 +9,13 @@ export function TopicChannelsTab({ topic, detail }: { topic: CanvasTopic; detail
   const { droneById, openChat } = useTopicsContext();
   const channelIds = React.useMemo(() => new Set(detail.channels.map((channel) => channel.id)), [detail.channels]);
   const filter = React.useMemo(
-    () => ({ topicId: topic.id, channelIds, createChannel: (name: string) => topicsApi.createChannel(topic.id, name) }),
-    [topic.id, channelIds],
+    () => ({
+      topicId: topic.id,
+      channelIds,
+      memberChatIds: new Set(detail.members.map((member) => member.chatId)),
+      createChannel: (name: string) => topicsApi.createChannel(topic.id, name),
+    }),
+    [topic.id, channelIds, detail.members],
   );
   if (!detail.full) {
     return (

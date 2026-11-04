@@ -30,9 +30,21 @@ import { MentionCount } from '../channels/MentionCount';
 import { setCurrentTopic, showInMainPane, useMainPaneView } from './topic-context-store';
 import { openAgent } from './agent-open';
 import { findUserDirectChannel } from './ChannelInChatSlot';
+import { agentConversationsAmong } from './agent-conversations';
+import { directTitle } from '../channels/ChannelsDock';
 
 const FOLDED_KEY = 'drone-hub:topics:folded';
 const SECTION_FOLDED_KEY = 'drone-hub:topics:section-folded';
+const BETWEEN_OPEN_KEY = 'drone-hub:topics:between-agents-open';
+
+function readBetweenOpen(): Record<string, boolean> {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(BETWEEN_OPEN_KEY) ?? '{}');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch {
+    return {};
+  }
+}
 
 function readSectionFolded(): boolean {
   try {
@@ -100,6 +112,17 @@ export function TopicsSidebarSection() {
   const channels = useChannelList();
   const confirm = useAppConfirmDialog();
   const [folded, setFolded] = React.useState<Record<string, boolean>>(() => (typeof window === 'undefined' ? {} : readFolded()));
+  // Between agents starts folded under each Topic.
+  const [betweenOpen, setBetweenOpen] = React.useState<Record<string, boolean>>(() => (typeof window === 'undefined' ? {} : readBetweenOpen()));
+  const toggleBetween = (topicId: string) => setBetweenOpen((current) => {
+    const next = { ...current, [topicId]: !current[topicId] };
+    try {
+      window.localStorage.setItem(BETWEEN_OPEN_KEY, JSON.stringify(next));
+    } catch {
+      // Remembered only where storage works.
+    }
+    return next;
+  });
   const [sectionFolded, setSectionFolded] = React.useState<boolean>(() => readSectionFolded());
   const [menu, setMenu] = React.useState<{ x: number; y: number; topic: CanvasTopic } | null>(null);
   const [chatMenu, setChatMenu] = React.useState<{ x: number; y: number; topic: CanvasTopic; chatId: string; droneId: string; chatName: string; owned: boolean } | null>(null);
@@ -260,6 +283,10 @@ export function TopicsSidebarSection() {
           .map((chatId) => ({ chatId, found: findChatById(drones, chatId), owned: owners.chats[chatId] === topic.id }))
           .filter((member) => member.found)
           .sort((a, b) => Number(b.owned) - Number(a.owned));
+        const conversations = agentConversationsAmong(channels.data, new Set(members.map((member) => member.chatId)));
+        const conversationsOpen = betweenOpen[topic.id] === true;
+        const conversationMentions = conversations.reduce((total, channel) => total + channel.mentionCount, 0);
+        const conversationActivity = conversations.some((channel) => !channel.userMuted && channel.unreadCount > 0);
         const topicChannels = ownedBy(owners, 'channels', topic.id)
           .map((channelId) => (channels.data ?? []).find((channel) => channel.id === channelId))
           .filter((channel): channel is NonNullable<typeof channel> => Boolean(channel))
@@ -413,6 +440,44 @@ export function TopicsSidebarSection() {
                     </div>
                   );
                 })}
+                {conversations.length ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => toggleBetween(topic.id)}
+                      aria-expanded={conversationsOpen}
+                      className={`flex items-center gap-1 rounded text-left text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg-secondary)] ${density.chatRow}`}
+                      title="Conversations between two of this topic's agents. You can read and write in them."
+                      data-topic-between-agents={topic.id}
+                    >
+                      <span className={sidebarChatStateClass} aria-hidden="true">
+                        <IconChevron open={conversationsOpen} />
+                      </span>
+                      <span className={`${sidebarChatLabelClass} text-[var(--muted)]`}>Between agents</span>
+                      {!conversationsOpen && conversationMentions > 0 ? (
+                        <MentionCount count={conversationMentions} />
+                      ) : !conversationsOpen && conversationActivity ? (
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--muted)]" title="New messages between agents" role="img" aria-label="New messages between agents" />
+                      ) : (
+                        <span className="shrink-0 tabular-nums text-11 text-[var(--muted-dim)]">{conversations.length}</span>
+                      )}
+                    </button>
+                    {conversationsOpen ? conversations.map((channel) => (
+                      <button
+                        key={channel.id}
+                        type="button"
+                        onClick={() => openChannel(topic, channel.id)}
+                        className={`relative flex items-center gap-1 rounded border pl-3 text-left transition-colors ${density.chatRow} ${sidebarChatRowTone({ selected: shownChannelId === channel.id })}`}
+                        title={`${directTitle(channel)}: their direct messages`}
+                        aria-label={`${topic.name} / ${directTitle(channel)}`}
+                        data-topic-conversation-row={channel.id}
+                      >
+                        <span className={`${sidebarChatLabelClass} ${channel.unreadCount > 0 && !channel.userMuted ? 'text-[var(--fg)]' : ''}`}>{directTitle(channel)}</span>
+                        {channel.mentionCount > 0 ? <MentionCount count={channel.mentionCount} /> : null}
+                      </button>
+                    )) : null}
+                  </>
+                ) : null}
               </div>
             ) : null}
           </div>

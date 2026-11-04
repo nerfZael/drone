@@ -39,6 +39,7 @@ import { chooseTopicFor } from '../topics/TopicChooser';
 import { TopicChannelNewAgent } from '../topics/TopicChannelNewAgent';
 import { openTopicPage } from '../topics/topic-page-store';
 import { useCurrentTopic } from '../topics/topic-context-store';
+import { topicMemberChatIds } from '@drone/hub-model';
 import { MentionCount } from './MentionCount';
 
 type Props = {
@@ -48,7 +49,13 @@ type Props = {
    * Shows one Topic's channels only (its page's Channels tab): no direct messages, and New channel makes one of the
    * Topic's.
    */
-  topicFilter?: { topicId: string; channelIds: ReadonlySet<string>; createChannel: (name: string) => Promise<{ id: string }> } | null;
+  topicFilter?: {
+    topicId: string;
+    channelIds: ReadonlySet<string>;
+    /** The Topic's agents: conversations between two of them show too, under Between agents. */
+    memberChatIds?: ReadonlySet<string>;
+    createChannel: (name: string) => Promise<{ id: string }>;
+  } | null;
   /** A Channels window: while the workspace is in a Topic, it shows that Topic's channels, with a switch to all. */
   followCurrentTopic?: boolean;
 };
@@ -389,7 +396,7 @@ function ChannelList({
           );
         })}
         {creating ? <NameInput initial="" placeholder="New channel name" onSubmit={onCreate} onCancel={onCancelCreate} /> : null}
-        {topicOnly ? null : (<>
+        {topicOnly ? null : (
         <div className="pt-4">
           <div className="mx-2 flex h-7 items-center gap-1 pl-2.5 pr-0.5">
             <span className="min-w-0 flex-1 truncate text-11 font-[var(--weight-semibold)] text-[var(--muted)]">Direct messages</span>
@@ -424,6 +431,8 @@ function ChannelList({
             </p>
           ) : null}
         </div>
+        )}
+        {/* In a Topic: the conversations between two of its agents. */}
         {direct.length ? (
           <div className="pt-3">
             <button
@@ -454,7 +463,6 @@ function ChannelList({
             </div>
           </div>
         ) : null}
-        </>)}
       </div>
     </nav>
   );
@@ -1176,7 +1184,8 @@ export function ChannelsDock({ droneById, onOpenChat, topicFilter: givenTopicFil
   const followedFilter = React.useMemo(() => {
     if (!following || !topicOnly) return null;
     const channelIds = new Set(Object.entries(channelOwners).filter(([, topicId]) => topicId === following.id).map(([channelId]) => channelId));
-    return { topicId: following.id, channelIds, createChannel: (name: string) => topicsApi.createChannel(following.id, name) };
+    const memberChatIds = new Set(topicMemberChatIds(following));
+    return { topicId: following.id, channelIds, memberChatIds, createChannel: (name: string) => topicsApi.createChannel(following.id, name) };
   }, [channelOwners, following, topicOnly]);
   const topicFilter = givenTopicFilter ?? followedFilter;
   const scope: TopicScope | null = following ? { topicName: following.name, topicOnly, setTopicOnly } : null;
@@ -1199,16 +1208,23 @@ export function ChannelsDock({ droneById, onOpenChat, topicFilter: givenTopicFil
   const compactList = width < 600;
   const membersOverlay = width < 920;
   const allChannels = list.data ?? [];
-  const channels = topicFilter ? allChannels.filter((channel) => topicFilter.channelIds.has(channel.id)) : allChannels;
+  const inTopic = React.useCallback((channel: ChannelSummary) => {
+    if (!topicFilter) return true;
+    if (topicFilter.channelIds.has(channel.id)) return true;
+    const members = topicFilter.memberChatIds;
+    return Boolean(members && channel.kind === 'direct' && !channel.directWithUser && channel.directMembers?.length
+      && channel.directMembers.every((member) => members.has(member.chatId)));
+  }, [topicFilter]);
+  const channels = topicFilter ? allChannels.filter(inTopic) : allChannels;
   const selected = channels.find((channel) => channel.id === selectedId) ?? null;
 
   // A deleted or unknown selection falls back to the first channel.
   React.useEffect(() => {
     if (!list.data || selected) return;
-    const shown = topicFilter ? list.data.filter((channel) => topicFilter.channelIds.has(channel.id)) : list.data;
+    const shown = topicFilter ? list.data.filter(inTopic) : list.data;
     const first = (shown.find((channel) => channel.kind !== 'direct') ?? shown[0])?.id ?? null;
     if (first !== selectedId) select(first);
-  }, [list.data, select, selected, selectedId, topicFilter]);
+  }, [inTopic, list.data, select, selected, selectedId, topicFilter]);
 
   const create = async (name: string) => {
     const channel = topicFilter ? await topicFilter.createChannel(name) : await createChannel(name);
