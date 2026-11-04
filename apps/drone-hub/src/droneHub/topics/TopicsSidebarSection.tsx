@@ -18,12 +18,12 @@ import {
 } from '../sidebar/presentation';
 import { useAppConfirmDialog } from '../../ui/AppConfirmDialog';
 import { topicsApi, useTopicsEnabled } from './topics-api';
-import { openTopicPage, useTopicPageStore } from './topic-page-store';
+import { isPlainF2, openTopicPage, useTopicPageStore } from './topic-page-store';
 import { findChatById, useTopicsContext } from './TopicsContext';
 import { renameTopic, deleteTopic } from './topic-actions';
 import { startAgentInTopic } from './TopicNewAgent';
 import { TopicDropTarget } from './TopicDropTarget';
-import { IconTopic } from './TopicChip';
+import { IconLinked, IconTopic } from './TopicChip';
 
 const FOLDED_KEY = 'drone-hub:topics:folded';
 const SECTION_FOLDED_KEY = 'drone-hub:topics:section-folded';
@@ -93,6 +93,25 @@ export function TopicsSidebarSection() {
   const [creating, setCreating] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
+  // F2 renames a Topic like it renames the selected chat or drone; see topicF2Target.
+  React.useEffect(() => {
+    if (!enabled) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = topicF2Target(event);
+      if (!target) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (target.kind === 'page') {
+        useTopicPageStore.getState().requestRename();
+        return;
+      }
+      setSectionFolded(false);
+      setRenaming(target.topicId);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [enabled]);
+
   if (!enabled) return null;
 
   const shown = topics.filter((topic) => !topic.trashedAt);
@@ -133,7 +152,7 @@ export function TopicsSidebarSection() {
     { id: 'open', label: 'Open topic', onSelect: () => openTopicPage(topic.id) },
     { id: 'members', label: 'Members', onSelect: () => openTopicPage(topic.id, 'members') },
     { id: 'new-agent', label: 'New agent…', separatorBefore: true, onSelect: () => startAgentInTopic({ topic }) },
-    { id: 'rename', label: 'Rename', separatorBefore: true, onSelect: () => setRenaming(topic.id) },
+    { id: 'rename', label: 'Rename', shortcut: 'F2', separatorBefore: true, onSelect: () => setRenaming(topic.id) },
     {
       id: 'delete',
       label: 'Delete topic…',
@@ -246,6 +265,7 @@ export function TopicsSidebarSection() {
                   aria-current={openTopicId === topic.id ? 'page' : undefined}
                   title={topic.name}
                   aria-label={`Topic ${topic.name}`}
+                  data-topic-row={topic.id}
                 >
                   <IconTopic className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
                   <span className="min-w-0 flex-1 truncate text-[var(--sidebar-fg)]">{topic.name}</span>
@@ -288,7 +308,7 @@ export function TopicsSidebarSection() {
                         event.stopPropagation();
                         setChatMenu({ x: event.clientX, y: event.clientY, topic, chatId, droneId: drone.id, chatName, owned });
                       }}
-                      className={`relative flex items-center gap-1 rounded border text-left transition-colors ${density.chatRow} ${sidebarChatRowTone({ selected: !openTopicId && selectedChat?.droneId === drone.id && selectedChat.chatName === chatName })} ${owned ? '' : '[&>span:nth-child(2)]:text-[var(--muted)]'}`}
+                      className={`relative flex items-center gap-1 rounded border text-left transition-colors ${density.chatRow} ${sidebarChatRowTone({ selected: !openTopicId && selectedChat?.droneId === drone.id && selectedChat.chatName === chatName })} `}
                       title={`${chatName} · ${drone.name}${owned ? '' : ' · linked'}`}
                       aria-label={`${topic.name} / ${chatName}`}
                     >
@@ -296,6 +316,7 @@ export function TopicsSidebarSection() {
                         <SidebarItemStateIndicator state={state} unread={unread} showReadyAnchor />
                       </span>
                       <span className={sidebarChatLabelClass}>{chatName}</span>
+                      {owned ? null : <IconLinked />}
                       <RuntimeIcon runtime={drone.runtime} />
                     </button>
                   );
@@ -413,6 +434,28 @@ export function useDronesFolded(): boolean {
   const enabled = useTopicsEnabled();
   const folded = useDronesFoldStore((state) => state.folded);
   return enabled && folded;
+}
+
+/**
+ * Which Topic an F2 renames, if any: a focused Topic row's own; the open Topic, on its page when the key comes from
+ * there (or the pointer is over it), in its sidebar row when the pointer is over the Topics. The sidebar's chat and
+ * drone rename leaves these alone.
+ */
+export function topicF2Target(event: KeyboardEvent): { kind: 'page' } | { kind: 'row'; topicId: string } | null {
+  if (event.defaultPrevented || !isPlainF2(event)) return null;
+  const target = event.target instanceof Element ? event.target : null;
+  const row = target?.closest<HTMLElement>('[data-topic-row]');
+  if (row?.dataset.topicRow) return { kind: 'row', topicId: row.dataset.topicRow };
+  const topicId = useTopicPageStore.getState().topicId;
+  if (!topicId) return null;
+  if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"]')) return null;
+  if (document.querySelector('[role="dialog"][aria-modal="true"]')) return null;
+  const inTopics = Boolean(target?.closest('[data-sidebar-topics]'));
+  if (inTopics && target?.closest('button')) return null; // a focused chat row: the chat's own rename
+  const onBody = !target || target === document.body || target === document.documentElement;
+  if (target?.closest('[data-topic-page]') || (onBody && document.querySelector('[data-topic-page]:hover'))) return { kind: 'page' };
+  if (inTopics || (onBody && document.querySelector('[data-sidebar-topics]:hover'))) return { kind: 'row', topicId };
+  return null;
 }
 
 /**

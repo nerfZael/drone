@@ -15,6 +15,17 @@ export function IconTopic({ className = 'h-3.5 w-3.5 shrink-0' }: { className?: 
   );
 }
 
+/** Marks a linked chat, workspace or Topic: in a Topic without belonging to it. */
+export function IconLinked({ className = 'h-3 w-3 shrink-0 text-[var(--muted-dim)]', title = 'Linked: in this topic, belongs elsewhere' }: { className?: string; title?: string }) {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" className={className} role="img" aria-label="Linked">
+      <title>{title}</title>
+      <path d="M6.75 9.25a2.75 2.75 0 0 0 3.9 0l2.1-2.1a2.75 2.75 0 0 0-3.9-3.9l-.95.95" />
+      <path d="M9.25 6.75a2.75 2.75 0 0 0-3.9 0l-2.1 2.1a2.75 2.75 0 0 0 3.9 3.9l.95-.95" />
+    </svg>
+  );
+}
+
 /**
  * The Topics a chat is in, by its metadata line: its home Topic by name (opens the Topic page), and how many more,
  * listed on click. Nothing for a chat in no Topic, or with Topics off.

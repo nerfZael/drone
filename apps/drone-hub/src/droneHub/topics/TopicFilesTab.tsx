@@ -9,6 +9,7 @@ import { loadUserWorkspaces, type UserWorkspace } from '../workspaces/workspaces
 import type { DroneFsEntry, DroneFsListPayload } from '../types';
 import { topicsApi, type TopicDetail, type TopicWorkspaceView } from './topics-api';
 import { TopicNameInput } from './TopicsSidebarSection';
+import { IconLinked } from './TopicChip';
 
 const errorText = (cause: any) => String(cause?.message ?? cause);
 
@@ -74,7 +75,7 @@ export function TopicFilesTab({ topic, detail, onError }: { topic: CanvasTopic; 
           >
             <button type="button" onClick={() => setSelectedId(workspace.id)} className="flex items-center gap-1.5" title={workspace.root}>
               <span className="max-w-[14rem] truncate">{workspace.name}</span>
-              <span className="text-10 text-[var(--muted-dim)]">{workspace.owned ? 'belongs' : 'linked'}</span>
+              {!workspace.owned ? <IconLinked title="Linked: in this topic, belongs elsewhere" /> : null}
             </button>
             {!workspace.owned ? (
               <UiActionMenu

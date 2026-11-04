@@ -1,5 +1,5 @@
 import { DetachedChatIndicator, detachChatMenuItems } from './DetachedChatIndicator';
-import { TopicsDronesHeading, TopicsSidebarSection, useDronesFolded } from '../topics/TopicsSidebarSection';
+import { TopicsDronesHeading, TopicsSidebarSection, topicF2Target, useDronesFolded } from '../topics/TopicsSidebarSection';
 import { requestComposerSideChatRename } from './composer-side-chats';
 import React from 'react';
 import { openChatWorkspaces } from './chat-workspaces-store';
@@ -2366,6 +2366,8 @@ export function DroneSidebar({
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
+      // A Topic's F2 (its row, or its open page) is the Topics section's to handle.
+      if (topicF2Target(event)) return;
 
       const unmodifiedF2 =
         !event.repeat &&

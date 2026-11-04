@@ -1,4 +1,5 @@
 import React from 'react';
+import { IconLinked } from './TopicChip';
 import type { CanvasTopic } from '@drone/hub-model';
 import { UiActionMenu, UiButton } from '../../ui';
 import { addChannelMembers, removeChannelMember, updateChannelMember } from '../channels/channels-api';
@@ -188,7 +189,7 @@ export function TopicMembersTab({ topic, detail, onError }: { topic: CanvasTopic
         </div>
         {owned.length ? <div className="px-2 pt-1 text-10 uppercase tracking-wide text-[var(--muted-dim)]">Belong to this topic</div> : null}
         {owned.map(row)}
-        {linked.length ? <div className="px-2 pt-3 text-10 uppercase tracking-wide text-[var(--muted-dim)]">Linked</div> : null}
+        {linked.length ? <div className="flex items-center gap-1 px-2 pt-3 text-10 uppercase tracking-wide text-[var(--muted-dim)]"><IconLinked />Linked</div> : null}
         {linked.map(row)}
       </div>
       <div className="mt-4 flex flex-wrap items-start gap-2">

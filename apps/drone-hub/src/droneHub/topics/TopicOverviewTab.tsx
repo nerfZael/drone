@@ -13,6 +13,7 @@ import type { TopicChangeRequest } from './use-topic-detail';
 import { useTopicsContext } from './TopicsContext';
 import { useDroneHubRuntimeStore } from '../app/use-drone-hub-runtime-store';
 import { RuntimeIcon } from './TopicsSidebarSection';
+import { IconLinked } from './TopicChip';
 
 export function chatState(drone: DroneSummary, chatName: string, busyChatNodeIds: ReadonlySet<string>, unreadByChatNodeId: Readonly<Record<string, boolean>>) {
   const nodeId = createCanvasChatNodeId(drone.id, chatName);
@@ -76,7 +77,7 @@ function MemberRow({ member, request, columns }: { member: TopicMemberView; requ
           </span>
         ) : <span className="h-3 w-3 shrink-0" />}
         <span className="min-w-0 truncate">{member.chatName}</span>
-        {!member.owned ? <span className="shrink-0 text-10 text-[var(--muted-dim)]">linked</span> : null}
+        {!member.owned ? <IconLinked /> : null}
       </button>
       <span className="flex min-w-0 items-center gap-1.5 text-12 text-[var(--muted)]">
         <RuntimeBadge drone={drone} />

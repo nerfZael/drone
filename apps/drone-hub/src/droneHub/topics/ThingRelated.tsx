@@ -5,6 +5,7 @@ import { requestJson } from '../http';
 import { useTopicsEnabled } from './topics-api';
 import { openTopicPage } from './topic-page-store';
 import { useTopicsContext } from './TopicsContext';
+import { IconLinked } from './TopicChip';
 
 type Related = {
   topics: Array<{ id: string; name: string; owned: boolean }>;
@@ -83,7 +84,7 @@ export function ThingRelated({ kind, id, className }: { kind: 'workspace' | 'cha
                   {related.topics.map((topic) => (
                     <button key={topic.id} type="button" className={rowClass} onClick={go(() => openTopicPage(topic.id))}>
                       <span className="min-w-0 flex-1 truncate">{topic.name}</span>
-                      <span className="shrink-0 text-11 text-[var(--muted-dim)]">{topic.owned ? 'belongs' : 'linked'}</span>
+                      {!topic.owned ? <IconLinked title="Linked to this topic: belongs elsewhere" /> : null}
                     </button>
                   ))}
                 </div>

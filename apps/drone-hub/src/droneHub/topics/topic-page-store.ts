@@ -1,3 +1,4 @@
+import type React from 'react';
 import { create } from 'zustand';
 
 export type TopicPageTab = 'overview' | 'members' | 'channels' | 'files' | 'branches' | 'change-requests';
@@ -12,7 +13,12 @@ export const useTopicPageStore = create<{
   open: (topicId: string, tab?: TopicPageTab) => void;
   setTab: (tab: TopicPageTab) => void;
   close: () => void;
+  /** Bumped to ask the open page to start renaming its Topic (F2). */
+  renameRequest: number;
+  requestRename: () => void;
 }>()((set) => ({
+  renameRequest: 0,
+  requestRename: () => set((state) => ({ renameRequest: state.renameRequest + 1 })),
   topicId: null,
   tab: 'overview',
   open: (topicId, tab) => set((state) => ({ topicId, tab: tab ?? (state.topicId === topicId ? state.tab : 'overview') })),
@@ -22,6 +28,11 @@ export const useTopicPageStore = create<{
 
 export function openTopicPage(topicId: string, tab?: TopicPageTab): void {
   useTopicPageStore.getState().open(topicId, tab);
+}
+
+/** F2 with nothing held and not typing: the key that renames chats, drones and Topics. */
+export function isPlainF2(event: KeyboardEvent | React.KeyboardEvent): boolean {
+  return event.key === 'F2' && !event.repeat && !('isComposing' in event && event.isComposing) && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
 }
 
 export function closeTopicPage(): void {

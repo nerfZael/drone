@@ -43,6 +43,11 @@ export function TopicPage({ topicId }: { topicId: string }) {
   const openBoardFor = useTopicBoardOpenerSafe(topicId);
   const openBoard = openBoardFor;
   const [renaming, setRenaming] = React.useState(false);
+  const renameRequest = useTopicPageStore((state) => state.renameRequest);
+  const firstRenameRequest = React.useRef(renameRequest);
+  React.useEffect(() => {
+    if (renameRequest !== firstRenameRequest.current) setRenaming(true);
+  }, [renameRequest]);
   const [settingUp, setSettingUp] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -143,7 +148,7 @@ export function TopicPage({ topicId }: { topicId: string }) {
                 size="small"
                 align="end"
                 entries={[
-                  { id: 'rename', label: 'Rename' },
+                  { id: 'rename', label: 'Rename', meta: 'F2' },
                   { id: 'board', label: 'Open the board', disabled: !openBoard },
                   { kind: 'separator', id: 'separator' },
                   { id: 'delete', label: full ? 'Move to trash…' : 'Delete…', tone: 'danger' },
