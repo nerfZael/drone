@@ -57,3 +57,27 @@ Both use one reference, one chip, one reader and one tool parameter.
   - Whether an agent can read a link live is decided when it reads (`read_message_file` says live or copy), not listed per recipient in the event.
   - Only `save_message_file` returns a ready link; the other write tools are unchanged.
 - Links you send are read on this device only: a link into another device's shared workspace gets no copy. Agents' links read through their own access, which includes shared workspaces.
+
+# Unified messages (branch feat/unified-messages, on top of feat/message-files)
+
+The user's ask (2026-11-04): mentions, file linking, attachments, link clicks, voice and the full editor should work the same in agent chats, channels and DMs, issue comments and descriptions, and change request comments and descriptions, with shared code instead of a copy per surface. Decision on mentions (Claude's recommendation, accepted): a mention notifies through subscriptions only.
+
+1. ✅ **One Markdown behaviour.** The Hub's Markdown wrapper opens `workspace://` links (plain paths stay text unless a view resolves them), `I-12` issues, `CR #42` change requests and `chat://` mentions in every view: comments, descriptions and overviews too, which used to drop workspace links.
+2. ✅ **One composer.** `CommentComposer` is `ChatInput` set up for comments: voice, live dictation, the full editor, link picker, explorer drops and attachments (saved into the issue's or change request's home on send). Enter sends; Escape cancels an edit or reply; new comments keep drafts. The issue description editor is the same composer. The two change request description fields sit inside forms (title, branches, Save) and are still textareas.
+3. ✅ **One link store.** Comments, descriptions and chat prompts record the files they link, each with a copy (Hub table `message_links`, copies kept once by content). The same chips show under each. `read_message_file` reads a channel message's files, or an issue's or change request's comment or description. `send_message` attaches copies of linked files the recipient cannot open, and tells the sender. One function decides live or copy for channels and everything else.
+4. ✅ **Mentions.**
+   - One form, `[@name](chat://<chat id>)`. `@drone/chat` becomes it when saved.
+   - The `@` menu is one shared component: channels offer members by handle, comments offer every agent chat.
+   - A mentioned chat is subscribed to mentions on that issue or change request, unless it already follows it. Reply subscriptions also wake on mentions.
+   - Comment events carry `mentionedChatIds`.
+5. ✅ **Your messages in agent chats.**
+   - Prompts show link chips.
+   - Prompt attachments can be saved into a workspace.
+   - An agent cannot yet read a prompt's link copies with `read_message_file`; only the chat itself or the user may, and the tool has no chat source.
+
+Checked:
+- Typecheck and all suites pass.
+- A component test drives the comment composer: `@` menu, mention link, send.
+- Hub tests cover comment link copies, live or copy reads, `send_message` copies, and mention delivery (only mentioning comments wake a mentions subscription).
+- A live check in the browser test hub covered `I-12` and `CR #1` links in channels.
+- The Issues and change request windows are Electron-only tool windows, so the composer and chips there were not seen live.

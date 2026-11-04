@@ -80,3 +80,11 @@ describe('files saved into a home', () => {
     expect(withFiles('', markdown)).toBe(markdown);
   });
 });
+
+describe('where linked files are kept', () => {
+  test('issues and change requests by number, chats by id; nothing else', async () => {
+    const { isMessageLinkSource } = await import('../src/hub/message-files/message-link-store');
+    expect(['issue:12', 'change-request:4', 'chat:0a05f21a-4ddb-43ae'].every(isMessageLinkSource)).toBe(true);
+    expect(['issue:x', 'chat:../x', 'channel:1', 'chat:'].some(isMessageLinkSource)).toBe(false);
+  });
+});
