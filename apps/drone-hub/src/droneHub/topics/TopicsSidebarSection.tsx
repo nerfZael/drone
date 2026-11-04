@@ -31,6 +31,15 @@ import { chatSlotKey, setCurrentTopic, showChannelInSlot, useChannelSlotStore } 
 const FOLDED_KEY = 'drone-hub:topics:folded';
 const SECTION_FOLDED_KEY = 'drone-hub:topics:section-folded';
 
+/** Mentions of you, as the sidebar's quiet counters show things: "@2" in the accent colour, no badge. */
+function MentionCount({ count, title }: { count: number; title: string }) {
+  return (
+    <span className="shrink-0 text-11 font-[var(--weight-medium)] tabular-nums leading-none text-[var(--accent)]" title={title} role="img" aria-label={title}>
+      @{count > 99 ? '99+' : count}
+    </span>
+  );
+}
+
 function readSectionFolded(): boolean {
   try {
     return typeof window !== 'undefined' && window.localStorage.getItem(SECTION_FOLDED_KEY) === '1';
@@ -215,9 +224,7 @@ export function TopicsSidebarSection() {
             <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--yellow)]" role="img" aria-label="Some topic chats are working" title="Some topic chats are working" />
           ) : null}
           {sectionFolded && totalMentions > 0 ? (
-            <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--red)] px-1 text-[9px] font-[var(--weight-bold)] tabular-nums text-white">
-              {totalMentions > 99 ? '99+' : totalMentions}
-            </span>
+            <MentionCount count={totalMentions} title={`${totalMentions} mention${totalMentions === 1 ? '' : 's'} of you in topic channels`} />
           ) : null}
         </button>
         <button
@@ -319,12 +326,7 @@ export function TopicsSidebarSection() {
                     />
                   ) : null}
                   {!open && mentions > 0 ? (
-                    <span
-                      className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--red)] px-1 text-[9px] font-[var(--weight-bold)] tabular-nums text-white"
-                      title={`${mentions} mention${mentions === 1 ? '' : 's'} of you in its channels`}
-                    >
-                      {mentions > 99 ? '99+' : mentions}
-                    </span>
+                    <MentionCount count={mentions} title={`${mentions} mention${mentions === 1 ? '' : 's'} of you in its channels`} />
                   ) : null}
                 </button>
               </div>
@@ -348,9 +350,7 @@ export function TopicsSidebarSection() {
                       </span>
                       <span className={`${sidebarChatLabelClass} ${unread || channel.mentionCount > 0 ? 'font-[var(--weight-semibold)] text-[var(--fg)]' : ''}`}>{channel.name}</span>
                       {channel.mentionCount > 0 ? (
-                        <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--red)] px-1 text-[9px] font-[var(--weight-bold)] tabular-nums text-white" title={`${channel.mentionCount} mention${channel.mentionCount === 1 ? '' : 's'} of you`}>
-                          {channel.mentionCount > 99 ? '99+' : channel.mentionCount}
-                        </span>
+                        <MentionCount count={channel.mentionCount} title={`${channel.mentionCount} mention${channel.mentionCount === 1 ? '' : 's'} of you`} />
                       ) : unread ? (
                         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" title={`${channel.unreadCount} unread`} role="img" aria-label={`${channel.unreadCount} unread`} />
                       ) : null}
