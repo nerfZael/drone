@@ -21,13 +21,17 @@ function channelDir(root: string, channelId: string): string {
   return path.join(root, channelId);
 }
 
-/** Validates the attachments as chat attachments are (types, count and sizes) and writes them. */
+/**
+ * Validates the attachments as chat attachments are (types, count and sizes) and writes them. The user's files come
+ * inline, or uploaded ahead of the message (`uploadId`, with the uploaded-file limits); an agent's always inline.
+ */
 export async function storeChannelAttachments(
   channelId: string,
   raw: unknown,
   root = channelAttachmentsRoot(),
+  opts: { allowUploads?: boolean } = {},
 ): Promise<ChannelMessageAttachment[]> {
-  const attachments = normalizeChatImageAttachments(raw);
+  const attachments = normalizeChatImageAttachments(raw, { allowUploads: opts.allowUploads === true });
   if (!attachments.length) return [];
   const dir = crypto.randomUUID();
   const folder = path.join(channelDir(root, channelId), dir);
@@ -35,15 +39,35 @@ export async function storeChannelAttachments(
   const stored: ChannelMessageAttachment[] = [];
   try {
     for (const attachment of attachments) {
-      const bytes = Buffer.from(attachment.dataBase64, 'base64');
-      await fs.writeFile(path.join(folder, attachment.fileName), bytes, { mode: 0o600 });
+      const target = path.join(folder, attachment.fileName);
+      let size: number;
+      let head: Buffer;
+      if (attachment.sourcePath) {
+        // Uploaded ahead: copied whole, its kind told from its start.
+        await fs.copyFile(attachment.sourcePath, target);
+        await fs.chmod(target, 0o600);
+        size = (await fs.stat(target)).size;
+        const handle = await fs.open(target, 'r');
+        try {
+          const buffer = Buffer.alloc(Math.min(8192, size));
+          await handle.read(buffer, 0, buffer.length, 0);
+          head = buffer;
+        } finally {
+          await handle.close();
+        }
+      } else {
+        const bytes = Buffer.from(attachment.dataBase64 ?? '', 'base64');
+        await fs.writeFile(target, bytes, { mode: 0o600 });
+        size = bytes.length;
+        head = bytes;
+      }
       stored.push({
         name: attachment.name,
         mime: attachment.mime,
-        size: bytes.length,
+        size,
         fileName: attachment.fileName,
         dir,
-        kind: sniffKind(attachment.mime, bytes),
+        kind: sniffKind(attachment.mime, head),
       });
     }
   } catch (error) {
@@ -108,6 +132,8 @@ function isUtf8Start(bytes: Buffer): boolean {
   }
 }
 
+const TEXT_LIKE_MIME = /^(?:$|text\/|application\/(?:octet-stream|json|ld\+json|xml|x?-?yaml|toml|javascript|typescript|x-sh|x-shellscript|sql|graphql|x-ndjson|csv)\b)/i;
+
 /**
  * An image by its type. A file typed as something specific and not text (a zip, a PDF) stays a file. Otherwise its
  * bytes decide: UTF-8 without control bytes is text, whatever type it came with, and is served as plain text.
@@ -115,8 +141,8 @@ function isUtf8Start(bytes: Buffer): boolean {
 function sniffKind(mime: string, bytes: Buffer): 'image' | 'text' | 'file' {
   const declared = chatAttachmentKind({ mime });
   if (declared === 'image') return 'image';
-  const generic = !mime || mime === 'application/octet-stream';
-  if (declared === 'file' && !generic) return 'file';
+  // Typed as something specific and not text (a zip, a PDF), it stays a file; text-like or untyped, the bytes decide.
+  if (declared === 'file' && !TEXT_LIKE_MIME.test(mime)) return 'file';
   const head = bytes.subarray(0, 8192);
   return !hasControlBytes(head) && isUtf8Start(head) ? 'text' : 'file';
 }

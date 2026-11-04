@@ -104,7 +104,8 @@ export const renameChannel = (channelId: string, name: string) => post(`${path(c
 export const deleteChannel = (channelId: string) => requestJson(path(channelId), { method: 'DELETE' });
 export const markChannelRead = (channelId: string, seq: number) => post(`${path(channelId)}/read`, { seq });
 /** A file to send with a message: as the chat composers attach them, with the bytes inline. */
-export type ChannelAttachmentUpload = { name: string; mime: string; size: number; dataBase64: string };
+/** A file sent with a message: its bytes inline (images, pasted text), or a plain file uploaded ahead (`uploadId`). */
+export type ChannelAttachmentUpload = { name: string; mime: string; size: number } & ({ dataBase64: string } | { uploadId: string });
 
 export const sendChannelMessage = async (channelId: string, text: string, replyTo: string | null, attachments: ChannelAttachmentUpload[] = []) =>
   (await post<{ message: ChannelMessage }>(`${path(channelId)}/messages`, {

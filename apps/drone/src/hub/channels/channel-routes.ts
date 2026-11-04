@@ -123,6 +123,13 @@ export function registerChannelRoutes(
   // The user gives a member Read on a linked file's workspace.
   router.post('/api/channels/:id/messages/:messageId/links/:index/grant', handle(async ({ actor, params, body }) =>
     service!.grantLinkAccess(actor, channelId(actor, params.id!), params.messageId!, Number(params.index), String(body?.chatId ?? ''))));
+  // An agent keeps a file of a message in one of its workspaces (save_message_file).
+  router.post('/api/channels/:id/messages/:messageId/file/save', handle(async ({ actor, params, body }) =>
+    service!.saveMessageFile(actor, channelId(actor, params.id!), params.messageId!, String(body?.file ?? ''), {
+      path: body?.path,
+      workspace: body?.workspace,
+      overwrite: body?.overwrite,
+    })));
   // A file of a message for an agent (read_message_file): text as text (a line range, cut when long), images as
   // base64 to show the model, other files named only.
   router.get('/api/channels/:id/messages/:messageId/file', handle(async ({ actor, params, url }) => {

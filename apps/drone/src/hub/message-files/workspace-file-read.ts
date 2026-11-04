@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 /** A workspace's guarded file reader, as `CompanionWorkspaceService.fileSource` gives it. */
 export type WorkspaceFileSource = {
   stat(path: string): Promise<{ type?: string; size?: number | string } | null | undefined>;
@@ -40,4 +41,41 @@ export async function readSourceFile(
 
 export function fileNameOf(path: string): string {
   return path.split('/').filter(Boolean).pop() || path;
+}
+
+/** A workspace's guarded file writer, as `CompanionWorkspaceService.fileDestination` gives it. */
+export type WorkspaceFileDestination = {
+  createDirectory(path: string): Promise<void>;
+  prepareFile(input: { path: string; transferId: string; size: number; overwrite: boolean }): Promise<{ offset: number }>;
+  writeChunk(input: { path: string; transferId: string; offset: number; dataBase64: string }): Promise<{ offset: number }>;
+  commitFile(input: { path: string; transferId: string; size: number; overwrite: boolean }): Promise<void>;
+  abortFile?(input: { path: string; transferId: string }): Promise<void>;
+};
+
+const WRITE_CHUNK = 128 * 1024;
+
+/** Writes `bytes` to `path` (its folders made first), in chunks; refuses to replace a file unless `overwrite`. */
+export async function writeDestinationFile(
+  destination: WorkspaceFileDestination,
+  path: string,
+  bytes: Buffer,
+  overwrite: boolean,
+): Promise<void> {
+  const parts = path.split('/').filter(Boolean);
+  for (let depth = 1; depth < parts.length; depth += 1) {
+    await destination.createDirectory(`${path.startsWith('/') ? '/' : ''}${parts.slice(0, depth).join('/')}`);
+  }
+  const transferId = `message-file-${crypto.randomUUID()}`;
+  const size = bytes.length;
+  try {
+    let { offset } = await destination.prepareFile({ path, transferId, size, overwrite });
+    while (offset < size) {
+      const chunk = bytes.subarray(offset, Math.min(size, offset + WRITE_CHUNK));
+      ({ offset } = await destination.writeChunk({ path, transferId, offset, dataBase64: chunk.toString('base64') }));
+    }
+    await destination.commitFile({ path, transferId, size, overwrite });
+  } catch (error) {
+    await destination.abortFile?.({ path, transferId }).catch(() => undefined);
+    throw error;
+  }
 }

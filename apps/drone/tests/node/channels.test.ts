@@ -149,6 +149,14 @@ async function withChannelsHarness(run: (h: any) => Promise<void>) {
       },
       readableWorkspaces: async (chat) =>
         new Set([...workspaces].filter(([, workspace]) => workspace.readers.has(chat.droneId)).map(([id]) => id)),
+      writeChatFile: async (chat, file, bytes, overwrite) => {
+        const files = chatFiles.get(chat.droneId) ?? new Map<string, Buffer>();
+        chatFiles.set(chat.droneId, files);
+        if (file.workspace === 'readonly') throw new Error('This chat cannot write to workspace readonly; save it in one it can write (see list_workspaces).');
+        if (files.has(file.path) && !overwrite) throw new Error(`${file.path} already exists.`);
+        files.set(file.path, bytes);
+        return { workspaceId: 'drone:own', workspaceName: 'own', path: file.path, link: `workspace://drone:own/${file.path}` };
+      },
       grantWorkspaceRead: async (chat, workspaceId) => {
         workspaces.get(workspaceId)!.readers.add(chat.droneId);
       },
@@ -602,6 +610,22 @@ test('files sent with channel messages reach member agents, who read them back; 
     });
     assert.equal(filesOnly.status, 200, JSON.stringify(filesOnly.json));
     assert.equal(filesOnly.json.message.text, '');
+    // A plain file uploaded ahead of the message (as the composer sends files) is copied in; agents read it the same way.
+    const { Readable } = await import('node:stream');
+    const { configureChatAttachmentUploads, stageChatAttachmentUpload } = await import('../../src/hub/chat-attachments');
+    configureChatAttachmentUploads(droneRootPath('chat-attachment-uploads'));
+    const staged = await stageChatAttachmentUpload(Readable.from([Buffer.from('frame,time\n1,0.04\n')]) as any, { name: 'timing.csv', mime: 'text/csv' });
+    const uploaded = await ui('POST', `/api/channels/${channelId}/messages`, {
+      text: 'timings',
+      attachments: [{ name: staged.name, mime: staged.mime, size: staged.size, uploadId: staged.uploadId }],
+    });
+    assert.equal(uploaded.status, 200, JSON.stringify(uploaded.json));
+    assert.deepEqual(uploaded.json.message.attachments.map((item: any) => [item.name, item.kind, item.size]), [['timing.csv', 'text', 18]]);
+    const csv = await callRaw(0, 'read_message_file', { channel: channelId, messageId: uploaded.json.message.id, file: 'timing.csv' });
+    assert.match((csv.content as any[])[0].text, /1,0\.04/);
+    // An agent cannot name the user's uploads.
+    assert.equal((await callRaw(0, 'send_channel_message', { channel: channelId, text: 'x', attachments: [{ path: staged.uploadId }] })).isError, true);
+
     // A reply quotes a file-only message by its files.
     const reply = await ui('POST', `/api/channels/${channelId}/messages`, { text: 'got it', replyTo: filesOnly.json.message.id });
     assert.equal(reply.json.message.replyTo.text, 'Sent a file: later.txt');
@@ -764,5 +788,33 @@ test('linked workspace files keep a copy, tell the sender who cannot open them, 
     const fromUser = await ui('POST', `/api/channels/${channelId}/messages`, { text: 'plan: workspace://host:workspace-guides/plan.md' });
     assert.equal(fromUser.json.message.links[0].copyKind, 'text');
     assert.deepEqual(fromUser.json.message.linkAccess, undefined);
+  });
+});
+
+test('agents save a message\'s files into their own workspaces, never over a file unless asked', async () => {
+  await withChannelsHarness(async ({ alpha, beta, ui, call, callRaw, chatFiles, workspaces }) => {
+    workspaces.set('host:workspace-guides', { name: 'Guides', files: new Map([['spec.md', Buffer.from('# Spec v1\n')]]), readers: new Set() });
+    const created = await ui('POST', '/api/channels', { name: 'keep' });
+    const channelId = created.json.channel.id as string;
+    await ui('POST', `/api/channels/${channelId}/members`, { members: [{ chatId: alpha.chatId }, { chatId: beta.chatId }] });
+    const sent = await ui('POST', `/api/channels/${channelId}/messages`, {
+      text: 'the spec: workspace://host:workspace-guides/spec.md',
+      attachments: [{ name: 'notes.txt', mime: 'text/plain', size: 3, dataBase64: Buffer.from('hi\n').toString('base64') }],
+    });
+    const messageId = sent.json.message.id as string;
+
+    const saved = await call(1, 'save_message_file', { channel: channelId, messageId, file: 'notes.txt', path: 'inbox/notes.txt' });
+    assert.equal(saved.saved.link, 'workspace://drone:own/inbox/notes.txt');
+    assert.equal(chatFiles.get(beta.droneId)!.get('inbox/notes.txt')!.toString(), 'hi\n');
+    // beta cannot read Guides: it keeps the copy.
+    const spec = await call(1, 'save_message_file', { channel: channelId, messageId, file: 'spec.md' });
+    assert.equal(spec.source, 'copy');
+    assert.equal(chatFiles.get(beta.droneId)!.get('spec.md')!.toString(), '# Spec v1\n');
+    // Not over a file already there, unless asked.
+    assert.equal((await callRaw(1, 'save_message_file', { channel: channelId, messageId, file: 'notes.txt', path: 'inbox/notes.txt' })).isError, true);
+    assert.equal((await call(1, 'save_message_file', { channel: channelId, messageId, file: 'notes.txt', path: 'inbox/notes.txt', overwrite: true })).saved.path, 'inbox/notes.txt');
+    // Nor into a workspace it cannot write.
+    const readonly = await callRaw(1, 'save_message_file', { channel: channelId, messageId, file: 'notes.txt', workspace: 'readonly' });
+    assert.match((readonly.content as any[])[0].text, /cannot write to workspace readonly/);
   });
 });

@@ -1,6 +1,6 @@
 import type { AgentTool, AgentToolResult } from '@mariozechner/pi-agent-core';
 import type { ChatWorkspaceAccess, ChatWorkspaceCatalog, ChatWorkspaceOption, ChatWorkspaceTarget } from '@drone/assistant-chat';
-import { fileNameOf, readSourceFile, type WorkspaceFileRead } from '../message-files/workspace-file-read';
+import { fileNameOf, readSourceFile, writeDestinationFile, type WorkspaceFileRead } from '../message-files/workspace-file-read';
 import {
   formatWorkspaceLink,
   parseWorkspaceLink,
@@ -286,6 +286,34 @@ export class AgentChatWorkspaces {
       throw new Error(`${filePath} in ${name}: ${error instanceof Error ? error.message : String(error)}`);
     });
     return { workspaceId: target.id, workspaceName: name, path: filePath, name: fileNameOf(filePath), ...read };
+  }
+
+  /**
+   * Saves bytes into one of the chat's workspaces it may write (a message's file it keeps): at `path` (or a workspace
+   * link), never over a file there unless `overwrite`. Answers where it went.
+   */
+  async writeWorkspaceFile(
+    chat: AgentChat,
+    input: { workspace?: string; path: string },
+    bytes: Buffer,
+    overwrite = false,
+  ): Promise<{ workspaceId: string; workspaceName: string; path: string; link: string }> {
+    const { target, name, filePath } = await this.resolveReadable(chat, input);
+    if (!target.write) throw new Error(`This chat cannot write to workspace ${name}; save it in one it can write (see list_workspaces).`);
+    const chatId = await this.store.id(chat);
+    const destination = await this.service(chat).fileDestination(
+      `chat:${chat.droneId}:${chat.chatName}`,
+      chatId ? `chat:${chatId}` : `chat:${chat.droneId}:${chat.chatName}`,
+      target.id,
+    );
+    if (!destination) throw new Error(`Workspace ${name} cannot be written right now.`);
+    await writeDestinationFile(destination, filePath, bytes, overwrite);
+    return {
+      workspaceId: target.id,
+      workspaceName: name,
+      path: filePath,
+      link: formatWorkspaceLink({ workspace: workspaceLinkRef(target), path: filePath, line: null, column: null }),
+    };
   }
 
   /** A file the chat attaches: refused when it is over `maxBytes`. */

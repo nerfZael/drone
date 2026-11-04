@@ -1,6 +1,7 @@
 import React from 'react';
 import { ChatInput } from '../chat/ChatInput';
-import { requireInlineAttachmentPayloads } from '../chat/chat-input-attachments';
+import { uploadChatAttachmentFile } from '../app/chat-api';
+import { requestJson } from '../http';
 import { useDroneHubUiStore } from '../app/use-drone-hub-ui-store';
 import type { ChannelAttachmentUpload, ChannelMember, ChannelMessage } from './channels-api';
 import { activeMentionQuery, authorDisplay, insertMention, mentionCandidates, messagePreview, type MentionCandidate } from './channel-presentation';
@@ -16,6 +17,9 @@ type Props = {
   onCancelReply: () => void;
   onSend: (text: string, replyTo: string | null, attachments: ChannelAttachmentUpload[]) => Promise<void>;
 };
+
+/** Plain files go to the Hub ahead of the message, as a chat's do: no size cost in the message itself. */
+const uploadChannelAttachmentFile = (file: File) => uploadChatAttachmentFile(requestJson, file);
 
 /** Where a channel's unsent text and editor mode are kept, like a chat's. */
 export function channelDraftKey(channelId: string): string {
@@ -167,13 +171,17 @@ export function ChannelComposer({ channelId, label, members, replyTo, onCancelRe
         promptError={error}
         waiting={false}
         attachmentMode="files"
+        uploadAttachmentFile={uploadChannelAttachmentFile}
         onSend={async (payload) => {
           const text = payload.prompt.trim();
-          // Files, images and long pasted text come as attachments with their bytes inline (no uploads here).
+          // Images and pasted text come with their bytes inline; plain files were uploaded ahead (uploadId).
           if (!text && !payload.attachments.length) return false;
           setError(null);
           try {
-            const attachments = requireInlineAttachmentPayloads(payload.attachments).map(({ name, mime, size, dataBase64 }) => ({ name, mime, size, dataBase64 }));
+            const attachments: ChannelAttachmentUpload[] = payload.attachments.map((attachment) =>
+              typeof attachment.dataBase64 === 'string'
+                ? { name: attachment.name, mime: attachment.mime, size: attachment.size, dataBase64: attachment.dataBase64 }
+                : { name: attachment.name, mime: attachment.mime, size: attachment.size, uploadId: attachment.uploadId! });
             await onSend(text, replyTo?.id ?? null, attachments);
             return true;
           } catch (cause) {

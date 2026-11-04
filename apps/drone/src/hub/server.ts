@@ -6418,6 +6418,7 @@ async function startDroneHubApiServerWithLifecycle(
               ? agentChatWorkspaces.readWorkspaceFile(reader, { path: link }, maxBytes)
               : userWorkspaceFiles.readLinked(link, maxBytes),
           readableWorkspaces: (chat) => agentChatWorkspaces.readableWorkspaces(chat),
+          writeChatFile: (chat, file, bytes, overwrite) => agentChatWorkspaces.writeWorkspaceFile(chat, file, bytes, overwrite),
           grantWorkspaceRead: async (chat, workspaceId) => {
             await agentChatWorkspaces.reconcileAccess(chat, workspaceId, (current) => ({
               read: true,

@@ -10,6 +10,7 @@ export const CHANNEL_MCP_TOOL_NAMES = [
   'list_channels',
   'read_channel_messages',
   'read_message_file',
+  'save_message_file',
   'send_channel_message',
   'send_direct_message',
   'list_channel_members',
@@ -102,6 +103,34 @@ export function registerChannelMcpTools(
       if (typeof result?.text === 'string') return { content: [{ type: 'text' as const, text: `${label}\n\n${result.text}` }] };
       return toolResult({ file });
     },
+  );
+
+  server.registerTool(
+    'save_message_file',
+    {
+      title: 'Save a file of a message',
+      description:
+        'Keep a file a channel or direct message carries (an attachment, or a linked file as you read it: live, else the copy kept when it was sent) in one of your workspaces you can write, to work on it. ' +
+        'By default it goes under its own name in your default workspace; it never replaces a file unless overwrite is true. Answers its workspace link.',
+      inputSchema: {
+        channel: channelSchema,
+        messageId: z.string().min(1).max(200).describe('The id of the message.'),
+        file: z.string().min(1).max(4000).describe("An attachment's fileName, or a workspace:// link from the message's links."),
+        path: z.string().min(1).max(4000).optional().describe('Where to save it, relative to the workspace root, or a workspace:// link.'),
+        workspace: z.string().min(1).max(400).optional().describe('Workspace id or name (list_workspaces); your default workspace if left out.'),
+        overwrite: z.boolean().optional().describe('Replace a file already there.'),
+      },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    async (args) =>
+      toolResult(
+        await post(`${channelPath(args.channel)}/messages/${encodeURIComponent(args.messageId)}/file/save`, {
+          file: args.file,
+          ...(args.path ? { path: args.path } : {}),
+          ...(args.workspace ? { workspace: args.workspace } : {}),
+          ...(args.overwrite ? { overwrite: true } : {}),
+        }),
+      ),
   );
 
   server.registerTool(

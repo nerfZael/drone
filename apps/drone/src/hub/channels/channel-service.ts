@@ -216,6 +216,13 @@ export type ChannelServiceDependencies = {
   readLinkedFile?: (reader: LinkedFileReader, link: string, maxBytes: number) => Promise<WorkspaceFileRead>;
   /** The workspaces (ids) a chat may read now: those whose links open for it. */
   readableWorkspaces?: (chat: { droneId: string; chatName: string }) => Promise<ReadonlySet<string>>;
+  /** Saves bytes into one of a chat's writable workspaces (a message's file it keeps). */
+  writeChatFile?: (
+    chat: { droneId: string; chatName: string },
+    file: { workspace?: string; path: string },
+    bytes: Buffer,
+    overwrite: boolean,
+  ) => Promise<{ workspaceId: string; workspaceName: string; path: string; link: string }>;
   /** The user gives a chat Read on a workspace, so a link into it opens for the chat. */
   grantWorkspaceRead?: (chat: { droneId: string; chatName: string }, workspaceId: string) => Promise<void>;
   /** A file from one of a chat's workspaces, read with that chat's access: what an agent attaches. */
@@ -873,7 +880,7 @@ export class ChannelService {
       try {
         // An agent names files in its workspaces; the Hub reads them with its access. The user's arrive as bytes.
         const raw = author.kind === 'chat' ? await this.agentAttachments(author, input.attachments as unknown[]) : input.attachments;
-        attachments = await storeChannelAttachments(channel.id, raw, this.deps.attachmentsRoot);
+        attachments = await storeChannelAttachments(channel.id, raw, this.deps.attachmentsRoot, { allowUploads: author.kind === 'user' });
       } catch (error) {
         throw new ChannelError(400, error instanceof Error ? error.message : String(error));
       }
@@ -1089,6 +1096,35 @@ export class ChannelService {
       workspaceId: live.workspaceId,
       ...(link.sha256 ? { changedSinceSent: sha256Hex(live.bytes) !== link.sha256 } : {}),
     };
+  }
+
+  /**
+   * A chat keeps a file of a message in one of its workspaces: an attachment, or a linked file as this chat reads it
+   * (live, else the copy). By default under its own name in the chat's default workspace; never over a file unless
+   * `overwrite`.
+   */
+  async saveMessageFile(
+    actor: ChannelActor,
+    channelId: string,
+    messageId: string,
+    ref: string,
+    to: { path?: unknown; workspace?: unknown; overwrite?: unknown },
+  ) {
+    if (actor.kind !== 'chat') throw new ChannelError(403, 'the user saves files from the message in the Hub');
+    const write = this.deps.writeChatFile;
+    if (!write) throw new ChannelError(409, 'saving files is unavailable here');
+    const file = await this.readMessageFile(actor, channelId, messageId, ref);
+    if (!file.bytes) throw new ChannelError(400, `${file.name} is too large to save this way: ${file.note ?? ''} Use transfer_files from its workspace.`);
+    const location = this.deps.resolveChats([actor.chatId]).get(actor.chatId);
+    const chat = { droneId: location?.droneId ?? actor.droneId, chatName: location?.chatName ?? actor.chatName };
+    const path = String(to.path ?? '').trim() || file.name;
+    const workspace = typeof to.workspace === 'string' && to.workspace.trim() ? to.workspace.trim() : undefined;
+    try {
+      const saved = await write(chat, { path, ...(workspace ? { workspace } : {}) }, file.bytes, to.overwrite === true);
+      return { saved, source: file.source, ...(file.changedSinceSent !== undefined ? { changedSinceSent: file.changedSinceSent } : {}) };
+    } catch (error) {
+      throw new ChannelError(400, error instanceof Error ? error.message : String(error));
+    }
   }
 
   /** The kept copy of one linked file, for the Hub UI. */
