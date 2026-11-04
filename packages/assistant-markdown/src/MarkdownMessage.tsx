@@ -1055,6 +1055,22 @@ function StableMarkdownHeading5({ children, node, ...props }: MarkdownElementPro
   );
 }
 
+/** Bold, italic and struck-out text: @mentions in them are mentions too (`**@worker-1:** the cutting`). */
+function StableMarkdownStrong({ children, node: _node, ...props }: MarkdownElementProps<'strong'>) {
+  const context = React.useContext(MarkdownCodeRenderContext);
+  return <strong {...props}>{context?.renderMentionChildren(children) ?? children}</strong>;
+}
+
+function StableMarkdownEmphasis({ children, node: _node, ...props }: MarkdownElementProps<'em'>) {
+  const context = React.useContext(MarkdownCodeRenderContext);
+  return <em {...props}>{context?.renderMentionChildren(children) ?? children}</em>;
+}
+
+function StableMarkdownDeleted({ children, node: _node, ...props }: MarkdownElementProps<'del'>) {
+  const context = React.useContext(MarkdownCodeRenderContext);
+  return <del {...props}>{context?.renderMentionChildren(children) ?? children}</del>;
+}
+
 function StableMarkdownHeading6({ children, node, ...props }: MarkdownElementProps<'h6'>) {
   const context = React.useContext(MarkdownCodeRenderContext);
   return (
@@ -1241,6 +1257,9 @@ const STABLE_MARKDOWN_COMPONENTS: NonNullable<
   h4: StableMarkdownHeading4,
   h5: StableMarkdownHeading5,
   h6: StableMarkdownHeading6,
+  strong: StableMarkdownStrong,
+  em: StableMarkdownEmphasis,
+  del: StableMarkdownDeleted,
   a: StableMarkdownAnchor,
   code: StableMarkdownCode,
   blockquote: StableMarkdownBlockquote,

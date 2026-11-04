@@ -342,6 +342,19 @@ describe('MarkdownMessage', () => {
     expect(html).toContain('<a href="https://example.com"');
   });
 
+  test('finds mentions inside bold, italic and struck-out text', () => {
+    const html = renderMarkdown('- **@worker-1:** cutting shots\n- *@worker-2* next\n- ~~@worker-1~~ dropped', {
+      textMentionLinks: [
+        { key: 'chat:1', label: '@worker-1' },
+        { key: 'chat:2', label: '@worker-2' },
+      ],
+      onOpenTextMention: () => {},
+    });
+    expect(html.match(/class="dh-markdown-text-mention"/g)?.length).toBe(3);
+    expect(html).toMatch(/<strong><[^>]*dh-markdown-text-mention[^>]*>@worker-1</);
+    expect(html).toMatch(/<em><[^>]*dh-markdown-text-mention[^>]*>@worker-2</);
+  });
+
   test('nests loose bullet lines directly under numbered items', () => {
     const html = renderMarkdown(
       [
