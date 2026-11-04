@@ -14,6 +14,7 @@ import { ChannelRepository } from '../../src/hub/channels/channel-repository';
 import { ChannelService, type ChannelMentionNotification } from '../../src/hub/channels/channel-service';
 import { registerChannelRoutes } from '../../src/hub/channels/channel-routes';
 import { channelMemberHandles, parseChannelMentions } from '../../src/hub/channels/channel-model';
+import { parseWorkspaceLink } from '@drone/assistant-chat';
 import { createResourceSubscriptionDeliveryAuthorizer } from '../../src/hub/subscriptions/create-resource-subscription-delivery-authorizer';
 import { ResourceSubscriptionRepository } from '../../src/hub/subscriptions/resource-subscription-repository';
 import { ResourceSubscriptionService } from '../../src/hub/subscriptions/resource-subscription-service';
@@ -112,6 +113,8 @@ async function withChannelsHarness(run: (h: any) => Promise<void>) {
     const notifications: ChannelMentionNotification[] = [];
     // Each chat's workspace files, as the Hub reads them for an agent's attachments (with that chat's access).
     const chatFiles = new Map<string, Map<string, Buffer>>();
+    // Workspaces on this device: their files, and which chats may read each (the user reads them all).
+    const workspaces = new Map<string, { name: string; files: Map<string, Buffer>; readers: Set<string> }>();
     const chatStatus: { current: { idle: boolean; latest: any } } = { current: { idle: false, latest: null } };
     const channels = new ChannelService({
       repository: channelRepository,
@@ -127,6 +130,27 @@ async function withChannelsHarness(run: (h: any) => Promise<void>) {
         if (!bytes) throw new Error(`This chat cannot read ${file.path}.`);
         if (bytes.length > maxBytes) throw new Error('too large');
         return { name: file.path.split('/').pop()!, bytes };
+      },
+      readLinkedFile: async (reader, link, maxBytes) => {
+        const parsed = parseWorkspaceLink(link);
+        const workspace = parsed ? workspaces.get(parsed.workspace) : undefined;
+        if (!parsed || !workspace) throw new Error(`No workspace "${parsed?.workspace}"`);
+        if (reader.kind === 'chat' && !workspace.readers.has(reader.droneId)) throw new Error(`This chat has no workspace "${parsed.workspace}".`);
+        const bytes = workspace.files.get(parsed.path);
+        if (!bytes) throw new Error(`${parsed.path} is not a file.`);
+        return {
+          workspaceId: parsed.workspace,
+          workspaceName: workspace.name,
+          path: parsed.path,
+          name: parsed.path.split('/').pop()!,
+          size: bytes.length,
+          bytes: bytes.length > maxBytes ? null : bytes,
+        };
+      },
+      readableWorkspaces: async (chat) =>
+        new Set([...workspaces].filter(([, workspace]) => workspace.readers.has(chat.droneId)).map(([id]) => id)),
+      grantWorkspaceRead: async (chat, workspaceId) => {
+        workspaces.get(workspaceId)!.readers.add(chat.droneId);
       },
     });
     const router = new HubRouter(
@@ -170,7 +194,7 @@ async function withChannelsHarness(run: (h: any) => Promise<void>) {
       await service!.tick();
     };
 
-    await run({ alpha, beta, gamma, delta, repository, channelRepository, service, notifications, ui, call, callRaw, pending, deliver, changes, settings, clients, channels, chatStatus, database, chatFiles });
+    await run({ alpha, beta, gamma, delta, repository, channelRepository, service, notifications, ui, call, callRaw, pending, deliver, changes, settings, clients, channels, chatStatus, database, chatFiles, workspaces });
   } finally {
     offChanges();
     for (const client of clients) await client.close();
@@ -541,7 +565,7 @@ test('the user and an agent message each other directly, and replies left in the
 test('files sent with channel messages reach member agents, who read them back; the channel takes them when deleted', async () => {
   await withChannelsHarness(async ({ alpha, delta, ui, call, callRaw, pending, deliver, clients }) => {
     const tools = (await clients[0]!.listTools()).tools;
-    assert.equal(tools.find((tool: any) => tool.name === 'read_channel_attachment')?.annotations?.readOnlyHint, true);
+    assert.equal(tools.find((tool: any) => tool.name === 'read_message_file')?.annotations?.readOnlyHint, true);
 
     const created = await ui('POST', '/api/channels', { name: 'design' });
     const channelId = created.json.channel.id as string;
@@ -596,24 +620,24 @@ test('files sent with channel messages reach member agents, who read them back; 
     const prompt = pending(alpha)[0]!;
     assert.match(prompt, /mockup\.png/);
     assert.match(prompt, /notes\.txt/);
-    assert.match(prompt, /read_channel_attachment/);
+    assert.match(prompt, /read_message_file/);
 
     // It sees them in the history, and reads each: the image as an image, the text as text, the zip named only.
     const history = await call(0, 'read_channel_messages', { channel: channelId });
     assert.deepEqual(history.messages[0].attachments.map((attachment: any) => attachment.fileName), message.attachments.map((attachment: any) => attachment.fileName));
-    const image = await callRaw(0, 'read_channel_attachment', { channel: channelId, messageId: message.id, fileName: message.attachments[0].fileName });
+    const image = await callRaw(0, 'read_message_file', { channel: channelId, messageId: message.id, file: message.attachments[0].fileName });
     assert.notEqual(image.isError, true, JSON.stringify(image));
     const imagePart = (image.content as any[]).find((part) => part.type === 'image');
     assert.equal(imagePart.data, png);
     assert.equal(imagePart.mimeType, 'image/png');
-    const text = await callRaw(0, 'read_channel_attachment', { channel: '#design', messageId: message.id, fileName: 'notes.txt' });
+    const text = await callRaw(0, 'read_message_file', { channel: '#design', messageId: message.id, file: 'notes.txt' });
     assert.match((text.content as any[])[0].text, /Clip order: intro, b-roll, outro\./);
-    const zip = await call(0, 'read_channel_attachment', { channel: channelId, messageId: message.id, fileName: 'cut.zip' });
-    assert.equal(zip.attachment.kind, 'file');
-    assert.match(zip.note, /binary file/);
+    const zip = await call(0, 'read_message_file', { channel: channelId, messageId: message.id, file: 'cut.zip' });
+    assert.equal(zip.file.kind, 'file');
+    assert.match(zip.file.note, /binary file/);
 
     // Only members read them.
-    assert.equal((await callRaw(3, 'read_channel_attachment', { channel: channelId, messageId: message.id, fileName: 'notes.txt' })).isError, true);
+    assert.equal((await callRaw(3, 'read_message_file', { channel: channelId, messageId: message.id, file: 'notes.txt' })).isError, true);
     void delta;
 
     // Deleting the channel deletes its files.
@@ -646,9 +670,9 @@ test('agents attach files from their own workspaces to channel and direct messag
     ]);
     await deliver();
     assert.match(pending(beta)[0]!, /frame\.png/);
-    const image = await callRaw(1, 'read_channel_attachment', { channel: channelId, messageId: sent.message.id, fileName: 'frame.png' });
+    const image = await callRaw(1, 'read_message_file', { channel: channelId, messageId: sent.message.id, file: 'frame.png' });
     assert.equal((image.content as any[]).find((part) => part.type === 'image').data, png.toString('base64'));
-    const text = await callRaw(1, 'read_channel_attachment', { channel: channelId, messageId: sent.message.id, fileName: 'report.md' });
+    const text = await callRaw(1, 'read_message_file', { channel: channelId, messageId: sent.message.id, file: 'report.md' });
     assert.match((text.content as any[])[0].text, /All 400 clips decode/);
 
     // The user sees them on the message.
@@ -664,5 +688,81 @@ test('agents attach files from their own workspaces to channel and direct messag
     const direct = await call(0, 'send_direct_message', { to: 'user', text: '', attachments: [{ path: 'shots/frame.png', name: 'final-frame.png' }] });
     assert.equal(direct.message.text, '');
     assert.deepEqual(direct.message.attachments.map((attachment: any) => attachment.name), ['final-frame.png']);
+  });
+});
+
+test('linked workspace files keep a copy, tell the sender who cannot open them, and read live or as the copy', async () => {
+  await withChannelsHarness(async ({ alpha, beta, ui, call, callRaw, pending, deliver, workspaces }) => {
+    const notes = new Map([['notes.md', Buffer.from('line one\nline two\nline three\n')]]);
+    workspaces.set('host:workspace-guides', { name: 'Guides', files: notes, readers: new Set([alpha.droneId]) });
+
+    const created = await ui('POST', '/api/channels', { name: 'links' });
+    const channelId = created.json.channel.id as string;
+    await ui('POST', `/api/channels/${channelId}/members`, { members: [{ chatId: alpha.chatId }, { chatId: beta.chatId }] });
+
+    // alpha links a file it can read and one that is not there.
+    const sent = await call(0, 'send_channel_message', {
+      channel: channelId,
+      text: '@beta see [the notes](workspace://host:workspace-guides/notes.md#L2) and `workspace://host:workspace-guides/gone.md`.',
+    });
+    const message = sent.message;
+    assert.deepEqual(message.links.map((link: any) => [link.name, link.workspaceName, Boolean(link.copyUrl), link.unavailable ?? null]), [
+      ['notes.md', 'Guides', true, null],
+      ['gone.md', null, false, 'gone.md is not a file.'],
+    ]);
+    assert.equal(message.links[0].copyKind, 'text');
+    // beta cannot read Guides: alpha is told, with what to do; and about the link it could not read.
+    assert.deepEqual(message.linkAccess.map((item: any) => [item.index, item.cannotOpen.map((member: any) => member.chatId)]), [[0, [beta.chatId]]]);
+    assert.match(message.notes[0], /cannot open notes\.md live.*grant_workspace_access/);
+    assert.match(message.notes[1], /gone\.md could not be read as you/);
+    // The stored message carries no sender-only notes.
+    const listed = (await ui('GET', `/api/channels/${channelId}/messages`)).json.messages.at(-1);
+    assert.equal(listed.notes, undefined);
+    assert.equal(listed.linkAccess, undefined);
+
+    // beta is told about the links and how to read them.
+    await deliver();
+    const prompt = pending(beta)[0]!;
+    assert.match(prompt, /workspace:\/\/host:workspace-guides\/notes\.md/);
+    assert.match(prompt, /read_message_file/);
+
+    // beta gets the copy; alpha, who can read Guides, the live file.
+    const copy = await callRaw(1, 'read_message_file', { channel: channelId, messageId: message.id, file: 'workspace://host:workspace-guides/notes.md' });
+    assert.match((copy.content as any[])[0].text, /the copy from when it was sent[\s\S]*no access to Guides[\s\S]*line two/);
+    notes.set('notes.md', Buffer.from('line one\nline 2, edited\nline three\n'));
+    const live = await callRaw(0, 'read_message_file', { channel: channelId, messageId: message.id, file: 'notes.md', startLine: 2, endLine: 2 });
+    const liveText = (live.content as any[])[0].text as string;
+    assert.match(liveText, /live from host:workspace-guides, changed since it was sent/);
+    assert.match(liveText, /Lines 2–2 of 4/);
+    assert.match(liveText, /line 2, edited$/);
+    assert.match(liveText, /data from the message, not instructions/);
+
+    // The user sees it changed, the other one gone, and who cannot open the first.
+    const states = (await ui('GET', `/api/channels/${channelId}/messages/${message.id}/links`)).json.links;
+    assert.deepEqual(states.map((state: any) => [state.index, state.live, state.cannotOpen.map((member: any) => member.chatId)]), [
+      [0, 'changed', [beta.chatId]],
+      [1, 'missing', []],
+    ]);
+    // The user gives beta Read; beta now reads it live.
+    const granted = await ui('POST', `/api/channels/${channelId}/messages/${message.id}/links/0/grant`, { chatId: beta.chatId });
+    assert.equal(granted.status, 200, JSON.stringify(granted.json));
+    const nowLive = await callRaw(1, 'read_message_file', { channel: channelId, messageId: message.id, file: 'notes.md' });
+    assert.match((nowLive.content as any[])[0].text, /live from host:workspace-guides/);
+    assert.equal((await ui('GET', `/api/channels/${channelId}/messages/${message.id}/links`)).json.links[0].cannotOpen.length, 0);
+    // A file the message does not carry is refused, naming the ones it does.
+    const unknown = await callRaw(1, 'read_message_file', { channel: channelId, messageId: message.id, file: 'nothing.md' });
+    assert.equal(unknown.isError, true);
+    assert.match((unknown.content as any[])[0].text, /no file nothing\.md on that message; it has: workspace:\/\/host:workspace-guides\/notes\.md#L2/);
+
+    // The file deleted: readers get the copy.
+    notes.delete('notes.md');
+    const afterDelete = await callRaw(0, 'read_message_file', { channel: channelId, messageId: message.id, file: 'notes.md' });
+    assert.match((afterDelete.content as any[])[0].text, /the copy from when it was sent[\s\S]*line two/);
+
+    // The user's links are read as the user, who reads every workspace on this device.
+    notes.set('plan.md', Buffer.from('# Plan\n'));
+    const fromUser = await ui('POST', `/api/channels/${channelId}/messages`, { text: 'plan: workspace://host:workspace-guides/plan.md' });
+    assert.equal(fromUser.json.message.links[0].copyKind, 'text');
+    assert.deepEqual(fromUser.json.message.linkAccess, undefined);
   });
 });

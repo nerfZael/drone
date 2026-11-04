@@ -59,7 +59,7 @@ describe('workspace links', () => {
     expect(resolveWorkspaceRef('Mech', all)?.id).toBe('drone:1');
     expect(resolveWorkspaceRef('MECH', all)).toBeNull();
     expect(resolveWorkspaceRef('Nowhere', all)).toBeNull();
-    expect(workspaceLinkRef(all[0], all)).toBe('Guides');
+    expect(workspaceLinkRef(all[0], all)).toBe(all[0].id);
     expect(workspaceLinkRef(all[1], all)).toBe('drone:1');
   });
 

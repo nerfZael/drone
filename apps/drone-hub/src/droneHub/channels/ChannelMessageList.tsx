@@ -1,6 +1,8 @@
 import React from 'react';
 import type { MarkdownTextMentionLink } from '../chat/MarkdownMessage';
 import { MarkdownMessage } from '../chat/MarkdownMessage';
+import type { MarkdownFileReference } from '../chat/MarkdownMessage';
+import { openWorkspaceLink } from '../workspaces/workspace-links';
 import { copyText } from '../app/clipboard';
 import { IconCopy } from '../chat/icons';
 import { UiSpinner } from '../../ui/components';
@@ -79,6 +81,11 @@ function dayLabel(at: string): string {
   if (date.toDateString() === today.toDateString()) return 'Today';
   if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
   return formatLongDay(date, today);
+}
+
+/** A workspace link in a message opens in the File Explorer and editor; plain paths name no workspace here. */
+function openLinkedFile(ref: MarkdownFileReference): void {
+  if (ref.link) openWorkspaceLink(ref.link);
 }
 
 function AuthorName({ author, onOpenChat, onMessageChat }: {
@@ -463,13 +470,13 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
                     {!showHeader && messageStatus?.messageId === message.id ? (
                       <div className="flex min-w-0 items-end gap-2">
                         <div className="dh-channel-message-body min-w-0 text-[length:var(--chat-font-size,14px)] leading-relaxed text-[var(--fg)]">
-                          <MarkdownMessage text={message.text} textMentionLinks={mentionLinks} onOpenTextMention={openMention} />
+                          <MarkdownMessage text={message.text} textMentionLinks={mentionLinks} onOpenTextMention={openMention} onOpenFileReference={openLinkedFile} workspaceLinksOnly />
                         </div>
                         <span className="shrink-0 pb-1">{messageStatus.node}</span>
                       </div>
                     ) : message.text.trim() ? (
                       <div className="dh-channel-message-body min-w-0 text-[length:var(--chat-font-size,14px)] leading-relaxed text-[var(--fg)]">
-                        <MarkdownMessage text={message.text} textMentionLinks={mentionLinks} onOpenTextMention={openMention} />
+                        <MarkdownMessage text={message.text} textMentionLinks={mentionLinks} onOpenTextMention={openMention} onOpenFileReference={openLinkedFile} workspaceLinksOnly />
                       </div>
                     ) : null}
                     {message.attachments?.length ? <MessageAttachments attachments={message.attachments} /> : null}

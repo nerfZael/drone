@@ -581,6 +581,11 @@ export type MarkdownMessageProps = {
   className?: string;
   sourceLineOffset?: number;
   onOpenFileReference?: (ref: MarkdownFileReference) => void;
+  /**
+   * Only workspace links open as files: plain paths stay text. For places with no one workspace to resolve a bare path
+   * against, such as a channel.
+   */
+  workspaceLinksOnly?: boolean;
   onOpenLink?: (href: string) => boolean;
   textMentionLinks?: MarkdownTextMentionLink[];
   onOpenTextMention?: (mention: MarkdownTextMentionLink) => void;
@@ -807,6 +812,7 @@ function normalizeLooseNestedBullets(rawText: string): string {
 type MarkdownCodeRenderContextValue = {
   handleAnchorClick: (event: React.MouseEvent<HTMLAnchorElement>, href: string) => void;
   onOpenFileReference: MarkdownMessageProps['onOpenFileReference'];
+  workspaceLinksOnly: boolean;
   renderCodeBlock: MarkdownMessageProps['renderCodeBlock'];
   renderMentionChildren: (children: React.ReactNode) => React.ReactNode;
   renderBlockCopyAction: MarkdownMessageProps['renderBlockCopyAction'];
@@ -875,7 +881,9 @@ function StableMarkdownCode({
     );
   }
 
-  const fileRef = isInline ? parseWorkspaceLinkReference(raw) ?? parseInlineCodeFileReference(raw) : null;
+  const fileRef = isInline
+    ? parseWorkspaceLinkReference(raw) ?? (context?.workspaceLinksOnly ? null : parseInlineCodeFileReference(raw))
+    : null;
   if (fileRef && context?.onOpenFileReference) {
     const targetDescription =
       fileRef.line == null
@@ -1067,7 +1075,7 @@ function StableMarkdownAnchor({
   const context = React.useContext(MarkdownCodeRenderContext);
   const hrefText = typeof href === 'string' ? href : '';
   const hrefFileRef = context?.onOpenFileReference
-    ? parseWorkspaceLinkReference(hrefText) ?? parseInlineCodeFileReference(hrefText, true)
+    ? parseWorkspaceLinkReference(hrefText) ?? (context.workspaceLinksOnly ? null : parseInlineCodeFileReference(hrefText, true))
     : null;
   if (hrefFileRef && context?.onOpenFileReference) {
     const targetDescription =
@@ -1255,6 +1263,7 @@ export function MarkdownMessage({
   className,
   sourceLineOffset,
   onOpenFileReference,
+  workspaceLinksOnly = false,
   onOpenLink,
   textMentionLinks,
   onOpenTextMention,
@@ -1326,6 +1335,7 @@ export function MarkdownMessage({
     () => ({
       handleAnchorClick,
       onOpenFileReference,
+      workspaceLinksOnly,
       renderCodeBlock,
       renderMentionChildren,
       renderBlockCopyAction,
@@ -1342,6 +1352,7 @@ export function MarkdownMessage({
       handleAnchorClick,
       normalizedText,
       onOpenFileReference,
+      workspaceLinksOnly,
       openExpandedTable,
       renderBlockCopyAction,
       renderCodeBlock,

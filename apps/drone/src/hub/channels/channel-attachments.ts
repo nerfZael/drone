@@ -8,7 +8,7 @@ import type { ChannelMessageAttachment } from './channel-model';
 
 /**
  * Files sent with channel and direct messages: kept on the Hub, one folder per message under the channel's own, and
- * read back by the Hub UI (as files) and by member agents (through read_channel_attachment). They go with the channel.
+ * read back by the Hub UI (as files) and by member agents (through read_message_file). They go with the channel.
  */
 export function channelAttachmentsRoot(): string {
   return droneRootPath('channel-attachments');
@@ -127,6 +127,12 @@ function hasControlBytes(bytes: Buffer): boolean {
     if (byte < 0x20 && byte !== 0x09 && byte !== 0x0a && byte !== 0x0c && byte !== 0x0d && byte !== 0x1b) return true;
   }
   return false;
+}
+
+/** A file read live (a linked file): its type as an attachment of it would have, and how a reader gets it. */
+export function describeFileBytes(name: string, bytes: Buffer): { mime: string; kind: 'image' | 'text' | 'file' } {
+  const { mime } = attachmentFromBytes(name, bytes.subarray(0, 8192));
+  return { mime, kind: sniffKind(mime, bytes) };
 }
 
 export function channelAttachmentKind(attachment: Pick<ChannelMessageAttachment, 'mime' | 'kind'>): 'image' | 'text' | 'file' {

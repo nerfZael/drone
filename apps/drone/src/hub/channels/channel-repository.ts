@@ -14,6 +14,7 @@ import type {
   ChannelMessageMention,
   ChannelMessageRecord,
   ChannelMessageAttachment,
+  ChannelMessageLink,
 } from './channel-model';
 import { USER_HANDLE, directChannelKey, userDirectChannelKey } from './channel-model';
 
@@ -98,6 +99,13 @@ export const CHANNEL_MIGRATIONS: readonly HubDatabaseMigration[] = [
       connection.exec(`ALTER TABLE channel_messages ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]';`);
     },
   },
+  {
+    version: 4,
+    name: 'message links',
+    migrate(connection) {
+      connection.exec(`ALTER TABLE channel_messages ADD COLUMN links_json TEXT NOT NULL DEFAULT '[]';`);
+    },
+  },
 ];
 
 export type ChannelSettings = {
@@ -151,6 +159,7 @@ type MessageRow = {
   mentions_user: number;
   via_chat: number;
   attachments_json?: string;
+  links_json?: string;
 };
 
 export type ChannelSummaryRecord = Channel & {
@@ -168,6 +177,7 @@ export type NewChannelMessage = {
   mentionsUser: boolean;
   viaChat?: boolean;
   attachments?: ChannelMessageAttachment[];
+  links?: ChannelMessageLink[];
   /** Direct channels with the user: the user's message now waits for an answer; an agent's settles it. */
   tracksReply?: boolean;
   /**
@@ -704,8 +714,8 @@ export class ChannelRepository {
           INSERT INTO channel_messages (
             id, channel_id, seq, created_at, author_kind, author_chat_id, author_drone_id,
             author_chat_name, author_drone_name, text, reply_to_id, mentions_json, mentions_user, via_chat,
-            attachments_json
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            attachments_json, links_json
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
         )
         .run(
@@ -724,6 +734,7 @@ export class ChannelRepository {
           input.mentionsUser ? 1 : 0,
           input.viaChat ? 1 : 0,
           JSON.stringify(input.attachments ?? []),
+          JSON.stringify(input.links ?? []),
         );
       // The user has read everything up to their own message.
       connection
@@ -894,6 +905,13 @@ function messageFromRow(row: MessageRow): ChannelMessageRecord {
   } catch {
     attachments = [];
   }
+  let links: ChannelMessageLink[] = [];
+  try {
+    const parsed = JSON.parse(row.links_json ?? '[]');
+    if (Array.isArray(parsed)) links = parsed;
+  } catch {
+    links = [];
+  }
   return {
     id: row.id,
     channelId: row.channel_id,
@@ -912,6 +930,7 @@ function messageFromRow(row: MessageRow): ChannelMessageRecord {
     text: row.text,
     replyToId: row.reply_to_id,
     attachments,
+    links,
     mentions,
     mentionsUser: Boolean(row.mentions_user),
     viaChat: Boolean(row.via_chat),

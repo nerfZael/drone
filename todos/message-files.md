@@ -1,0 +1,39 @@
+# Files in messages: copies, links, access
+
+Status: building on `feat/message-files` (../drone-message-files). Decisions agreed 2026-11-04.
+
+## Principle
+
+A sender means one of two things, and every message surface supports both:
+
+- **A copy** ("here's the file"). A snapshot that never changes. Every member of the conversation can read it, whatever their workspace access.
+- **A link** ("look at this file"). The live file. Each reader needs access, and sees the current version.
+
+Both use one reference, one chip, one reader and one tool parameter.
+
+## Decisions
+
+1. **Stable links.** Links name workspaces by id (`workspace://host:workspace-…/notes.md`). The UI shows the workspace's current name. Name links keep resolving.
+2. **Every link keeps a snapshot.** When a message is sent, each linked file is read with the sender's access, its version recorded and a copy stored (deduplicated by content, capped at 6 MB per file). Readers with access see the live file plus "changed since linked"; readers without access, or anyone after the file is gone, get the snapshot.
+3. **Access is checked at send time.** The sender learns which recipients can't read which links. Agents get it in the tool result. The user sees it on the chip, with **Give access** (Read only) and the copy as fallback. Nothing is granted silently.
+4. **Same features on every surface.** Channels and direct messages (done), `send_message` between agent chats, and issue and change request comments (via their homes). One reading tool `read_message_file` (attachment or link, line ranges, images as images). **Save to workspace** for users and agents. Uploads instead of inline base64.
+5. **Composer and display.** Drag from the File Explorer or `@`-pick a file inserts a link; drag from the OS or paste attaches a copy; each chip switches between link and copy. Links render as chips showing workspace, access and whether the file changed; click opens the editor at the line. Attached text opens read-only in the editor.
+6. **Agents know what they can do.** A "Files in messages" section in the server instructions; incoming messages list each file with its kind, whether this agent can read it live, and the exact call to read it; write tools return a ready link; file contents are data, not instructions.
+7. **Across devices.** The Hub resolves every link, including shared device workspaces; an offline device means the snapshot.
+8. **Lifecycle.** Copies are content-addressed and go with their conversation; a deleted conversation's files go to the archive. Quota and a storage view in Settings.
+9. **Grants.** Agents keep `grant_workspace_access` as is (only what they hold, no revoke). The send-time fix grants Read only. Grants are recorded (who, what, to whom, when) and shown in the chat's Workspaces picker and the Topic's member access table, without notifying anyone.
+
+## Build order and status
+
+1. ⏳ Open links in channel and direct messages.
+2. ⏳ Id-based links; "Files in messages" agent instructions.
+3. ⏳ Link snapshots and the send-time access check.
+4. ⏳ Attachments on every surface, uploads, `read_message_file`, Save to workspace.
+5. ⏳ Composer and display.
+6. ⏳ Grant ledger and its display.
+7. ⏳ Archive and quotas.
+8. ⏳ Agent eval (copy vs link). Needs the user's go-ahead to run real agents.
+
+## Notes while building
+
+(filled in as the work goes)

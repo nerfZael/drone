@@ -22,6 +22,17 @@ describe('workspace links in Markdown', () => {
     expect(render('`workspace://Guides/notes.md`')).toContain('aria-label="Open file Guides/notes.md"');
   });
 
+  test('where only workspace links open (a channel), plain paths stay text', () => {
+    const html = renderToStaticMarkup(React.createElement(MarkdownMessage, {
+      text: '[notes](workspace://Guides/notes.md) and `src/app.ts:4` and `workspace://Guides/a.md`',
+      onOpenFileReference: () => {},
+      workspaceLinksOnly: true,
+    }));
+    expect(html).toContain('href="workspace://Guides/notes.md"');
+    expect(html).toContain('aria-label="Open file Guides/a.md"');
+    expect(html).not.toContain('aria-label="Open file src/app.ts');
+  });
+
   test('other schemes are still made safe', () => {
     expect(render('[x](javascript:alert(1))')).not.toContain('javascript:');
   });

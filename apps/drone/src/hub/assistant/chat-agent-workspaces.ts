@@ -1,5 +1,6 @@
 import type { AgentTool, AgentToolResult } from '@mariozechner/pi-agent-core';
 import type { ChatWorkspaceAccess, ChatWorkspaceCatalog, ChatWorkspaceOption, ChatWorkspaceTarget } from '@drone/assistant-chat';
+import { fileNameOf, readSourceFile, type WorkspaceFileRead } from '../message-files/workspace-file-read';
 import {
   formatWorkspaceLink,
   parseWorkspaceLink,
@@ -92,8 +93,6 @@ export class AgentChatWorkspaces {
   async list(chat: AgentChat) {
     const [catalog, own, chatId] = await Promise.all([this.catalog(chat), this.ownWorkspace(chat), this.store.id(chat)]);
     const home = chatId ? chatHomeTargetId(chatId) : null;
-    // Named as the Hub's apps resolve links: against every workspace on this device, not only the chat's.
-    const named = [...catalog.workspaces, ...catalog.access.targets.filter((target) => !catalog.workspaces.some((item) => item.id === target.id))];
     const workspaces = catalog.access.targets.map((target) => {
       const option = catalog.workspaces.find((item) => item.id === target.id);
       const device = catalog.devices.find((item) => item.id === target.deviceId);
@@ -109,7 +108,7 @@ export class AgentChatWorkspaces {
         execute: target.execute,
         default: target.id === catalog.access.defaultTargetId,
         // Links to its files: append a path relative to its root (and #L12 for a line).
-        link: formatWorkspaceLink({ workspace: workspaceLinkRef(target, named), path: '', line: null, column: null }),
+        link: formatWorkspaceLink({ workspace: workspaceLinkRef(target), path: '', line: null, column: null }),
         ...(target.id === own?.defaultTargetId ? { ownWorkspace: true } : {}),
         ...(target.id === home ? { home: true } : {}),
         ...(target.kind !== 'remote' && !option ? { unavailable: 'Workspace not found' } : {}),
@@ -240,7 +239,8 @@ export class AgentChatWorkspaces {
    * take a file the chat names, such as one it attaches to a channel message. `path` may be a workspace link; without
    * `workspace`, the chat's default workspace.
    */
-  async readFile(chat: AgentChat, input: { workspace?: string; path: string }, maxBytes: number): Promise<{ name: string; bytes: Buffer }> {
+  /** The workspace and path a chat names a file by (a path in a workspace, or a workspace link), checked for Read. */
+  private async resolveReadable(chat: AgentChat, input: { workspace?: string; path: string }) {
     const catalog = await this.catalog(chat);
     let workspaceRef = String(input.workspace ?? '').trim();
     let filePath = String(input.path ?? '').trim();
@@ -249,7 +249,7 @@ export class AgentChatWorkspaces {
       workspaceRef = link.workspace;
       filePath = link.path;
     }
-    if (!filePath) throw new Error('name a file to attach');
+    if (!filePath) throw new Error('name a file, not a workspace');
     const target = workspaceRef
       ? resolveWorkspaceRef(workspaceRef, catalog.access.targets)
       : catalog.access.targets.find((item) => item.id === catalog.access.defaultTargetId) ?? null;
@@ -261,27 +261,45 @@ export class AgentChatWorkspaces {
       );
     }
     if (!target.read) throw new Error(`This chat cannot read workspace ${target.id}.`);
+    const option = catalog.workspaces.find((item) => item.id === target.id);
+    return { target, name: option?.name ?? target.name, filePath };
+  }
+
+  private async sourceFor(chat: AgentChat, workspaceId: string) {
     const chatId = await this.store.id(chat);
     const source = await this.service(chat).fileSource(
       `chat:${chat.droneId}:${chat.chatName}`,
       chatId ? `chat:${chatId}` : `chat:${chat.droneId}:${chat.chatName}`,
-      target.id,
+      workspaceId,
     );
-    if (!source) throw new Error(`Workspace ${target.id} cannot be read right now.`);
-    const info = await source.stat(filePath);
-    if (info?.type !== 'file') throw new Error(`${filePath} is not a file in ${target.id}.`);
-    const size = Number(info.size) || 0;
-    if (size > maxBytes) throw new Error(`${filePath} is ${size} bytes; attachments are at most ${maxBytes} bytes.`);
-    const chunks: Buffer[] = [];
-    const CHUNK = 1024 * 1024;
-    for (let offset = 0; offset < size; ) {
-      const chunk = await source.readChunk(filePath, offset, Math.min(CHUNK, size - offset));
-      const bytes = Buffer.from(String(chunk?.dataBase64 ?? ''), 'base64');
-      if (!bytes.length) break;
-      chunks.push(bytes);
-      offset += bytes.length;
-    }
-    return { name: filePath.split('/').filter(Boolean).pop() || filePath, bytes: Buffer.concat(chunks) };
+    if (!source) throw new Error(`Workspace ${workspaceId} cannot be read right now.`);
+    return source;
+  }
+
+  /**
+   * A file in one of the chat's workspaces, read with the chat's access (Read checked on every call): what an agent
+   * attaches to a message, or links from one. Over `maxBytes`, only its size is read (`bytes` null).
+   */
+  async readWorkspaceFile(chat: AgentChat, input: { workspace?: string; path: string }, maxBytes: number): Promise<WorkspaceFileRead> {
+    const { target, name, filePath } = await this.resolveReadable(chat, input);
+    const read = await readSourceFile(await this.sourceFor(chat, target.id), filePath, maxBytes).catch((error) => {
+      throw new Error(`${filePath} in ${name}: ${error instanceof Error ? error.message : String(error)}`);
+    });
+    return { workspaceId: target.id, workspaceName: name, path: filePath, name: fileNameOf(filePath), ...read };
+  }
+
+  /** A file the chat attaches: refused when it is over `maxBytes`. */
+  async readFile(chat: AgentChat, input: { workspace?: string; path: string }, maxBytes: number): Promise<{ name: string; bytes: Buffer }> {
+    const read = await this.readWorkspaceFile(chat, input, maxBytes);
+    if (!read.bytes) throw new Error(`${read.path} is ${read.size} bytes; attachments are at most ${maxBytes} bytes.`);
+    return { name: read.name, bytes: read.bytes };
+  }
+
+  /** The workspaces (ids) the chat may read now: those whose links open for it. None for a native chat. */
+  async readableWorkspaces(chat: AgentChat): Promise<Set<string>> {
+    if (await this.store.native?.(chat)) return new Set();
+    const catalog = await this.catalog(chat).catch(() => null);
+    return new Set((catalog?.access.targets ?? []).filter((target) => target.read).map((target) => target.id));
   }
 
   /** Runs one blip workspace tool over the chat's current selection. */

@@ -410,6 +410,7 @@ import { ResourceSubscriptionRepository } from './subscriptions/resource-subscri
 import { ResourceSubscriptionService } from './subscriptions/resource-subscription-service';
 import { ChannelRepository } from './channels/channel-repository';
 import { channelMessagePreviewText } from './channels/channel-model';
+import { UserWorkspaceFiles } from './message-files/user-workspace-files';
 import { ChannelService } from './channels/channel-service';
 import { registerChannelRoutes } from './channels/channel-routes';
 import { registerChangeRequestFeature } from './change-requests/register-change-request-feature';
@@ -5758,6 +5759,7 @@ async function startDroneHubApiServerWithLifecycle(
     resourceSubscriptionDatabase && resourceSubscriptionRepository
       ? new ChannelRepository(resourceSubscriptionDatabase)
       : null;
+  const userWorkspaceFiles = new UserWorkspaceFiles(assistantService, deviceMesh);
   const agentChatWorkspaces = new AgentChatWorkspaces(assistantService, deviceMesh, {
     read: async (chat) => readChatMetadataFromStore(chat).chat?.workspaceAccess,
     write: async (chat, access) => {
@@ -6402,6 +6404,19 @@ async function startDroneHubApiServerWithLifecycle(
           subscriptions: resourceSubscriptionService,
           // What an agent attaches comes from its own workspaces, read with its access as its file tools do.
           readChatFile: (chat, file, maxBytes) => agentChatWorkspaces.readFile(chat, file, maxBytes),
+          // Links in messages: an agent's read with its access; the user's against every workspace on this device.
+          readLinkedFile: (reader, link, maxBytes) =>
+            reader.kind === 'chat'
+              ? agentChatWorkspaces.readWorkspaceFile(reader, { path: link }, maxBytes)
+              : userWorkspaceFiles.readLinked(link, maxBytes),
+          readableWorkspaces: (chat) => agentChatWorkspaces.readableWorkspaces(chat),
+          grantWorkspaceRead: async (chat, workspaceId) => {
+            await agentChatWorkspaces.reconcileAccess(chat, workspaceId, (current) => ({
+              read: true,
+              write: Boolean(current?.write),
+              execute: Boolean(current?.execute),
+            }));
+          },
           appendEventInTransaction: (connection, event) =>
             resourceSubscriptionRepository.appendEventInTransaction(connection, event),
           resolveChats: (chatIds) => resourceSubscriptionRepository.resolveChatResources(chatIds),
