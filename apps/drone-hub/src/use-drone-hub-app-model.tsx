@@ -1941,6 +1941,13 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     },
     [selectedDroneSet, selectionAnchorRef, setGroupMoveError, setSelectedDroneIds],
   );
+  // A chat opened explicitly (a Topic's agent, a channel author) stays open even when its drone is in another repo
+  // than the sidebar shows, as a pinned drone does; the repo view is left as it is.
+  const [explicitlyOpenedDroneId, setExplicitlyOpenedDroneId] = React.useState<string | null>(null);
+  const retainedSelectionDroneIds = React.useMemo(
+    () => (explicitlyOpenedDroneId && !pinnedDroneIds.includes(explicitlyOpenedDroneId) ? [...pinnedDroneIds, explicitlyOpenedDroneId] : pinnedDroneIds),
+    [explicitlyOpenedDroneId, pinnedDroneIds],
+  );
   const {
     selectDroneCard: selectDroneCardBase,
     selectDroneChat: selectDroneChatBase,
@@ -1957,7 +1964,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     dronesReady: !dronesLoading && !dronesError,
     dronesFilteredByRepoIdSet,
     visibleDronesFilteredByRepo: sidebarDronesFilteredByRepo,
-    retainedDroneIds: pinnedDroneIds,
+    retainedDroneIds: retainedSelectionDroneIds,
     startupSeedByDrone,
     selectionAnchorRef,
     preferredSelectedDroneRef,
@@ -1994,6 +2001,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
       // A chat opens where the Topic page (or a channel opened in the chat's place) was.
       closeTopicPage();
       closeMainPaneView();
+      setExplicitlyOpenedDroneId(String(droneIdRaw ?? '').trim() || null);
       selectDroneChatBase(droneIdRaw, chatNameRaw);
       setChatOpenRequestRevision((revision) => revision + 1);
     },
