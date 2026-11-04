@@ -210,17 +210,21 @@ export class CompanionWorkspaceService {
   }
 
   /**
-   * Workspace tools over the selected targets. `homeRoot` adds an always-available home target: the Companion's by
-   * default, or another consumer's own (`home`: its id and label), which gets no Companion-specific protection.
+   * One selected workspace's file reader (stat and chunked reads), checking read access on every call as the
+   * workspace tools do: for the Hub to take a file a chat names, such as a channel attachment it sends.
    */
-  async tools(
+  async fileSource(runId: string, reader: string, workspaceId: string) {
+    const { targets } = await this.buildTargets(runId, () => {}, undefined, undefined, reader);
+    return targets.find((target) => target.descriptor.id === workspaceId)?.transfer?.source;
+  }
+
+  private async buildTargets(
     runId: string,
     assertActive: () => void,
-    homeRoot?: string,
-    home?: { id: string; label: string },
-    /** Who the calls are made for, for as long as it lasts (a chat; the run, for the Companion's session): it reads before it writes. */
-    reader: string = runId,
-  ): Promise<AgentTool<any>[]> {
+    homeRoot: string | undefined,
+    home: { id: string; label: string } | undefined,
+    reader: string,
+  ) {
     const [blip, catalog] = await Promise.all([loadBlipTools(), this.catalog()]);
     const access = catalog.access;
     const targets: WorkspaceTarget[] = [];
@@ -383,6 +387,22 @@ export class CompanionWorkspaceService {
       workspaceRoot: await ensureCompanionHome(homeRoot),
       permissionMode: 'workspace-write', profile: 'no-shell-workspace-write',
     }), homeRoot));
+    return { blip, catalog, access, targets };
+  }
+
+  /**
+   * Workspace tools over the selected targets. `homeRoot` adds an always-available home target: the Companion's by
+   * default, or another consumer's own (`home`: its id and label), which gets no Companion-specific protection.
+   */
+  async tools(
+    runId: string,
+    assertActive: () => void,
+    homeRoot?: string,
+    home?: { id: string; label: string },
+    /** Who the calls are made for, for as long as it lasts (a chat; the run, for the Companion's session): it reads before it writes. */
+    reader: string = runId,
+  ): Promise<AgentTool<any>[]> {
+    const { blip, catalog, access, targets } = await this.buildTargets(runId, assertActive, homeRoot, home, reader);
     if (!targets.length) return [];
     const targetCatalog = new blip.WorkspaceTargetCatalog(
       targets,

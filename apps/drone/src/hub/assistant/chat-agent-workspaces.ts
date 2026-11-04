@@ -235,6 +235,55 @@ export class AgentChatWorkspaces {
     return new Map(current.access.targets.map((target) => [target.id, { read: target.read, write: target.write, execute: target.execute }]));
   }
 
+  /**
+   * A file's bytes from one of the chat's workspaces, with the same read check as its workspace tools: for the Hub to
+   * take a file the chat names, such as one it attaches to a channel message. `path` may be a workspace link; without
+   * `workspace`, the chat's default workspace.
+   */
+  async readFile(chat: AgentChat, input: { workspace?: string; path: string }, maxBytes: number): Promise<{ name: string; bytes: Buffer }> {
+    const catalog = await this.catalog(chat);
+    let workspaceRef = String(input.workspace ?? '').trim();
+    let filePath = String(input.path ?? '').trim();
+    const link = parseWorkspaceLink(filePath);
+    if (link) {
+      workspaceRef = link.workspace;
+      filePath = link.path;
+    }
+    if (!filePath) throw new Error('name a file to attach');
+    const target = workspaceRef
+      ? resolveWorkspaceRef(workspaceRef, catalog.access.targets)
+      : catalog.access.targets.find((item) => item.id === catalog.access.defaultTargetId) ?? null;
+    if (!target) {
+      throw new Error(
+        workspaceRef
+          ? `This chat has no workspace "${workspaceRef}". See list_workspaces.`
+          : 'This chat has no default workspace: name one (see list_workspaces).',
+      );
+    }
+    if (!target.read) throw new Error(`This chat cannot read workspace ${target.id}.`);
+    const chatId = await this.store.id(chat);
+    const source = await this.service(chat).fileSource(
+      `chat:${chat.droneId}:${chat.chatName}`,
+      chatId ? `chat:${chatId}` : `chat:${chat.droneId}:${chat.chatName}`,
+      target.id,
+    );
+    if (!source) throw new Error(`Workspace ${target.id} cannot be read right now.`);
+    const info = await source.stat(filePath);
+    if (info?.type !== 'file') throw new Error(`${filePath} is not a file in ${target.id}.`);
+    const size = Number(info.size) || 0;
+    if (size > maxBytes) throw new Error(`${filePath} is ${size} bytes; attachments are at most ${maxBytes} bytes.`);
+    const chunks: Buffer[] = [];
+    const CHUNK = 1024 * 1024;
+    for (let offset = 0; offset < size; ) {
+      const chunk = await source.readChunk(filePath, offset, Math.min(CHUNK, size - offset));
+      const bytes = Buffer.from(String(chunk?.dataBase64 ?? ''), 'base64');
+      if (!bytes.length) break;
+      chunks.push(bytes);
+      offset += bytes.length;
+    }
+    return { name: filePath.split('/').filter(Boolean).pop() || filePath, bytes: Buffer.concat(chunks) };
+  }
+
   /** Runs one blip workspace tool over the chat's current selection. */
   async run(
     chat: AgentChat,

@@ -278,6 +278,7 @@ export const CHANNEL_SUBSCRIPTION_INTENT =
   'Decide whether the message needs a response or action from you. Answer in the channel with send_channel_message (replyTo answers a specific message; @handles mention members, @user mentions the user) and use read_channel_messages for earlier context. ' +
   'Do not post messages that only acknowledge. ' +
   'A message may list attachments (files the author sent with it): read each with read_channel_attachment (the channel id, the message id, its fileName); images come back as images. ' +
+  'To share a file (a screenshot, a report, a log), attach it from your workspaces with attachments on send_channel_message or send_direct_message rather than pasting it. ' +
   'When the channel shows directMessages: true, coordinate back-and-forth with another agent in a direct message (send_direct_message) and post only decisions, blockers and results in the channel. ' +
   'An event whose channel kind is "direct" is a direct message to you from one agent; answer it with send_direct_message, and only when it needs an answer. ' +
   'A channel.direct_from_user event is your user writing to you directly: treat it as a message from the user, do what it asks, and answer with send_direct_message to "user". The user reads that conversation, not your chat; anything you only write in your chat they may not see.';

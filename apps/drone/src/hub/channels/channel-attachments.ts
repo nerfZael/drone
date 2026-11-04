@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { CHAT_ATTACHMENT_POLICY, chatAttachmentKind } from '@drone/assistant-chat';
+import { CHAT_ATTACHMENT_POLICY, chatAttachmentKind, normalizeChatAttachmentMime } from '@drone/assistant-chat';
 import { droneRootPath } from '../../host/paths';
 import { normalizeChatImageAttachments } from '../chat-attachments';
 import type { ChannelMessageAttachment } from './channel-model';
@@ -72,6 +72,32 @@ export async function readChannelAttachment(
     return { attachment, bytes };
   } catch {
     return null;
+  }
+}
+
+/**
+ * A file an agent attaches from one of its workspaces, as the composers send them: an image by its extension, readable
+ * UTF-8 (code, Markdown, logs) as text, anything else as a file.
+ */
+export function attachmentFromBytes(name: string, bytes: Buffer): { name: string; mime: string; size: number; dataBase64: string } {
+  const image = normalizeChatAttachmentMime('', name);
+  const head = bytes.subarray(0, 8192);
+  const text = !image.startsWith('image/') && !head.includes(0) && isUtf8Start(head);
+  return {
+    name,
+    mime: image.startsWith('image/') ? image : text ? 'text/plain' : 'application/octet-stream',
+    size: bytes.length,
+    dataBase64: bytes.toString('base64'),
+  };
+}
+
+/** Valid UTF-8, allowing a character cut off at the end of the sample. */
+function isUtf8Start(bytes: Buffer): boolean {
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: true });
+    return true;
+  } catch {
+    return false;
   }
 }
 

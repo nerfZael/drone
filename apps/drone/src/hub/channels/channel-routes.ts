@@ -42,7 +42,7 @@ export function registerChannelRoutes(
   })));
   router.post('/api/channel-direct-messages', handle(async ({ actor, body }) => {
     if (actor.kind !== 'chat') throw new ChannelError(400, 'direct messages are between agent chats; the user writes in the conversation');
-    return service!.sendDirectMessage(actor, { to: body?.to, text: body?.text, replyTo: body?.replyTo });
+    return service!.sendDirectMessage(actor, { to: body?.to, text: body?.text, replyTo: body?.replyTo, attachments: body?.attachments });
   }));
   router.post('/api/channels', handle(async ({ actor, body }) => ({ channel: await service!.createChannel(actor, body?.name) })));
   router.get('/api/channels/:id', handle(({ actor, params }) => service!.getChannel(actor, channelId(actor, params.id!))));

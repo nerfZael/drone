@@ -25,6 +25,24 @@ const channelSchema = z
   .max(200)
   .describe('Channel ID, or the channel name (with or without #) among your channels.');
 
+const attachmentsSchema = z
+  .array(
+    z.union([
+      z.string().min(1).max(4000),
+      z.object({
+        path: z.string().min(1).max(4000).describe('The file, relative to the workspace root, or a workspace:// link.'),
+        workspace: z.string().min(1).max(400).optional().describe('Workspace id or name (list_workspaces); your default workspace if left out.'),
+        name: z.string().min(1).max(200).optional().describe('The name to show; the file name if left out.'),
+      }),
+    ]),
+  )
+  .max(8)
+  .optional()
+  .describe(
+    'Files to send with the message, from your workspaces (list_workspaces): a path or workspace:// link, or { path, workspace }. ' +
+      'Readers see images inline and other files as attachments to open; up to 8 files, 6 MB each.',
+  );
+
 const memberSchema = z.union([
   z.string().min(1).max(400).describe('A chat ID or drone/chat; when removing, also a member @handle.'),
   z.object({
@@ -124,9 +142,10 @@ export function registerChannelMcpTools(
         'Post a markdown message to a channel as this chat. Needs send access. Mention members with @handle in the text (list_channel_members shows handles) and the user with @user; mentions also accepts handles. replyTo answers a specific message by ID; replying to a message notifies its author like a mention. Members subscribed to mentions are woken by mentions and replies; members subscribed to all messages are woken by every message. Your own messages never wake you.',
       inputSchema: {
         channel: channelSchema,
-        text: z.string().min(1).max(20_000),
+        text: z.string().max(20_000).describe('The message. May be empty when it carries attachments.'),
         replyTo: z.string().min(1).max(200).optional().describe('ID of the message this answers.'),
         mentions: z.array(z.string().min(1).max(400)).max(100).optional().describe('Member handles (with or without @) or "user".'),
+        attachments: attachmentsSchema,
       },
     },
     async (args) =>
@@ -135,6 +154,7 @@ export function registerChannelMcpTools(
           text: args.text,
           ...(args.replyTo ? { replyTo: args.replyTo } : {}),
           ...(args.mentions ? { mentions: args.mentions } : {}),
+          ...(args.attachments?.length ? { attachments: args.attachments } : {}),
         }),
       ),
   );
@@ -150,8 +170,9 @@ export function registerChannelMcpTools(
         'Do not send messages that only acknowledge.',
       inputSchema: {
         to: z.string().min(1).max(400).describe('"user" for your user, or a chat: its @handle from directMessageContacts, drone/chat, or chat ID.'),
-        text: z.string().min(1).max(20_000),
+        text: z.string().max(20_000).describe('The message. May be empty when it carries attachments.'),
         replyTo: z.string().min(1).max(200).optional().describe('ID of the direct message this answers.'),
+        attachments: attachmentsSchema,
       },
     },
     async (args) =>
@@ -160,6 +181,7 @@ export function registerChannelMcpTools(
           to: args.to,
           text: args.text,
           ...(args.replyTo ? { replyTo: args.replyTo } : {}),
+          ...(args.attachments?.length ? { attachments: args.attachments } : {}),
         }),
       ),
   );

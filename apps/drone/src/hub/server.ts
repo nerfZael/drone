@@ -6399,6 +6399,8 @@ async function startDroneHubApiServerWithLifecycle(
       ? new ChannelService({
           repository: channelRepository,
           subscriptions: resourceSubscriptionService,
+          // What an agent attaches comes from its own workspaces, read with its access as its file tools do.
+          readChatFile: (chat, file, maxBytes) => agentChatWorkspaces.readFile(chat, file, maxBytes),
           appendEventInTransaction: (connection, event) =>
             resourceSubscriptionRepository.appendEventInTransaction(connection, event),
           resolveChats: (chatIds) => resourceSubscriptionRepository.resolveChatResources(chatIds),
