@@ -230,8 +230,8 @@ export function IssueDetailPane({ number, revision, onOpenIssue, onClose }: {
         </header>
         {error ? <button type="button" onClick={() => setError(null)} className="text-left text-12 text-[var(--red)]">{error}</button> : null}
 
-        <Section title="Description">
-          {editingDescription ? (
+        {editingDescription ? (
+          <Section title="Description">
             <DescriptionEditor
               detail={detail}
               initial={issue.description}
@@ -243,25 +243,26 @@ export function IssueDetailPane({ number, revision, onOpenIssue, onClose }: {
                 reload();
               }}
             />
-          ) : (
-            // An index.html in the issue's home is its page; the description is a tab beside it.
-            <HomePageSwitch
-              kind="issue"
-              home={detail.home}
-              otherLabel="Description"
-              actions={<UiButton size="small" variant="ghost" onClick={() => setEditingDescription(true)}>Edit</UiButton>}
-              other={issue.description ? (
-                <div className="dh-markdown min-w-0 text-13" onDoubleClick={() => setEditingDescription(true)}>
-                  <MarkdownMessage text={issue.description} resolveImageSrc={resolveImageSrc} />
-                </div>
-              ) : (
-                <button type="button" onClick={() => setEditingDescription(true)} className="text-left text-12 text-[var(--muted-dim)] hover:text-[var(--muted)]">
-                  No description. Click to write one.
-                </button>
-              )}
-            />
-          )}
-        </Section>
+          </Section>
+        ) : (
+          // An index.html in the issue's home is its page: the heading switches between it and the description.
+          <HomePageSwitch
+            kind="issue"
+            home={detail.home}
+            title="Description"
+            otherLabel="Description"
+            actions={<UiButton size="small" variant="ghost" onClick={() => setEditingDescription(true)}>Edit</UiButton>}
+            other={issue.description ? (
+              <div className="dh-markdown min-w-0 text-13" onDoubleClick={() => setEditingDescription(true)}>
+                <MarkdownMessage text={issue.description} resolveImageSrc={resolveImageSrc} />
+              </div>
+            ) : (
+              <button type="button" onClick={() => setEditingDescription(true)} className="text-left text-12 text-[var(--muted-dim)] hover:text-[var(--muted)]">
+                No description. Click to write one.
+              </button>
+            )}
+          />
+        )}
 
         <Section title="Files">
           <HomeFiles

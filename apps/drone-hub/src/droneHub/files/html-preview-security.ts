@@ -52,6 +52,8 @@ export const HTML_PREVIEW_EXTERNAL_CONTENT_SECURITY_POLICY = HTML_PREVIEW_CONTEN
 
 /** Posted by the preview frame when the user clicks a link that leaves the document. */
 export const HTML_PREVIEW_LINK_MESSAGE = 'drone-hub:html-preview-link';
+/** The previewed page's height, for a frame that takes its content's height (a page in a description). */
+export const HTML_PREVIEW_SIZE_MESSAGE = 'drone-hub:html-preview-size';
 
 const HTML_PREVIEW_LINK_GUARD = `<script>
 (() => {
@@ -105,6 +107,29 @@ const HTML_PREVIEW_LINK_GUARD = `<script>
     if (data?.type !== '${HTML_PREVIEW_LINK_MESSAGE}' || typeof data.href !== 'string' || typeof data.from !== 'string') return;
     parent.postMessage({ type: '${HTML_PREVIEW_LINK_MESSAGE}', href: data.href, from: data.from }, '*');
   });
+
+  // Its height, whenever it changes, for a frame that grows to fit it. Only the Hub's own frame listens.
+  let lastHeight = 0;
+  const reportSize = () => {
+    const root = document.documentElement;
+    if (!root) return;
+    // The page's own height, not the frame's: it can shrink when the frame widens.
+    const height = Math.ceil(root.getBoundingClientRect().height);
+    if (height === lastHeight) return;
+    lastHeight = height;
+    parent.postMessage({ type: '${HTML_PREVIEW_SIZE_MESSAGE}', height }, '*');
+  };
+  const watchSize = () => {
+    reportSize();
+    if (typeof ResizeObserver === 'function') {
+      const observer = new ResizeObserver(reportSize);
+      observer.observe(document.documentElement);
+      if (document.body) observer.observe(document.body);
+    }
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watchSize, { once: true });
+  else watchSize();
+  window.addEventListener('load', reportSize);
 })();
 </script>`;
 
