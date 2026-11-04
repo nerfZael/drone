@@ -299,7 +299,7 @@ import type {
 import type { GlobalDictationOverlayProps } from './droneHub/dictation/GlobalDictationOverlay';
 import type { TopicsContextValue } from './droneHub/topics/TopicsContext';
 import { closeTopicPage } from './droneHub/topics/topic-page-store';
-import { closeChannelSlot, useCurrentTopic, useCurrentTopicWorkspaceIds } from './droneHub/topics/topic-context-store';
+import { closeMainPaneView, useCurrentTopic, useCurrentTopicWorkspaceIds } from './droneHub/topics/topic-context-store';
 import { goToCanvasPlace } from './droneHub/canvas/canvas-history';
 
 const EMPTY_VISIBLE_TOOL_TABS: RightPanelTab[] = [];
@@ -1977,7 +1977,11 @@ export function useDroneHubAppModel(): DroneHubAppModel {
   });
   const selectDroneCard = React.useCallback(
     (droneIdRaw: string, opts?: DroneSelectionClickOptions) => {
-      if (!opts?.toggle && !opts?.range) setSelectedGroupMultiChat(null);
+      if (!opts?.toggle && !opts?.range) {
+        setSelectedGroupMultiChat(null);
+        // Opening a drone shows its chat, not a channel or messages left over from before.
+        closeMainPaneView();
+      }
       selectDroneCardBase(droneIdRaw, opts);
       if (!opts?.toggle && !opts?.range) {
         setChatOpenRequestRevision((revision) => revision + 1);
@@ -1989,7 +1993,7 @@ export function useDroneHubAppModel(): DroneHubAppModel {
     (droneIdRaw: string, chatNameRaw: string) => {
       // A chat opens where the Topic page (or a channel opened in the chat's place) was.
       closeTopicPage();
-      closeChannelSlot();
+      closeMainPaneView();
       selectDroneChatBase(droneIdRaw, chatNameRaw);
       setChatOpenRequestRevision((revision) => revision + 1);
     },

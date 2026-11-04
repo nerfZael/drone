@@ -25,7 +25,7 @@ import {
   type ChannelMessage,
   type ChannelSummary,
 } from './channels-api';
-import { markChannelBeingRead, messageChatInChannels, useChannelsUiStore } from './channels-ui-store';
+import { markChannelBeingRead, messageChatInChannels, useChannelsUiStore, warnDirectMessageFailed } from './channels-ui-store';
 import { useDroneHubUiStore } from '../app/use-drone-hub-ui-store';
 import { ChannelAvatar, ChannelMessageList } from './ChannelMessageList';
 import { ChannelComposer, channelDraftKey } from './ChannelComposer';
@@ -807,6 +807,7 @@ function ChannelView({
   onCloseMembers,
   listToggle,
   onRename,
+  onMessageChat,
 }: {
   channel: ChannelSummary;
   droneById: Props['droneById'];
@@ -817,6 +818,8 @@ function ChannelView({
   onCloseMembers: () => void;
   listToggle: React.ReactNode;
   onRename?: () => void;
+  /** Your messages with an author; by default they open in the Channels window. */
+  onMessageChat?: (droneId: string, chatName: string, chatId: string) => void;
 }) {
   const rootRef = React.useRef<HTMLDivElement>(null);
   const refresh = useRefreshChannels();
@@ -932,6 +935,12 @@ function ChannelView({
   const openChatRef = React.useRef(onOpenChat);
   openChatRef.current = onOpenChat;
   const stableOpenChat = React.useCallback<typeof onOpenChat>((...args) => openChatRef.current(...args), []);
+  const messageChatRef = React.useRef(onMessageChat);
+  messageChatRef.current = onMessageChat;
+  const stableMessageChat = React.useCallback((droneId: string, chatName: string, chatId: string) => {
+    if (messageChatRef.current) messageChatRef.current(droneId, chatName, chatId);
+    else void messageChatInChannels(droneId, chatName).catch(warnDirectMessageFailed);
+  }, []);
   // The list hands over a new channel object on every refresh; the members only matter by value.
   const directMembersKey = JSON.stringify(channel.directMembers ?? []);
   const directMembers = React.useMemo(
@@ -1051,6 +1060,7 @@ function ChannelView({
             firstUnreadSeq={firstUnreadSeq}
             onReply={setReplyTo}
             onOpenChat={stableOpenChat}
+            onMessageChat={stableMessageChat}
             emptyState={emptyState}
           />
         )}
@@ -1103,11 +1113,13 @@ const NO_MEMBERS: never[] = [];
  * One channel where a chat shows (a Topic's channel opened from the sidebar), with the chat's reading width. Closing
  * it shows the chat again.
  */
-export function ChannelSlotPane({ channelId, droneById, onOpenChat, onClose }: {
+export function ChannelSlotPane({ channelId, droneById, onOpenChat, onMessageChat, onClose, closeLabel = 'Close the channel and show the chat' }: {
   channelId: string;
   droneById: Props['droneById'];
   onOpenChat: Props['onOpenChat'];
+  onMessageChat?: (droneId: string, chatName: string, chatId: string) => void;
   onClose: () => void;
+  closeLabel?: string;
 }) {
   const rootRef = React.useRef<HTMLDivElement>(null);
   const width = useElementWidth(rootRef);
@@ -1122,8 +1134,8 @@ export function ChannelSlotPane({ channelId, droneById, onOpenChat, onClose }: {
       type="button"
       onClick={onClose}
       className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-medium)] text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg)]"
-      title="Close the channel and show the chat"
-      aria-label="Close channel"
+      title={closeLabel}
+      aria-label={closeLabel}
     >
       <IconClose className="h-3.5 w-3.5" />
     </button>
@@ -1141,6 +1153,7 @@ export function ChannelSlotPane({ channelId, droneById, onOpenChat, onClose }: {
           onToggleMembers={() => (membersOverlay ? setMembersOverlayOpen((open) => !open) : setMembersOpen(!membersOpen))}
           onCloseMembers={() => (membersOverlay ? setMembersOverlayOpen(false) : setMembersOpen(false))}
           listToggle={close}
+          onMessageChat={onMessageChat}
         />
       ) : list.isLoading ? (
         <UiPaneState kind="loading" title="Loading channel…" />

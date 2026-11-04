@@ -4,6 +4,7 @@ import { MarkdownMessage } from '../chat/MarkdownMessage';
 import { copyText } from '../app/clipboard';
 import { IconCopy } from '../chat/icons';
 import { UiSpinner } from '../../ui/components';
+import { SidebarContextMenu } from '../app/SidebarContextMenu';
 import type { ChannelAuthor, ChannelMember, ChannelMessage } from './channels-api';
 import { formatClockTime, formatLongDay } from '../app/date-format';
 import { authorDisplay, avatarInitial, avatarTone, groupChannelMessages, plainPreview, sharedDroneName, type AvatarTone } from './channel-presentation';
@@ -79,21 +80,45 @@ function dayLabel(at: string): string {
   return formatLongDay(date, today);
 }
 
-function AuthorName({ author, onOpenChat }: { author: ChannelAuthor; onOpenChat: (droneId: string, chatName: string) => void }) {
+function AuthorName({ author, onOpenChat, onMessageChat }: {
+  author: ChannelAuthor;
+  onOpenChat: (droneId: string, chatName: string) => void;
+  onMessageChat?: (droneId: string, chatName: string, chatId: string) => void;
+}) {
   const display = authorDisplay(author);
+  const [menu, setMenu] = React.useState<{ x: number; y: number } | null>(null);
   if (author.kind === 'user') {
     return <span className="shrink-0 font-[var(--weight-semibold)]" style={{ color: authorColor(author) }}>You</span>;
   }
+  const label = display.drone ? `${display.drone} / ${display.name}` : display.name;
   return (
-    <button
-      type="button"
-      className="min-w-0 truncate text-left font-[var(--weight-semibold)] hover:underline"
-      style={{ color: authorColor(author) }}
-      title={`Open ${display.drone ? `${display.drone} / ${display.name}` : display.name}`}
-      onClick={() => onOpenChat(author.droneId, author.chatName)}
-    >
-      {display.name}
-    </button>
+    <>
+      <button
+        type="button"
+        className="min-w-0 truncate text-left font-[var(--weight-semibold)] hover:underline"
+        style={{ color: authorColor(author) }}
+        title={onMessageChat ? `${label}: open its chat or message it` : `Open ${label}`}
+        onClick={(event) => {
+          // With somewhere to message it, the name offers both: its chat, or your messages with it.
+          if (onMessageChat) setMenu({ x: event.clientX, y: event.clientY });
+          else onOpenChat(author.droneId, author.chatName);
+        }}
+      >
+        {display.name}
+      </button>
+      {menu && onMessageChat ? (
+        <SidebarContextMenu
+          x={menu.x}
+          y={menu.y}
+          label={display.name}
+          onClose={() => setMenu(null)}
+          items={[
+            { id: 'open', label: 'Open chat', onSelect: () => onOpenChat(author.droneId, author.chatName) },
+            { id: 'message', label: 'Message directly', onSelect: () => onMessageChat(author.droneId, author.chatName, author.chatId) },
+          ]}
+        />
+      ) : null}
+    </>
   );
 }
 
@@ -169,6 +194,8 @@ type Props = {
   firstUnreadSeq: number | null;
   onReply: (message: ChannelMessage) => void;
   onOpenChat: (droneId: string, chatName: string) => void;
+  /** Your direct messages with an author; with it, clicking an author's name offers its chat or messages. */
+  onMessageChat?: (droneId: string, chatName: string, chatId: string) => void;
   emptyState: React.ReactNode;
 };
 
@@ -194,6 +221,7 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
   firstUnreadSeq,
   onReply,
   onOpenChat,
+  onMessageChat,
   emptyState,
 }: Props) {
   const scrollRef = React.useRef<HTMLDivElement>(null);
@@ -360,7 +388,7 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
                   <div className="min-w-0 max-w-[52rem] flex-1 pb-0.5">
                     {showHeader ? (
                       <div className="flex min-w-0 items-baseline gap-2 text-13 leading-5">
-                        <AuthorName author={message.author} onOpenChat={onOpenChat} />
+                        <AuthorName author={message.author} onOpenChat={onOpenChat} onMessageChat={onMessageChat} />
                         {display.drone && !sharedDrone ? (
                           <span className="min-w-0 truncate text-11 text-[var(--muted)]">{display.drone}</span>
                         ) : null}

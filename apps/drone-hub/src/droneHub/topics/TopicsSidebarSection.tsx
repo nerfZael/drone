@@ -27,7 +27,9 @@ import { TopicDropTarget } from './TopicDropTarget';
 import { IconLinked, IconTopic } from './TopicChip';
 import { IconHash } from '../channels/channel-icons';
 import { MentionCount } from '../channels/MentionCount';
-import { chatSlotKey, setCurrentTopic, showChannelInSlot, useChannelSlotStore } from './topic-context-store';
+import { setCurrentTopic, showInMainPane, useMainPaneView } from './topic-context-store';
+import { openAgent } from './agent-open';
+import { findUserDirectChannel } from './ChannelInChatSlot';
 
 const FOLDED_KEY = 'drone-hub:topics:folded';
 const SECTION_FOLDED_KEY = 'drone-hub:topics:section-folded';
@@ -47,6 +49,14 @@ function readFolded(): Record<string, boolean> {
   } catch {
     return {};
   }
+}
+
+function IconMessage() {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinejoin="round" className="h-3.5 w-3.5" aria-hidden="true">
+      <path d="M2.75 4.25a1.5 1.5 0 0 1 1.5-1.5h7.5a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 1-1.5 1.5H7l-2.75 2.5v-2.5h0a1.5 1.5 0 0 1-1.5-1.5v-5Z" />
+    </svg>
+  );
 }
 
 function IconPlus() {
@@ -96,10 +106,10 @@ export function TopicsSidebarSection() {
   const [renaming, setRenaming] = React.useState<string | null>(null);
   const [creating, setCreating] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
-  const channelSlot = useChannelSlotStore((state) => state.slot);
-  const selectedKey = selectedChat ? chatSlotKey(selectedChat.droneId, selectedChat.chatName) : null;
-  // The channel showing in the chat's place, if any: then that channel's row is the selected one, not the chat's.
-  const shownChannelId = !openTopicId && channelSlot && channelSlot.chatKey === selectedKey ? channelSlot.channelId : null;
+  // A channel or messages shown in the chat's place is what is selected, not the chat under it.
+  const paneView = useMainPaneView();
+  const shownChannelId = !openTopicId && paneView?.kind === 'channel' ? paneView.channelId : null;
+  const messagesChatId = !openTopicId && paneView?.kind === 'messages' ? paneView.chatId : null;
 
   // F2 renames a Topic like it renames the selected chat or drone; see topicF2Target.
   React.useEffect(() => {
@@ -171,33 +181,30 @@ export function TopicsSidebarSection() {
   ];
 
   /**
-   * Opens a Topic's channel where the chat shows: over the open chat when it is the Topic's, else over the Topic's
-   * first chat. A Topic with no chats, and nothing open, shows the channel on its page.
+   * Opens a Topic's channel where the chat shows. The drone under it is the open chat's when that chat is the Topic's,
+   * else the Topic's first chat's, so the tool windows are the Topic's. A Topic with no chats, and nothing open, shows
+   * the channel on its page.
    */
   const openChannel = (topic: CanvasTopic, channelId: string) => {
     setCurrentTopic(topic.id);
     const memberIds = topicMemberChatIds(topic);
     const selectedId = selectedChat ? drones.find((drone) => drone.id === selectedChat.droneId)?.chatIds?.[selectedChat.chatName] ?? null : null;
-    let over = selectedChat && selectedId && memberIds.includes(selectedId) ? selectedChat : null;
-    if (!over) {
+    let hosted = Boolean(selectedChat && selectedId && memberIds.includes(selectedId));
+    if (!hosted) {
       const first = memberIds
         .map((chatId) => ({ chatId, found: findChatById(drones, chatId) }))
         .filter((member) => member.found)
         .sort((a, b) => Number(owners.chats[b.chatId] === topic.id) - Number(owners.chats[a.chatId] === topic.id))[0]?.found;
-      if (first) {
-        openChat(first.drone.id, first.chatName);
-        over = { droneId: first.drone.id, chatName: first.chatName };
-      } else if (selectedChat) {
-        over = selectedChat;
-      }
+      if (first) openChat(first.drone.id, first.chatName);
+      hosted = Boolean(first || selectedChat);
     }
-    if (!over) {
+    if (!hosted) {
       useChannelsUiStore.getState().select(channelId);
       openTopicPage(topic.id, 'channels');
       return;
     }
     closeTopicPage();
-    showChannelInSlot({ channelId, topicId: topic.id, chatKey: chatSlotKey(over.droneId, over.chatName) });
+    showInMainPane({ kind: 'channel', channelId, topicId: topic.id });
   };
 
   return (
@@ -357,20 +364,24 @@ export function TopicsSidebarSection() {
                   const approval = (drone.approvalChats ?? []).includes(chatName);
                   const state = sidebarChatDisplayState(drone, busy, approval, (drone.queuedChats ?? []).includes(chatName));
                   const label = sidebarDroneStateLabel(state, unread);
+                  const direct = findUserDirectChannel(channels.data, chatId);
+                  const directUnread = Boolean(direct && !direct.userMuted && (direct.unreadCount > 0 || direct.mentionCount > 0));
+                  const showingMessages = messagesChatId === chatId;
+                  const agent = { droneId: drone.id, chatName, chatId };
                   return (
+                    <div key={chatId} className="group/agent relative">
                     <button
-                      key={chatId}
                       type="button"
                       onClick={() => {
                         setCurrentTopic(topic.id);
-                        openChat(drone.id, chatName);
+                        openAgent(openChat, agent);
                       }}
                       onContextMenu={(event) => {
                         event.preventDefault();
                         event.stopPropagation();
                         setChatMenu({ x: event.clientX, y: event.clientY, topic, chatId, droneId: drone.id, chatName, owned });
                       }}
-                      className={`relative flex items-center gap-1 rounded border text-left transition-colors ${density.chatRow} ${sidebarChatRowTone({ selected: !openTopicId && !shownChannelId && selectedChat?.droneId === drone.id && selectedChat.chatName === chatName })} `}
+                      className={`relative flex items-center gap-1 rounded border text-left transition-colors ${density.chatRow} ${sidebarChatRowTone({ selected: showingMessages || (!openTopicId && !paneView && selectedChat?.droneId === drone.id && selectedChat.chatName === chatName) })} w-full pr-1`}
                       title={`${chatName} · ${drone.name}${owned ? '' : ' · linked'}`}
                       aria-label={`${topic.name} / ${chatName}`}
                     >
@@ -378,9 +389,28 @@ export function TopicsSidebarSection() {
                         <SidebarItemStateIndicator state={state} unread={unread} showReadyAnchor />
                       </span>
                       <span className={sidebarChatLabelClass}>{chatName}</span>
-                      {owned ? null : <IconLinked />}
-                      <RuntimeIcon runtime={drone.runtime} />
+                      {/* The message button takes this place on hover, and stays while there are unread messages. */}
+                      <span className={`flex shrink-0 items-center gap-1 ${directUnread || showingMessages ? 'invisible' : 'group-hover/agent:invisible'}`}>
+                        {owned ? null : <IconLinked />}
+                        <RuntimeIcon runtime={drone.runtime} />
+                      </span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCurrentTopic(topic.id);
+                        openAgent(openChat, agent, 'messages');
+                      }}
+                      className={`absolute right-1 top-1/2 h-5 w-5 -translate-y-1/2 items-center justify-center rounded hover:bg-[var(--hover)] hover:text-[var(--fg)] ${
+                        directUnread || showingMessages ? 'inline-flex' : 'hidden group-hover/agent:inline-flex'
+                      } ${showingMessages ? 'text-[var(--accent)]' : 'text-[var(--muted)]'}`}
+                      title={directUnread ? `Unread messages from ${chatName}` : `Message ${chatName} directly`}
+                      aria-label={`Message ${chatName} directly`}
+                    >
+                      <IconMessage />
+                      {directUnread ? <span className="absolute right-0 top-0 h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" /> : null}
+                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -400,7 +430,8 @@ export function TopicsSidebarSection() {
           label={chatMenu.chatName}
           onClose={() => setChatMenu(null)}
           items={[
-            { id: 'open', label: 'Open chat', onSelect: () => openChat(chatMenu.droneId, chatMenu.chatName) },
+            { id: 'open', label: 'Open chat', onSelect: () => openAgent(openChat, chatMenu, 'chat') },
+            { id: 'message', label: 'Message directly', onSelect: () => openAgent(openChat, chatMenu, 'messages') },
             {
               id: 'new-agent',
               label: 'New agent from this chat…',

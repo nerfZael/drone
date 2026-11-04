@@ -18,8 +18,9 @@ import { detachChatMenuItems } from './DetachedChatIndicator';
 import { useChatContextMenu } from './use-chat-context-menu';
 import { readSideChatWorkspaceState, saveSideChatWorkspaceState } from './side-chat-workspace-state';
 import React from 'react';
-import { useChannelInSlot } from '../topics/topic-context-store';
-import { ChannelInChatSlot, useChannelSlotTitle } from '../topics/ChannelInChatSlot';
+import { useMainPaneView } from '../topics/topic-context-store';
+import { MainPaneViewContent, useMainPaneViewTitle } from '../topics/ChannelInChatSlot';
+import { ChatViewSwitch } from '../topics/ChatViewSwitch';
 import { TopicHeaderCrumb } from '../topics/TopicHeaderCrumb';
 import { openChatWorkspaces } from './chat-workspaces-store';
 import { useWorkspaceSideChats } from './use-workspace-side-chats';
@@ -760,9 +761,10 @@ export function SelectedDroneWorkspace({
       <VisitedChat visit={visit} context={visitedChatContext} onBack={() => useVisitedChatStore.getState().close()} />
     ) : null;
   // A Topic's channel opened from the sidebar shows in the chat's place, over the chat it was opened on.
-  const channelSlot = useChannelInSlot(currentDrone.id, explicitSelectedChat);
-  const channelSlotContent = channelSlot ? <ChannelInChatSlot slot={channelSlot} /> : null;
-  const channelSlotTitle = useChannelSlotTitle(channelSlot);
+  // A Topic's channel or your messages with an agent, shown in the chat's place until a chat or drone is opened.
+  const mainPaneView = useMainPaneView();
+  const channelSlotContent = mainPaneView ? <MainPaneViewContent view={mainPaneView} /> : null;
+  const channelSlotTitle = useMainPaneViewTitle(mainPaneView);
   const loadTranscriptActivity = React.useCallback(
     (turnId: string, signal: AbortSignal) =>
       fetchDroneChatTurnActivity({
@@ -2571,6 +2573,7 @@ export function SelectedDroneWorkspace({
         mainChatName={activeChatName}
         visitedChat={visitedChatContent && visit ? { droneId: visit.droneId, chatName: visit.chatName } : null}
         chatSlotTitle={channelSlotTitle}
+        chatViewSwitch={<ChatViewSwitch droneId={currentDrone.id} chatName={activeChatName} view={mainPaneView} />}
         displacedMainChatName={displacedMainChatName}
         onRestoreMainChat={() => { if (displacedMainChatName) setSelectedChat(displacedMainChatName); }}
         renderDisplacedMainChat={(chatName) => (
