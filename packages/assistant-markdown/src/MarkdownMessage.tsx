@@ -592,6 +592,11 @@ export type MarkdownMessageProps = {
    * serve relative paths from a repository. Returning null keeps the src as written.
    */
   resolveImageSrc?: (src: string) => string | null;
+  /**
+   * Opens an image to look at closely (a viewer that zooms and pans). With it, images are clickable; one inside a
+   * link stays a link.
+   */
+  onOpenImage?: (image: { src: string; alt: string; written: string; element: HTMLElement }) => void;
 };
 
 type PreparedTextMentionLink = MarkdownTextMentionLink & {
@@ -818,6 +823,7 @@ type MarkdownCodeRenderContextValue = {
   setTableSort: (tableId: string, sort: TableSortState | null) => void;
   openExpandedTable: (table: ExpandedTableState) => void;
   resolveImageSrc: MarkdownMessageProps['resolveImageSrc'];
+  onOpenImage: MarkdownMessageProps['onOpenImage'];
 };
 
 const MarkdownCodeRenderContext = React.createContext<MarkdownCodeRenderContextValue | null>(null);
@@ -1185,7 +1191,29 @@ function StableMarkdownImage({ node: _node, src, alt, ...props }: React.Componen
     );
   }
   // Remote images load lazily and don't tell their host which page showed them.
-  return <img {...props} src={resolved || undefined} alt={alt ?? ''} loading="lazy" referrerPolicy="no-referrer" />;
+  const onOpenImage = context?.onOpenImage;
+  if (!onOpenImage || !resolved) {
+    return <img {...props} src={resolved || undefined} alt={alt ?? ''} loading="lazy" referrerPolicy="no-referrer" />;
+  }
+  return (
+    <img
+      {...props}
+      src={resolved}
+      alt={alt ?? ''}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      title={props.title ?? 'Click to zoom'}
+      style={{ ...props.style, cursor: 'zoom-in' }}
+      onClick={(event) => {
+        props.onClick?.(event);
+        // An image that is a link's content stays a link.
+        if (event.defaultPrevented || event.currentTarget.closest('a[href]')) return;
+        event.preventDefault();
+        event.stopPropagation();
+        onOpenImage({ src: resolved, alt: alt ?? '', written, element: event.currentTarget });
+      }}
+    />
+  );
 }
 
 // React uses component identity during reconciliation. Keep this map and every
@@ -1262,6 +1290,7 @@ export function MarkdownMessage({
   renderCodeBlock,
   preferOpenLinkBeforeModifiedClick = false,
   resolveImageSrc,
+  onOpenImage,
 }: MarkdownMessageProps) {
   const handleAnchorClick = React.useCallback(
     (event: React.MouseEvent<HTMLAnchorElement>, hrefText: string) => {
@@ -1337,6 +1366,7 @@ export function MarkdownMessage({
       setTableSort,
       openExpandedTable,
       resolveImageSrc,
+      onOpenImage,
     }),
     [
       handleAnchorClick,
@@ -1347,6 +1377,7 @@ export function MarkdownMessage({
       renderCodeBlock,
       renderMentionChildren,
       resolveImageSrc,
+      onOpenImage,
       sourceLineOffset,
       setTableMode,
       setTableSort,
