@@ -184,6 +184,8 @@ type Props = {
   tintMentions?: boolean;
   /** Shown under the newest message, such as whether an agent has your message yet. */
   footer?: React.ReactNode;
+  /** Shown beside one message's time (or at the end of its text, when it has no header): your newest one's delivery. */
+  messageStatus?: { messageId: string; node: React.ReactNode } | null;
   channelCreatedAt: string | null;
   messages: ChannelMessage[];
   members: ChannelMember[];
@@ -212,6 +214,7 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
   intro,
   tintMentions = true,
   footer,
+  messageStatus = null,
   channelCreatedAt,
   messages,
   members,
@@ -395,6 +398,7 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
                         <span className="shrink-0 text-11 tabular-nums text-[var(--muted-dim)]" title={fullTime}>
                           {time}
                         </span>
+                        {messageStatus?.messageId === message.id ? messageStatus.node : null}
                         {message.viaChat ? (
                           <span
                             className="shrink-0 text-11 text-[var(--muted-dim)]"
@@ -405,9 +409,18 @@ export const ChannelMessageList = React.memo(function ChannelMessageList({
                         ) : null}
                       </div>
                     ) : null}
-                    <div className="dh-channel-message-body min-w-0 text-[length:var(--chat-font-size,14px)] leading-relaxed text-[var(--fg)]">
-                      <MarkdownMessage text={message.text} textMentionLinks={mentionLinks} onOpenTextMention={openMention} />
-                    </div>
+                    {!showHeader && messageStatus?.messageId === message.id ? (
+                      <div className="flex min-w-0 items-end gap-2">
+                        <div className="dh-channel-message-body min-w-0 text-[length:var(--chat-font-size,14px)] leading-relaxed text-[var(--fg)]">
+                          <MarkdownMessage text={message.text} textMentionLinks={mentionLinks} onOpenTextMention={openMention} />
+                        </div>
+                        <span className="shrink-0 pb-1">{messageStatus.node}</span>
+                      </div>
+                    ) : (
+                      <div className="dh-channel-message-body min-w-0 text-[length:var(--chat-font-size,14px)] leading-relaxed text-[var(--fg)]">
+                        <MarkdownMessage text={message.text} textMentionLinks={mentionLinks} onOpenTextMention={openMention} />
+                      </div>
+                    )}
                   </div>
                 </div>
                 <div className={`pointer-events-none absolute right-4 z-10 flex ${showHeader ? '-top-2' : '-top-4'} items-center gap-px rounded-[var(--radius-medium)] border border-[var(--border-subtle)] bg-[var(--panel-raised)] p-0.5 opacity-0 shadow-[var(--shadow-menu)] group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100`}>

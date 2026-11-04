@@ -697,7 +697,7 @@ function DeliveryIcon({ state }: { state: 'sending' | 'waiting' | 'delivered' | 
   return <svg viewBox="0 0 16 16" className="h-3.5 w-3.5" aria-hidden="true" {...stroke}><path d="m3.5 8.5 3 3 6-6.5" /></svg>;
 }
 
-/** Under your newest message to an agent: an icon for where it is, the words on hover (and spelled out when it failed). */
+/** Beside your newest message's time: an icon for where it is, the words on hover (and spelled out when it failed). */
 function DeliveryStatus({ message, agentName, working }: { message: ChannelMessage; agentName: string; working: boolean }) {
   if (message.author.kind !== 'user' || !message.delivery) return null;
   const state = message.delivery === 'failed'
@@ -714,12 +714,10 @@ function DeliveryStatus({ message, agentName, working }: { message: ChannelMessa
   }[state];
   const tone = { failed: 'text-[var(--red)]', working: 'text-[var(--accent)]', delivered: 'text-[var(--muted)]', waiting: 'text-[var(--yellow)]', sending: 'text-[var(--muted-dim)]' }[state];
   return (
-    <div className="flex px-5 pb-1 pl-[4.25rem]" role="status" aria-label={text}>
-      <span className={`inline-flex items-center gap-1 text-11 ${tone}`} title={text}>
-        <DeliveryIcon state={state} />
-        {state === 'failed' ? <span>Not delivered</span> : null}
-      </span>
-    </div>
+    <span className={`inline-flex shrink-0 items-center gap-1 self-center text-11 ${tone}`} title={text} role="status" aria-label={text}>
+      <DeliveryIcon state={state} />
+      {state === 'failed' ? <span>Not delivered</span> : null}
+    </span>
   );
 }
 
@@ -1031,8 +1029,10 @@ function ChannelView({
   // Memoized like the other list props, so the message list does not re-render with every parent render.
   const newest = messages[messages.length - 1];
   const agentWorking = Boolean(agent && workingChatIds.has(agent.chatId));
-  const deliveryFooter = React.useMemo(
-    () => (withUser && newest ? <DeliveryStatus message={newest} agentName={agentName} working={agentWorking} /> : null),
+  const deliveryStatus = React.useMemo(
+    () => (withUser && newest && newest.author.kind === 'user' && newest.delivery
+      ? { messageId: newest.id, node: <DeliveryStatus message={newest} agentName={agentName} working={agentWorking} /> }
+      : null),
     [agentName, agentWorking, newest, withUser],
   );
   const loadError = detail.error ?? latest.error;
@@ -1078,7 +1078,7 @@ function ChannelView({
             label={label}
             intro={intro}
             tintMentions={!withUser}
-            footer={deliveryFooter}
+            messageStatus={deliveryStatus}
             channelCreatedAt={detail.data?.channel.createdAt ?? channel.createdAt}
             messages={messages}
             members={members}
