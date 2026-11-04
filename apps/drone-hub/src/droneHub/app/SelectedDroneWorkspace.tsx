@@ -18,6 +18,9 @@ import { detachChatMenuItems } from './DetachedChatIndicator';
 import { useChatContextMenu } from './use-chat-context-menu';
 import { readSideChatWorkspaceState, saveSideChatWorkspaceState } from './side-chat-workspace-state';
 import React from 'react';
+import { useChannelInSlot } from '../topics/topic-context-store';
+import { ChannelInChatSlot } from '../topics/ChannelInChatSlot';
+import { TopicHeaderCrumb } from '../topics/TopicHeaderCrumb';
 import { openChatWorkspaces } from './chat-workspaces-store';
 import { useWorkspaceSideChats } from './use-workspace-side-chats';
 import { WorkspaceSideChatContent } from './WorkspaceSideChatContent';
@@ -756,6 +759,9 @@ export function SelectedDroneWorkspace({
     visit && visitedChatContext && visit.hostDroneId === currentDrone.id ? (
       <VisitedChat visit={visit} context={visitedChatContext} onBack={() => useVisitedChatStore.getState().close()} />
     ) : null;
+  // A Topic's channel opened from the sidebar shows in the chat's place, over the chat it was opened on.
+  const channelSlot = useChannelInSlot(currentDrone.id, explicitSelectedChat);
+  const channelSlotContent = channelSlot ? <ChannelInChatSlot slot={channelSlot} /> : null;
   const loadTranscriptActivity = React.useCallback(
     (turnId: string, signal: AbortSignal) =>
       fetchDroneChatTurnActivity({
@@ -1815,6 +1821,7 @@ export function SelectedDroneWorkspace({
               )}
               <div className="flex min-w-0 flex-col justify-center">
                 <div className="flex min-w-0 items-center gap-2.5">
+                  <TopicHeaderCrumb />
                   <span className="max-w-[min(34vw,360px)] truncate dh-type-title dh-type-workspace-title !text-[.875rem]">
                     {currentDroneLabel}
                   </span>
@@ -2654,7 +2661,7 @@ export function SelectedDroneWorkspace({
         onPreviewHostChange={onPersistentPreviewHostChange}
         onBeforeWorkspaceMouseDown={captureWorkspaceChatScroll}
         onAfterToolPanelRemove={restoreWorkspaceChatScroll}
-        chatContent={visitedChatContent ?? (
+        chatContent={channelSlotContent ?? visitedChatContent ?? (
           <SideChatForkProvider value={{
             droneId: currentDrone.id,
             chatName: activeChatName,

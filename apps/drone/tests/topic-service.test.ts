@@ -412,4 +412,24 @@ describe('Topics', () => {
     expect(hub.accessOf('n', 'w1')).toEqual(RW);
     expect(await hub.service.hasPendingChats()).toBe(false);
   });
+
+  test('waiting for container chats: concurrent adds and joins lose nothing and join once', async () => {
+    const hub = fixture();
+    const topic = await hub.service.createTopic({ name: 'T', full: true });
+    hub.chats.set('n', { chatId: 'n', droneId: 'd2', chatName: 'default', droneName: 'New' });
+    await Promise.all([
+      hub.service.addPendingChat(topic.id, { droneId: 'd3', chatName: 'default' }),
+      hub.service.chatWritten('d2', 'default', 'n'),
+      hub.service.addPendingChat(topic.id, { droneId: 'd4', chatName: 'default' }),
+      hub.service.chatWritten('d2', 'default', 'n'),
+    ]);
+    await hub.service.settled();
+    expect(await hub.service.hasPendingChats()).toBe(true);
+    hub.chats.set('m', { chatId: 'm', droneId: 'd3', chatName: 'default', droneName: 'Three' });
+    hub.chats.set('o', { chatId: 'o', droneId: 'd4', chatName: 'default', droneName: 'Four' });
+    await Promise.all([hub.service.chatWritten('d3', 'default', 'm'), hub.service.chatWritten('d4', 'default', 'o')]);
+    await hub.service.settled();
+    expect(Object.keys(hub.state().owners.chats).sort()).toEqual(['m', 'o']);
+    expect(await hub.service.hasPendingChats()).toBe(false);
+  });
 });

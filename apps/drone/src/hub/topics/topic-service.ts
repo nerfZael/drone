@@ -242,10 +242,17 @@ export class TopicService {
     return this.settingsStore.read();
   }
 
+  private settingsListener: ((settings: TopicSettings) => void) | null = null;
+
+  onSettingsChange(listener: (settings: TopicSettings) => void): void {
+    this.settingsListener = listener;
+  }
+
   async updateSettings(input: Partial<Record<keyof TopicSettings, unknown>>): Promise<TopicSettings> {
     const current = await this.settingsStore.read();
     const next = parseTopicSettings({ ...current, ...input });
     await this.settingsStore.write(next);
+    this.settingsListener?.(next);
     hubChangeEvents.emitCanvasTopicsChange();
     return next;
   }
@@ -415,16 +422,30 @@ export class TopicService {
   /** A container drone will make this chat once it starts: it joins the Topic, owned, when it does. */
   async addPendingChat(topicId: string, input: { droneId: string; chatName: string; channelId?: string }): Promise<void> {
     await this.requireTopic(topicId);
-    const now = Date.now();
-    const pending = (await this.pendingStore.read()).filter((entry) => now - Date.parse(entry.at) < PENDING_TTL_MS);
-    pending.push({ topicId, droneId: input.droneId, chatName: input.chatName, ...(input.channelId ? { channelId: input.channelId } : {}), at: new Date(now).toISOString() });
-    await this.pendingStore.write(pending);
+    await this.changePending((pending) => {
+      const now = Date.now();
+      const kept = pending.filter((entry) => now - Date.parse(entry.at) < PENDING_TTL_MS);
+      kept.push({ topicId, droneId: input.droneId, chatName: input.chatName, ...(input.channelId ? { channelId: input.channelId } : {}), at: new Date(now).toISOString() });
+      return { next: kept, result: undefined };
+    });
     this.pendingListener?.();
     // The drone may have made it already.
     await this.chatWritten(input.droneId, input.chatName, this.deps.chatIdOf?.(input.droneId, input.chatName) ?? null);
   }
 
   private pendingListener: (() => void) | null = null;
+  private pendingWrites: Promise<unknown> = Promise.resolve();
+
+  /** Reads and writes the waiting list one change at a time, so a new entry and a join never overwrite each other. */
+  private changePending<T>(change: (pending: TopicPendingChat[]) => { next: TopicPendingChat[] | null; result: T }): Promise<T> {
+    const run = this.pendingWrites.catch(() => {}).then(async () => {
+      const { next, result } = change(await this.pendingStore.read());
+      if (next) await this.pendingStore.write(next);
+      return result;
+    });
+    this.pendingWrites = run;
+    return run;
+  }
 
   /** Told when a chat starts being waited for. */
   onPendingChat(listener: () => void): void {
@@ -434,10 +455,12 @@ export class TopicService {
   /** A chat was written: if a Topic waits for it, it joins now. `chatId` is its id, or null while it has none. */
   async chatWritten(droneId: string, chatName: string, chatId: string | null): Promise<void> {
     if (!chatId) return;
-    const pending = await this.pendingStore.read();
-    const matching = pending.filter((entry) => entry.droneId === droneId && entry.chatName === chatName);
+    // Taken off the list before joining, so a second write of the same chat finds nothing to do.
+    const matching = await this.changePending((pending) => {
+      const found = pending.filter((entry) => entry.droneId === droneId && entry.chatName === chatName);
+      return { next: found.length ? pending.filter((entry) => !found.includes(entry)) : null, result: found };
+    });
     if (matching.length === 0) return;
-    await this.pendingStore.write(pending.filter((entry) => !matching.includes(entry)));
     for (const entry of matching) {
       try {
         await this.addMembers(entry.topicId, [chatId], { owned: true });

@@ -1,5 +1,5 @@
 import { DetachedChatIndicator, detachChatMenuItems } from './DetachedChatIndicator';
-import { TopicsSidebarSection } from '../topics/TopicsSidebarSection';
+import { TopicsDronesHeading, TopicsSidebarSection, topicF2Target, useDronesFolded } from '../topics/TopicsSidebarSection';
 import { requestComposerSideChatRename } from './composer-side-chats';
 import React from 'react';
 import { openChatWorkspaces } from './chat-workspaces-store';
@@ -1112,6 +1112,7 @@ export function DroneSidebar({
       ),
     [],
   );
+  const dronesFolded = useDronesFolded();
   const navigationItemScaleStyle = React.useMemo<React.CSSProperties>(
     () => ({ zoom: navigationItemZoom }),
     [navigationItemZoom],
@@ -2365,6 +2366,8 @@ export function DroneSidebar({
   React.useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
+      // A Topic's F2 (its row, or its open page) is the Topics section's to handle.
+      if (topicF2Target(event)) return;
 
       const unmodifiedF2 =
         !event.repeat &&
@@ -2746,6 +2749,8 @@ export function DroneSidebar({
             style={navigationItemScaleStyle}
           >
           <TopicsSidebarSection />
+          <TopicsDronesHeading />
+          <div className={dronesFolded ? 'hidden' : 'contents'} data-sidebar-drones-list="">
           {dronesError && (
             <UiPanelStatusStrip tone="danger" className="mx-2 mb-2 rounded border">
               Failed to load drones: {dronesError}
@@ -3603,6 +3608,7 @@ export function DroneSidebar({
                 </div>
               </>
             )}
+          </div>
           </div>
           </div>
         </div>

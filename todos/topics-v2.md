@@ -43,7 +43,10 @@ Built, steps 1–8, in seven commits after the plan commit. Everything is behind
   and a member chat (sidebar chat menu, or the chat's row under its Topic: it is made by that chat). A container agent
   joins the Topic when its drone first writes the chat; the Hub keeps that wait (`topics.pending-chats`, one day).
 - **The chat header chip** sits in the chat's metadata line (beside Host), with **Related** as a popover next to it.
-  Related covers chats only, not change requests, channels or workspaces.
+  Related is also beside a channel (its header), a change request (its header) and a workspace (the Explorer, beside
+  the chosen workspace, and the Topic's Files tab): the Topics it is in, and the chats that use it (a workspace's
+  chats with their access, a channel's members, a change request's author). Reviewer runs stay in the change
+  request's own timeline.
 - **Status document** is picked from the markdown files at the top of a Topic workspace (Files tab → Status
   document…), not from the explorer's context menu.
 - **Add to topic…** is on sidebar chats, channels, drones, change requests, Explorer files and folders (context
@@ -531,6 +534,31 @@ parallel store:
 8. **Archive** for Topics deleted from trash.
 
 Each step is usable on its own, and step 1 is useful even if the rest waits.
+
+## Topic as context (2026-11-04)
+
+The Topic page competed with the workspace people actually work in (sidebar, chat at reading width, a big tool
+window, terminal below, File and Changes explorers on the right). A Topic is now a context on that workspace instead.
+
+1. **Current Topic.** The Topic you opened a chat or channel from; for a chat opened elsewhere, its home Topic. It
+   stays while you move between chats and channels of the same Topic, across drones.
+2. **Sidebar.** Under each Topic: its channels (with unread and mention badges), then its agents.
+3. **A channel opens in the chat slot**, where an agent chat opens, so the tool windows and terminal stay. The
+   Channels window remains for browsing.
+4. **File Explorer.** In a Topic, the explorer's roots belong to the Topic, not the drone: the Topic's workspaces,
+   plus any you add, in the order and open state you left them. Moving to another drone of the same Topic does not
+   change them (with one layout for every drone, nothing in the explorer moves). The open drone's own files stay as
+   a root too, since they are that chat's files.
+5. **Changes explorer.** Its branch picker lists the Topic members' worktrees.
+6. **Change requests and Channels windows** open narrowed to the Topic, with a toggle for everything.
+7. **Drone header.** A breadcrumb: Topic › drone › chat.
+8. **Topic page is admin:** Overview, Members, Channels; opened from the Topic row. Files, Branches and Change
+   requests tabs go, since the workspace windows cover them.
+
+Built 2026-11-04 on feat/topics. Deviations: the breadcrumb is Topic › drone (the chat pane already names the chat);
+the Topic's workspace strip (make, link, unlink, status document) moved to the Overview, and the status document is
+picked from the Topic's own (default) workspace; worktrees in the Changes picker are the open drone's repository's
+only, the current Topic's group first; the hub's topic branches route stays for agents but has no tab.
 
 ## Not now
 

@@ -12,7 +12,10 @@ import type { DroneSummary } from '../types';
 import type { TopicDetail, TopicMemberView } from './topics-api';
 import type { TopicChangeRequest } from './use-topic-detail';
 import { useTopicsContext } from './TopicsContext';
+import { useDroneHubRuntimeStore } from '../app/use-drone-hub-runtime-store';
 import { RuntimeIcon } from './TopicsSidebarSection';
+import { IconLinked } from './TopicChip';
+import { TopicWorkspacesSection } from './TopicWorkspacesSection';
 
 export function chatState(drone: DroneSummary, chatName: string, busyChatNodeIds: ReadonlySet<string>, unreadByChatNodeId: Readonly<Record<string, boolean>>) {
   const nodeId = createCanvasChatNodeId(drone.id, chatName);
@@ -39,13 +42,30 @@ function Section({ title, children, aside }: { title: string; children: React.Re
   );
 }
 
-function MemberRow({ member, request }: { member: TopicMemberView; request: TopicChangeRequest | undefined }) {
+type OverviewColumns = { branch: boolean; request: boolean };
+
+function overviewGrid(columns: OverviewColumns): string {
+  return [
+    'minmax(11rem,1.1fr)',
+    'minmax(8rem,0.7fr)',
+    'minmax(14rem,2.4fr)',
+    ...(columns.branch ? ['minmax(8rem,0.9fr)'] : []),
+    ...(columns.request ? ['minmax(10rem,1.2fr)'] : []),
+  ].join(' ');
+}
+
+/** One member: its state, where it runs, and what it last said; branch and change request when the Topic has any. */
+function MemberRow({ member, request, columns }: { member: TopicMemberView; request: TopicChangeRequest | undefined; columns: OverviewColumns }) {
   const { droneById, openChat, busyChatNodeIds, unreadByChatNodeId } = useTopicsContext();
   const drone = droneById[member.droneId];
   const state = drone ? chatState(drone, member.chatName, busyChatNodeIds, unreadByChatNodeId) : null;
   const branch = drone?.chatWorktrees?.[member.chatName]?.branch ?? null;
+  const snippet = useDroneHubRuntimeStore((store) => (drone ? store.lastAgentSnippetByChatNodeId[createCanvasChatNodeId(drone.id, member.chatName)] : undefined));
   return (
-    <div className={`grid grid-cols-[minmax(10rem,1.4fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_minmax(10rem,1.4fr)] items-center gap-3 rounded-[var(--radius-medium)] px-2 py-1.5 hover:bg-[var(--hover)] ${member.owned ? '' : 'opacity-80'}`}>
+    <div
+      className="grid items-center gap-3 rounded-[var(--radius-medium)] px-2 py-1.5 hover:bg-[var(--hover)]"
+      style={{ gridTemplateColumns: overviewGrid(columns) }}
+    >
       <button
         type="button"
         disabled={!drone}
@@ -59,23 +79,31 @@ function MemberRow({ member, request }: { member: TopicMemberView; request: Topi
           </span>
         ) : <span className="h-3 w-3 shrink-0" />}
         <span className="min-w-0 truncate">{member.chatName}</span>
-        {!member.owned ? <span className="shrink-0 text-10 text-[var(--muted-dim)]">linked</span> : null}
+        {!member.owned ? <IconLinked /> : null}
       </button>
       <span className="flex min-w-0 items-center gap-1.5 text-12 text-[var(--muted)]">
         <RuntimeBadge drone={drone} />
-        <span className="min-w-0 truncate">{member.droneName || drone?.name || '—'}</span>
+        <span className="min-w-0 truncate">{member.droneName || drone?.name || ''}</span>
       </span>
-      <span className="min-w-0 truncate font-mono text-11 text-[var(--muted)]" title={branch ?? undefined}>{branch ?? '—'}</span>
-      {request ? (
-        <button
-          type="button"
-          onClick={() => request.droneId && requestOpenChangeRequest({ droneId: request.droneId, requestNumber: request.number })}
-          className="min-w-0 truncate text-left text-12 text-[var(--fg-secondary)] hover:text-[var(--accent)]"
-          title={request.title}
-        >
-          #{request.number} {request.title}
-        </button>
-      ) : <span className="text-12 text-[var(--muted-dim)]">—</span>}
+      <span className="min-w-0 truncate text-12 text-[var(--muted)]" title={snippet || undefined}>
+        {state?.state === 'working' ? <span className="text-[var(--yellow)]">Working… </span> : null}
+        {snippet || (state?.state === 'working' ? '' : <span className="text-[var(--muted-dim)]">No messages yet</span>)}
+      </span>
+      {columns.branch ? (
+        <span className="min-w-0 truncate font-mono text-11 text-[var(--muted)]" title={branch ?? undefined}>{branch ?? ''}</span>
+      ) : null}
+      {columns.request ? (
+        request ? (
+          <button
+            type="button"
+            onClick={() => request.droneId && requestOpenChangeRequest({ droneId: request.droneId, requestNumber: request.number })}
+            className="min-w-0 truncate text-left text-12 text-[var(--fg-secondary)] hover:text-[var(--accent)]"
+            title={request.title}
+          >
+            #{request.number} {request.title}
+          </button>
+        ) : <span />
+      ) : null}
     </div>
   );
 }
@@ -88,13 +116,18 @@ export function topicHome(detail: TopicDetail): ThingHome | null {
 
 export const TOPIC_STATUS_FILE = 'status.md';
 
-export function TopicOverviewTab({ topic, detail, requests }: { topic: CanvasTopic; detail: TopicDetail; requests: TopicChangeRequest[] }) {
+export function TopicOverviewTab({ topic, detail, requests, onError }: { topic: CanvasTopic; detail: TopicDetail; requests: TopicChangeRequest[]; onError: (message: string) => void }) {
   const { droneById, openChat } = useTopicsContext();
   const members = [...detail.members].sort((a, b) => Number(b.owned) - Number(a.owned) || a.chatName.localeCompare(b.chatName));
   const openRequestByChat = new Map<string, TopicChangeRequest>();
   for (const request of requests) {
     if (request.status === 'open' && request.chatId && !openRequestByChat.has(request.chatId)) openRequestByChat.set(request.chatId, request);
   }
+  // Columns that would be empty for every member are left out.
+  const columns: OverviewColumns = {
+    branch: members.some((member) => Boolean(droneById[member.droneId]?.chatWorktrees?.[member.chatName]?.branch)),
+    request: members.some((member) => openRequestByChat.has(member.chatId)),
+  };
   // Chats of drones on the Topic that are not members.
   const memberIds = new Set(detail.members.map((member) => member.chatId));
   const alsoHere = topic.items.flatMap((item) => {
@@ -133,25 +166,27 @@ export function TopicOverviewTab({ topic, detail, requests }: { topic: CanvasTop
             )}
           />
         ) : (
-          <Section title="Members">
-            {members.length === 0 ? (
-              <p className="text-12 text-[var(--muted)]">
-                No chats yet. Add some on the Members tab, or start a new agent here.
-              </p>
-            ) : (
-              <div className="flex flex-col">
-                <div className="grid grid-cols-[minmax(10rem,1.4fr)_minmax(8rem,1fr)_minmax(8rem,1fr)_minmax(10rem,1.4fr)] gap-3 px-2 pb-1 text-11 text-[var(--muted-dim)]">
-                  <span>Chat</span><span>Drone</span><span>Branch</span><span>Open change request</span>
-                </div>
-                {members.map((member) => <MemberRow key={member.chatId} member={member} request={openRequestByChat.get(member.chatId)} />)}
+        <Section title="Members">
+          {members.length === 0 ? (
+            <p className="text-12 text-[var(--muted)]">
+              No chats yet. Add some on the Members tab, or start a new agent here.
+            </p>
+          ) : (
+            <div className="flex flex-col">
+              <div className="grid gap-3 px-2 pb-1 text-11 text-[var(--muted-dim)]" style={{ gridTemplateColumns: overviewGrid(columns) }}>
+                <span>Chat</span><span>Drone</span><span>Last message</span>
+                {columns.branch ? <span>Branch</span> : null}
+                {columns.request ? <span>Open change request</span> : null}
               </div>
-            )}
-            {home ? (
-              <p className="text-11 text-[var(--muted-dim)]">
-                An index.html or {TOPIC_STATUS_FILE} at the root of the Topic&apos;s workspace shows here in place of this list.
-              </p>
-            ) : null}
-          </Section>
+              {members.map((member) => <MemberRow key={member.chatId} member={member} request={openRequestByChat.get(member.chatId)} columns={columns} />)}
+            </div>
+          )}
+          {home ? (
+            <p className="text-11 text-[var(--muted-dim)]">
+              An index.html or {TOPIC_STATUS_FILE} at the root of the Topic&apos;s workspace shows here in place of this list.
+            </p>
+          ) : null}
+        </Section>
         )}
         {alsoHere.length > 0 ? (
           <Section title="Also on this topic">
@@ -170,6 +205,9 @@ export function TopicOverviewTab({ topic, detail, requests }: { topic: CanvasTop
             </div>
           </Section>
         ) : null}
+        <Section title="Workspaces">
+          <TopicWorkspacesSection topic={topic} detail={detail} onError={onError} />
+        </Section>
       </div>
     </div>
   );

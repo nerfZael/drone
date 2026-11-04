@@ -1,4 +1,5 @@
 import React from 'react';
+import { ThingRelated } from '../topics/ThingRelated';
 import { useTopicSettingsStore } from '../topics/topics-api';
 import { chooseTopicFor } from '../topics/TopicChooser';
 import type {
@@ -466,6 +467,11 @@ function ChangeRequestDetailBody({
               Add to topic…
             </button>
           ) : null}
+          <ThingRelated
+            kind="change-request"
+            id={String(request.number)}
+            className="inline-flex h-6 items-center rounded-[var(--radius-medium)] px-1.5 text-caption text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg-secondary)]"
+          />
           <UiToolbarIconButton
             size="xsmall"
             label="GitHub mirror options"

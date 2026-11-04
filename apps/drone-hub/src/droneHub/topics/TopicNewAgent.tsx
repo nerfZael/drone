@@ -17,6 +17,7 @@ import { addChannelMembers } from '../channels/channels-api';
 import { announceTopicChanged } from './topics-api';
 import { useTopicsContext } from './TopicsContext';
 import { RuntimeIcon } from './TopicsSidebarSection';
+import { TopicMenuSelect } from './TopicMenuSelect';
 
 /**
  * Where a new agent starts from: a Topic, optionally one of its channels (it joins that too), or a member chat (it is
@@ -77,6 +78,7 @@ export function TopicNewAgentDialog() {
   const [message, setMessage] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const [created, setCreated] = React.useState(false);
   const [settings, setSettings] = React.useState<CanvasNewCardSettings>(() => defaultSettings());
   const hostDrones = React.useMemo(() => drones.filter((drone) => drone.runtime === 'host'), [drones]);
   const repos = React.useMemo(() => [...new Set(drones.map((drone) => drone.repoPath).filter(Boolean))].sort(), [drones]);
@@ -107,6 +109,7 @@ export function TopicNewAgentDialog() {
     setMessage('');
     setError(null);
     setBusy(false);
+    setCreated(false);
     setSettings(defaultSettings());
     // A fresh form for each request; the drone list only seeds it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -162,7 +165,15 @@ export function TopicNewAgentDialog() {
             ...(request.creator ? { createdBy: { kind: 'chat', ...request.creator } } : {}),
           }),
         });
-        await requestJson(`/api/drones/${encodeURIComponent(drone.id)}/chats/${chatPathRef(drone.id, chatName)}/config`, {
+        // The chat exists from here on: a failure below must not lead to a second one.
+        const afterCreate = async <T,>(what: string, work: () => Promise<T>): Promise<T> => {
+          try {
+            return await work();
+          } catch (cause: any) {
+            throw Object.assign(new Error(`“${chatName}” was created in ${drone.name}, but ${what}: ${String(cause?.message ?? cause)}`), { created: true });
+          }
+        };
+        await afterCreate('its agent settings could not be applied', () => requestJson(`/api/drones/${encodeURIComponent(drone.id)}/chats/${chatPathRef(drone.id, chatName)}/config`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
@@ -172,9 +183,11 @@ export function TopicNewAgentDialog() {
             agentPermissionMode: configuration.agentPermissionMode,
             ...(configuration.approvalPolicy ? { approvalPolicy: configuration.approvalPolicy } : {}),
           }),
-        });
-        if (request.channelId && created.chatId) await addChannelMembers(request.channelId, [{ chatId: created.chatId }]);
-        await sendDroneChatPrompt(requestJson, { droneId: drone.id, chatName, prompt });
+        }));
+        if (request.channelId && created.chatId) {
+          await afterCreate(`it could not join #${request.channelName ?? 'the channel'}`, () => addChannelMembers(request.channelId!, [{ chatId: created.chatId! }]));
+        }
+        await afterCreate('its first message could not be sent', () => sendDroneChatPrompt(requestJson, { droneId: drone.id, chatName, prompt }));
         announceTopicChanged();
         close();
         openChat(drone.id, chatName);
@@ -202,12 +215,16 @@ export function TopicNewAgentDialog() {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ droneId: data.id, chatName: 'default', ...(request.channelId ? { channelId: request.channelId } : {}) }),
+        }).catch((cause: any) => {
+          throw Object.assign(new Error(`The drone ${data.name || data.id} is starting, but it will not join the topic: ${String(cause?.message ?? cause)}. Add its chat from the Members tab.`), { created: true });
         });
         close();
       }
     } catch (cause: any) {
       setError(String(cause?.message ?? cause));
       setBusy(false);
+      // Something was made already: Start must not make it again.
+      if (cause?.created) setCreated(true);
     }
   };
 
@@ -231,8 +248,8 @@ export function TopicNewAgentDialog() {
       footer={
         <div className="flex w-full items-center gap-2">
           {error ? <span className="min-w-0 flex-1 truncate text-12 text-[var(--red)]">{error}</span> : <span className="flex-1" />}
-          <UiButton variant="ghost" onClick={close}>Cancel</UiButton>
-          <UiButton variant="primary" loading={busy} onClick={() => void submit()}>Start</UiButton>
+          <UiButton variant="ghost" onClick={close}>{created ? 'Close' : 'Cancel'}</UiButton>
+          <UiButton variant="primary" loading={busy} disabled={created} onClick={() => void submit()}>Start</UiButton>
         </div>
       }
     >
@@ -277,15 +294,21 @@ export function TopicNewAgentDialog() {
             <RuntimeIcon runtime="container" /> Container
           </button>
           {where === 'host' ? (
-            <select value={droneId} onChange={(event) => setDroneId(event.target.value)} aria-label="Host drone" className={fieldClass}>
-              {hostDrones.length === 0 ? <option value="">No drones on this computer</option> : null}
-              {hostDrones.map((drone) => <option key={drone.id} value={drone.id}>{drone.name}</option>)}
-            </select>
+            <TopicMenuSelect
+              label="Host drone"
+              value={droneId}
+              onChange={setDroneId}
+              disabled={hostDrones.length === 0}
+              options={hostDrones.length ? hostDrones.map((drone) => ({ value: drone.id, label: drone.name })) : [{ value: '', label: 'No drones on this computer' }]}
+            />
           ) : (
-            <select value={repoPath} onChange={(event) => setRepoPath(event.target.value)} aria-label="Repository" className={fieldClass}>
-              {repos.length === 0 ? <option value="">No repositories</option> : null}
-              {repos.map((repo) => <option key={repo} value={repo}>{repo}</option>)}
-            </select>
+            <TopicMenuSelect
+              label="Repository"
+              value={repoPath}
+              onChange={setRepoPath}
+              disabled={repos.length === 0}
+              options={repos.length ? repos.map((repo) => ({ value: repo, label: repo.split(/[\\/]/).filter(Boolean).pop() ?? repo, hint: repo })) : [{ value: '', label: 'No repositories' }]}
+            />
           )}
           <input
             value={name}

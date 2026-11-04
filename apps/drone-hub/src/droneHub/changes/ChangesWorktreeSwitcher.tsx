@@ -1,4 +1,5 @@
 import React from 'react';
+import { useCurrentTopic } from '../topics/topic-context-store';
 import { useTopicsContext } from '../topics/TopicsContext';
 import { useTopicsEnabled } from '../topics/topics-api';
 import { chooseTopicFor } from '../topics/TopicChooser';
@@ -99,6 +100,7 @@ export function ChangesWorktreeSwitcher({
   const topicsEnabled = useTopicsEnabled();
   React.useEffect(() => (topicsEnabled ? subscribeCanvasTopics() : undefined), [topicsEnabled]);
   const canvasTopics = useCanvasTopicsStore((state) => state.topics);
+  const currentTopicId = useCurrentTopic()?.id ?? null;
   const sections = React.useMemo(() => {
     if (!topicsEnabled) return [{ key: 'all', title: '', worktrees }];
     const placed = new Set<string>();
@@ -122,8 +124,10 @@ export function ChangesWorktreeSwitcher({
       out.push({ key: `topic:${topic.id}`, title: topic.name, worktrees: mine });
     }
     if (out.length === 0) return [{ key: 'all', title: '', worktrees }];
+    // The Topic the workspace is in comes first.
+    out.sort((a, b) => Number(b.key === `topic:${currentTopicId}`) - Number(a.key === `topic:${currentTopicId}`));
     return [...out, { key: 'rest', title: 'Other worktrees', worktrees: worktrees.filter((worktree) => !placed.has(worktree.path)) }];
-  }, [canvasTopics, droneById, droneId, topicsEnabled, worktrees]);
+  }, [canvasTopics, currentTopicId, droneById, droneId, topicsEnabled, worktrees]);
   const choose = (worktree: RepoWorktree) => {
     setPinnedChangesWorktree(droneId, worktree.path);
     setOpen(false);

@@ -100,7 +100,9 @@ branch (Q4), once issue homes work. Its author chat writes to it; reviewers read
 - **Delete** (yours only): asks first. Deleted issues go to the archive with their homes; numbers are not reused.
 
 **Elsewhere:**
-- **The Topic page** gets an Issues tab: the same list narrowed to the Topic's scope.
+- ~~**The Topic page** gets an Issues tab: the same list narrowed to the Topic's scope.~~ ✏️ Since feat/topics made the
+  Topic page admin-only, the Issues window follows the current Topic instead (like Change requests): it shows the
+  Topic's issues until you pick another scope.
 - **A chat's Related** lists the issues it created or is assigned.
 
 No board yet: the list, with status as a column, is enough to start (you said so). A board is the same data in columns
@@ -134,7 +136,7 @@ On the Hub, in `hub.sqlite`, beside change requests:
 2. **Issues window:** list, filters, search, multi-select bulk status/assignee/scope/delete, detail with editing.
 3. **Homes:** the folder, grants for creator and assignee, inline media in the description, paste and drop of images,
    files in the detail, archive on delete.
-4. **Scope in the app:** the Topic page's Issues tab; scope defaults from the open Topic or repository; moving
+4. **Scope in the app:** ~~the Topic page's Issues tab~~ ✏️ the Issues window follows the current Topic; scope defaults from the open Topic or repository; moving
    between scopes. Topic trash and restore carry their issues.
 5. **References:** `I-12` links in chats, channels, change requests and issues; mention recording; backlinks in the
    detail; issues in a chat's Related.

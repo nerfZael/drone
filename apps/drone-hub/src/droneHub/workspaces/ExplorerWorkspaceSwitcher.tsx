@@ -1,4 +1,5 @@
 import React from 'react';
+import { ThingRelated } from '../topics/ThingRelated';
 import { useTopicsEnabled } from '../topics/topics-api';
 import { chooseTopicFor } from '../topics/TopicChooser';
 import { subscribeCanvasTopics, useCanvasTopicsStore } from '../canvas/canvas-topics-store';
@@ -337,6 +338,13 @@ export function ExplorerWorkspaceSwitcher({
           </Popover.Content>
         </Popover.Portal>
       </Popover.Root>
+      {current && !inTab && current.browseId.startsWith('host:') ? (
+        <ThingRelated
+          kind="workspace"
+          id={current.browseId}
+          className="inline-flex h-6 shrink-0 items-center rounded-[var(--radius-medium)] px-1.5 text-11 text-[var(--muted)] hover:bg-[var(--hover)] hover:text-[var(--fg)]"
+        />
+      ) : null}
       {current ? (
         <button
           type="button"

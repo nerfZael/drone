@@ -1,4 +1,5 @@
 import React from 'react';
+import { bringMainWindowForward } from './main-window';
 import { Popover } from 'radix-ui';
 import { requestJson } from '../http';
 import { openChannel } from '../channels/channels-ui-store';
@@ -70,9 +71,10 @@ export function ChatRelated({ chatId }: { chatId: string | null | undefined }) {
     };
   }, [id, open]);
   if (!enabled || !id) return null;
-  const go = (work: () => void) => () => {
+  const go = (work: () => void) => (event: React.MouseEvent) => {
     setOpen(false);
     work();
+    bringMainWindowForward(event.currentTarget);
   };
   const chatButton = (chat: { droneId: string; chatName: string; chatId: string }) => {
     const drone = droneById[chat.droneId];

@@ -6,6 +6,7 @@ import { refetchChannelLists, startUserDirectMessage } from './channels-api';
 const SELECTED_CHANNEL_KEY = profileStorageKey('droneHub.channels.selected');
 const MEMBERS_OPEN_KEY = profileStorageKey('droneHub.channels.membersOpen');
 const DIRECT_OPEN_KEY = profileStorageKey('droneHub.channels.directOpen');
+const TOPIC_ONLY_KEY = profileStorageKey('droneHub.channels.topicOnly');
 
 /** Asks the selected drone's workspace to show the Channels window. */
 export const OPEN_CHANNELS_PANE_EVENT = 'droneHub:channels:open';
@@ -33,6 +34,9 @@ export const useChannelsUiStore = create<{
   membersOpen: boolean;
   /** The Between agents section of the channel list (agents' own direct messages) is expanded. */
   directOpen: boolean;
+  /** In a Topic, the Channels windows show its channels only (not every channel). */
+  topicOnly: boolean;
+  setTopicOnly(topicOnly: boolean): void;
   select(channelId: string | null): void;
   setMembersOpen(open: boolean): void;
   setDirectOpen(open: boolean): void;
@@ -40,6 +44,11 @@ export const useChannelsUiStore = create<{
   selectedChannelId: read(SELECTED_CHANNEL_KEY),
   membersOpen: read(MEMBERS_OPEN_KEY) !== 'false',
   directOpen: read(DIRECT_OPEN_KEY) === 'true',
+  topicOnly: read(TOPIC_ONLY_KEY) !== 'false',
+  setTopicOnly(topicOnly) {
+    write(TOPIC_ONLY_KEY, topicOnly ? 'true' : 'false');
+    set({ topicOnly });
+  },
   setDirectOpen(open) {
     write(DIRECT_OPEN_KEY, open ? 'true' : 'false');
     set({ directOpen: open });

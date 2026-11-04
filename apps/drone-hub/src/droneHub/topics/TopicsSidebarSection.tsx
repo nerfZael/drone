@@ -1,9 +1,11 @@
 import React from 'react';
+import { create } from 'zustand';
 import { ownedBy, topicMemberChatIds, type CanvasTopic } from '@drone/hub-model';
 import { IconContainer } from '../icons';
 import { IconMonitor } from '../app/icons';
 import { subscribeCanvasTopics, useCanvasTopicsStore } from '../canvas/canvas-topics-store';
 import { useChannelList } from '../channels/channels-api';
+import { useChannelsUiStore } from '../channels/channels-ui-store';
 import { createCanvasChatNodeId } from '../app/app-config';
 import { SidebarContextMenu, type SidebarContextMenuItem } from '../app/SidebarContextMenu';
 import { useDroneHubUiStore } from '../app/use-drone-hub-ui-store';
@@ -17,13 +19,26 @@ import {
 } from '../sidebar/presentation';
 import { useAppConfirmDialog } from '../../ui/AppConfirmDialog';
 import { topicsApi, useTopicsEnabled } from './topics-api';
-import { openTopicPage, useTopicPageStore } from './topic-page-store';
+import { closeTopicPage, isPlainF2, openTopicPage, useTopicPageStore } from './topic-page-store';
 import { findChatById, useTopicsContext } from './TopicsContext';
 import { renameTopic, deleteTopic } from './topic-actions';
 import { startAgentInTopic } from './TopicNewAgent';
 import { TopicDropTarget } from './TopicDropTarget';
+import { IconLinked, IconTopic } from './TopicChip';
+import { IconHash } from '../channels/channel-icons';
+import { MentionCount } from '../channels/MentionCount';
+import { chatSlotKey, setCurrentTopic, showChannelInSlot, useChannelSlotStore } from './topic-context-store';
 
 const FOLDED_KEY = 'drone-hub:topics:folded';
+const SECTION_FOLDED_KEY = 'drone-hub:topics:section-folded';
+
+function readSectionFolded(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.localStorage.getItem(SECTION_FOLDED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
 
 function readFolded(): Record<string, boolean> {
   try {
@@ -75,11 +90,35 @@ export function TopicsSidebarSection() {
   const channels = useChannelList();
   const confirm = useAppConfirmDialog();
   const [folded, setFolded] = React.useState<Record<string, boolean>>(() => (typeof window === 'undefined' ? {} : readFolded()));
+  const [sectionFolded, setSectionFolded] = React.useState<boolean>(() => readSectionFolded());
   const [menu, setMenu] = React.useState<{ x: number; y: number; topic: CanvasTopic } | null>(null);
   const [chatMenu, setChatMenu] = React.useState<{ x: number; y: number; topic: CanvasTopic; chatId: string; droneId: string; chatName: string; owned: boolean } | null>(null);
   const [renaming, setRenaming] = React.useState<string | null>(null);
   const [creating, setCreating] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  const channelSlot = useChannelSlotStore((state) => state.slot);
+  const selectedKey = selectedChat ? chatSlotKey(selectedChat.droneId, selectedChat.chatName) : null;
+  // The channel showing in the chat's place, if any: then that channel's row is the selected one, not the chat's.
+  const shownChannelId = !openTopicId && channelSlot && channelSlot.chatKey === selectedKey ? channelSlot.channelId : null;
+
+  // F2 renames a Topic like it renames the selected chat or drone; see topicF2Target.
+  React.useEffect(() => {
+    if (!enabled) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = topicF2Target(event);
+      if (!target) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (target.kind === 'page') {
+        useTopicPageStore.getState().requestRename();
+        return;
+      }
+      setSectionFolded(false);
+      setRenaming(target.topicId);
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [enabled]);
 
   if (!enabled) return null;
 
@@ -88,6 +127,24 @@ export function TopicsSidebarSection() {
     const ids = new Set(ownedBy(owners, 'channels', topic.id));
     return (channels.data ?? []).reduce((total, channel) => total + (ids.has(channel.id) ? channel.mentionCount : 0), 0);
   };
+  const toggleSection = () => {
+    setSectionFolded((current) => {
+      try {
+        window.localStorage.setItem(SECTION_FOLDED_KEY, current ? '0' : '1');
+      } catch {
+        // Remembered only where storage works.
+      }
+      return !current;
+    });
+  };
+  // Folded, the heading still says what needs a look: any member working, and mentions of you.
+  const isWorking = (drone: { id: string; busyChats?: string[] }, chatName: string) =>
+    (drone.busyChats ?? []).includes(chatName) || busyChatNodeIds.has(createCanvasChatNodeId(drone.id, chatName));
+  const totalMentions = shown.reduce((total, topic) => total + mentionsByTopic(topic), 0);
+  const anyWorking = shown.some((topic) => topicMemberChatIds(topic).some((chatId) => {
+    const found = findChatById(drones, chatId);
+    return found ? isWorking(found.drone, found.chatName) : false;
+  }));
   const toggle = (topicId: string) => {
     setFolded((current) => {
       const next = { ...current, [topicId]: !current[topicId] };
@@ -103,7 +160,7 @@ export function TopicsSidebarSection() {
     { id: 'open', label: 'Open topic', onSelect: () => openTopicPage(topic.id) },
     { id: 'members', label: 'Members', onSelect: () => openTopicPage(topic.id, 'members') },
     { id: 'new-agent', label: 'New agent…', separatorBefore: true, onSelect: () => startAgentInTopic({ topic }) },
-    { id: 'rename', label: 'Rename', separatorBefore: true, onSelect: () => setRenaming(topic.id) },
+    { id: 'rename', label: 'Rename', shortcut: 'F2', separatorBefore: true, onSelect: () => setRenaming(topic.id) },
     {
       id: 'delete',
       label: 'Delete topic…',
@@ -113,10 +170,55 @@ export function TopicsSidebarSection() {
     },
   ];
 
+  /**
+   * Opens a Topic's channel where the chat shows: over the open chat when it is the Topic's, else over the Topic's
+   * first chat. A Topic with no chats, and nothing open, shows the channel on its page.
+   */
+  const openChannel = (topic: CanvasTopic, channelId: string) => {
+    setCurrentTopic(topic.id);
+    const memberIds = topicMemberChatIds(topic);
+    const selectedId = selectedChat ? drones.find((drone) => drone.id === selectedChat.droneId)?.chatIds?.[selectedChat.chatName] ?? null : null;
+    let over = selectedChat && selectedId && memberIds.includes(selectedId) ? selectedChat : null;
+    if (!over) {
+      const first = memberIds
+        .map((chatId) => ({ chatId, found: findChatById(drones, chatId) }))
+        .filter((member) => member.found)
+        .sort((a, b) => Number(owners.chats[b.chatId] === topic.id) - Number(owners.chats[a.chatId] === topic.id))[0]?.found;
+      if (first) {
+        openChat(first.drone.id, first.chatName);
+        over = { droneId: first.drone.id, chatName: first.chatName };
+      } else if (selectedChat) {
+        over = selectedChat;
+      }
+    }
+    if (!over) {
+      useChannelsUiStore.getState().select(channelId);
+      openTopicPage(topic.id, 'channels');
+      return;
+    }
+    closeTopicPage();
+    showChannelInSlot({ channelId, topicId: topic.id, chatKey: chatSlotKey(over.droneId, over.chatName) });
+  };
+
   return (
     <section className="mb-2 flex flex-col gap-0.5" data-sidebar-topics="">
       <div className="group/topics-header flex min-h-7 items-center gap-1 px-1.5">
-        <span className={`${sidebarFolderLabelClass} ${density.folderLabel}`}>Topics</span>
+        <button
+          type="button"
+          onClick={toggleSection}
+          aria-expanded={!sectionFolded}
+          className="flex min-w-0 flex-1 items-center gap-1 text-left text-[var(--muted)] hover:text-[var(--fg-secondary)]"
+          title={sectionFolded ? 'Show topics' : 'Hide topics'}
+        >
+          <IconChevron open={!sectionFolded} />
+          <span className={`${sidebarFolderLabelClass} ${density.folderLabel}`}>Topics</span>
+          {sectionFolded && anyWorking ? (
+            <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--yellow)]" role="img" aria-label="Some topic chats are working" title="Some topic chats are working" />
+          ) : null}
+          {sectionFolded && totalMentions > 0 ? (
+            <MentionCount count={totalMentions} title={`${totalMentions} mention${totalMentions === 1 ? '' : 's'} of you in topic channels`} />
+          ) : null}
+        </button>
         <button
           type="button"
           onClick={() => setCreating(true)}
@@ -127,6 +229,7 @@ export function TopicsSidebarSection() {
           <IconPlus />
         </button>
       </div>
+      {sectionFolded ? null : (<>
       {error ? (
         <button type="button" onClick={() => setError(null)} className="mx-2 rounded px-1.5 py-1 text-left text-11 text-[var(--red)] hover:bg-[var(--hover)]" title="Dismiss">
           {error}
@@ -150,6 +253,15 @@ export function TopicsSidebarSection() {
           .map((chatId) => ({ chatId, found: findChatById(drones, chatId), owned: owners.chats[chatId] === topic.id }))
           .filter((member) => member.found)
           .sort((a, b) => Number(b.owned) - Number(a.owned));
+        const topicChannels = ownedBy(owners, 'channels', topic.id)
+          .map((channelId) => (channels.data ?? []).find((channel) => channel.id === channelId))
+          .filter((channel): channel is NonNullable<typeof channel> => Boolean(channel))
+          .sort((a, b) => Number(b.id === topic.defaultChannelId) - Number(a.id === topic.defaultChannelId) || a.name.localeCompare(b.name));
+        // Shown on a folded Topic's row, so it still says its agents are busy; unfolded, its rows say it.
+        const working = members.filter(({ found }) => {
+          const { drone, chatName } = found!;
+          return (drone.busyChats ?? []).includes(chatName) || busyChatNodeIds.has(createCanvasChatNodeId(drone.id, chatName));
+        }).length;
         return (
           <TopicDropTarget key={topic.id} topic={topic} onError={setError}>
           <div className="flex flex-col gap-0" onContextMenu={(event) => {
@@ -175,7 +287,7 @@ export function TopicsSidebarSection() {
                 {openTopicId === topic.id ? (
                   <span className="pointer-events-none absolute inset-y-1 left-0 w-0.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
                 ) : null}
-                {members.length > 0 ? (
+                {members.length + topicChannels.length > 0 ? (
                   <button
                     type="button"
                     onClick={() => toggle(topic.id)}
@@ -193,21 +305,50 @@ export function TopicsSidebarSection() {
                   aria-current={openTopicId === topic.id ? 'page' : undefined}
                   title={topic.name}
                   aria-label={`Topic ${topic.name}`}
+                  data-topic-row={topic.id}
                 >
+                  <IconTopic className="h-3.5 w-3.5 shrink-0 text-[var(--muted)]" />
                   <span className="min-w-0 flex-1 truncate text-[var(--sidebar-fg)]">{topic.name}</span>
-                  {mentions > 0 ? (
+                  {!open && working > 0 ? (
                     <span
-                      className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-[var(--red)] px-1 text-[9px] font-[var(--weight-bold)] tabular-nums text-white"
-                      title={`${mentions} mention${mentions === 1 ? '' : 's'} of you in its channels`}
-                    >
-                      {mentions > 99 ? '99+' : mentions}
-                    </span>
+                      className="h-2 w-2 shrink-0 rounded-full bg-[var(--yellow)]"
+                      title={`${working} working`}
+                      role="img"
+                      aria-label={`${working} working`}
+                    />
+                  ) : null}
+                  {!open && mentions > 0 ? (
+                    <MentionCount count={mentions} title={`${mentions} mention${mentions === 1 ? '' : 's'} of you in its channels`} />
                   ) : null}
                 </button>
               </div>
             )}
-            {open && members.length > 0 ? (
+            {open && members.length + topicChannels.length > 0 ? (
               <div className={`${density.chatIndent} flex flex-col gap-0 border-l border-[var(--tree-guide)] pl-1`}>
+                {topicChannels.map((channel) => {
+                  const unread = channel.unreadCount > 0 && !channel.userMuted;
+                  return (
+                    <button
+                      key={channel.id}
+                      type="button"
+                      onClick={() => openChannel(topic, channel.id)}
+                      className={`relative flex items-center gap-1 rounded border text-left transition-colors ${density.chatRow} ${sidebarChatRowTone({ selected: shownChannelId === channel.id })}`}
+                      title={`#${channel.name}`}
+                      aria-label={`${topic.name} / #${channel.name}`}
+                      data-topic-channel-row={channel.id}
+                    >
+                      <span className={sidebarChatStateClass} aria-hidden="true">
+                        <IconHash className="h-3 w-3 text-[var(--muted)]" />
+                      </span>
+                      <span className={`${sidebarChatLabelClass} ${unread || channel.mentionCount > 0 ? 'font-[var(--weight-semibold)] text-[var(--fg)]' : ''}`}>{channel.name}</span>
+                      {channel.mentionCount > 0 ? (
+                        <MentionCount count={channel.mentionCount} title={`${channel.mentionCount} mention${channel.mentionCount === 1 ? '' : 's'} of you`} />
+                      ) : unread ? (
+                        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--accent)]" title={`${channel.unreadCount} unread`} role="img" aria-label={`${channel.unreadCount} unread`} />
+                      ) : null}
+                    </button>
+                  );
+                })}
                 {members.map(({ chatId, found, owned }) => {
                   const { drone, chatName } = found!;
                   const nodeId = createCanvasChatNodeId(drone.id, chatName);
@@ -220,13 +361,16 @@ export function TopicsSidebarSection() {
                     <button
                       key={chatId}
                       type="button"
-                      onClick={() => openChat(drone.id, chatName)}
+                      onClick={() => {
+                        setCurrentTopic(topic.id);
+                        openChat(drone.id, chatName);
+                      }}
                       onContextMenu={(event) => {
                         event.preventDefault();
                         event.stopPropagation();
                         setChatMenu({ x: event.clientX, y: event.clientY, topic, chatId, droneId: drone.id, chatName, owned });
                       }}
-                      className={`relative flex items-center gap-1 rounded border text-left transition-colors ${density.chatRow} ${sidebarChatRowTone({ selected: !openTopicId && selectedChat?.droneId === drone.id && selectedChat.chatName === chatName })} ${owned ? '' : 'opacity-70'}`}
+                      className={`relative flex items-center gap-1 rounded border text-left transition-colors ${density.chatRow} ${sidebarChatRowTone({ selected: !openTopicId && !shownChannelId && selectedChat?.droneId === drone.id && selectedChat.chatName === chatName })} `}
                       title={`${chatName} · ${drone.name}${owned ? '' : ' · linked'}`}
                       aria-label={`${topic.name} / ${chatName}`}
                     >
@@ -234,6 +378,7 @@ export function TopicsSidebarSection() {
                         <SidebarItemStateIndicator state={state} unread={unread} showReadyAnchor />
                       </span>
                       <span className={sidebarChatLabelClass}>{chatName}</span>
+                      {owned ? null : <IconLinked />}
                       <RuntimeIcon runtime={drone.runtime} />
                     </button>
                   );
@@ -244,6 +389,7 @@ export function TopicsSidebarSection() {
           </TopicDropTarget>
         );
       })}
+      </>)}
       {menu ? (
         <SidebarContextMenu x={menu.x} y={menu.y} label={`Topic ${menu.topic.name}`} items={menuItems(menu.topic)} onClose={() => setMenu(null)} />
       ) : null}
@@ -321,6 +467,94 @@ export function TopicNameInput({
         className="h-7 rounded border border-[var(--accent-border)] bg-[var(--panel)] px-2 text-12 text-[var(--fg)] outline-none"
       />
       {error ? <span className="px-1 text-11 text-[var(--red)]">{error}</span> : null}
+    </div>
+  );
+}
+
+const DRONES_FOLDED_KEY = 'drone-hub:topics:drones-folded';
+
+const useDronesFoldStore = create<{ folded: boolean; toggle: () => void }>()((set) => ({
+  folded: (() => {
+    try {
+      return typeof window !== 'undefined' && window.localStorage.getItem(DRONES_FOLDED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  })(),
+  toggle: () => set((state) => {
+    try {
+      window.localStorage.setItem(DRONES_FOLDED_KEY, state.folded ? '0' : '1');
+    } catch {
+      // Remembered only where storage works.
+    }
+    return { folded: !state.folded };
+  }),
+}));
+
+/** Whether the drone list under the Drones heading is folded away. Only while Topics are on, since the heading is. */
+export function useDronesFolded(): boolean {
+  const enabled = useTopicsEnabled();
+  const folded = useDronesFoldStore((state) => state.folded);
+  return enabled && folded;
+}
+
+/**
+ * Which Topic an F2 renames, if any: a focused Topic row's own; the open Topic, on its page when the key comes from
+ * there (or the pointer is over it), in its sidebar row when the pointer is over the Topics. The sidebar's chat and
+ * drone rename leaves these alone.
+ */
+export function topicF2Target(event: KeyboardEvent): { kind: 'page' } | { kind: 'row'; topicId: string } | null {
+  if (event.defaultPrevented || !isPlainF2(event)) return null;
+  const target = event.target instanceof Element ? event.target : null;
+  const row = target?.closest<HTMLElement>('[data-topic-row]');
+  if (row?.dataset.topicRow) return { kind: 'row', topicId: row.dataset.topicRow };
+  const topicId = useTopicPageStore.getState().topicId;
+  if (!topicId) return null;
+  if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"]')) return null;
+  if (document.querySelector('[role="dialog"][aria-modal="true"]')) return null;
+  const inTopics = Boolean(target?.closest('[data-sidebar-topics]'));
+  if (inTopics && target?.closest('button')) return null; // a focused chat row: the chat's own rename
+  const onBody = !target || target === document.body || target === document.documentElement;
+  if (target?.closest('[data-topic-page]') || (onBody && document.querySelector('[data-topic-page]:hover'))) return { kind: 'page' };
+  if (inTopics || (onBody && document.querySelector('[data-sidebar-topics]:hover'))) return { kind: 'row', topicId };
+  return null;
+}
+
+/**
+ * The heading over the drone list while Topics are on, so the two parts of the sidebar read as two: Topics above,
+ * the drones (by repository) below. It folds the list like the Topics heading folds Topics.
+ */
+export function TopicsDronesHeading() {
+  const enabled = useTopicsEnabled();
+  const folded = useDronesFoldStore((state) => state.folded);
+  const toggle = useDronesFoldStore((state) => state.toggle);
+  const { drones, busyChatNodeIds, unreadByChatNodeId } = useTopicsContext();
+  const sidebarDensityMode = useDroneHubUiStore((state) => state.sidebarDensityMode);
+  const density = sidebarDensityClasses(sidebarDensityMode);
+  if (!enabled) return null;
+  // Folded, the heading still says what needs a look: any chat working, any unread.
+  const anyWorking = folded && drones.some((drone) =>
+    (drone.busyChats ?? []).length > 0 || (drone.chats ?? []).some((chatName) => busyChatNodeIds.has(createCanvasChatNodeId(drone.id, chatName))));
+  const anyUnread = folded && drones.some((drone) =>
+    (drone.unreadChats ?? []).length > 0 || (drone.chats ?? []).some((chatName) => unreadByChatNodeId[createCanvasChatNodeId(drone.id, chatName)] === true));
+  return (
+    <div className="flex min-h-7 items-center px-1.5 pt-1" data-sidebar-drones-heading="">
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={!folded}
+        className="flex min-w-0 flex-1 items-center gap-1 text-left text-[var(--muted)] hover:text-[var(--fg-secondary)]"
+        title={folded ? 'Show drones' : 'Hide drones'}
+      >
+        <IconChevron open={!folded} />
+        <span className={`${sidebarFolderLabelClass} ${density.folderLabel}`}>Drones</span>
+        {anyWorking ? (
+          <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--yellow)]" role="img" aria-label="Some drone chats are working" title="Some drone chats are working" />
+        ) : null}
+        {anyUnread ? (
+          <span className="h-2 w-2 shrink-0 rounded-full bg-[var(--accent)]" role="img" aria-label="Some drone chats have unread replies" title="Some drone chats have unread replies" />
+        ) : null}
+      </button>
     </div>
   );
 }

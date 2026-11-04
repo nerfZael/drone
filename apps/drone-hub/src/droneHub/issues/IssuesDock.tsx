@@ -2,7 +2,6 @@ import React from 'react';
 import {
   ISSUE_STATUSES,
   ISSUE_STATUS_LABELS,
-  issueScopeKey,
   type IssueRecord,
   type IssueScope,
   type IssueStatus,
@@ -14,6 +13,7 @@ import { announceIssuesChanged, issuesApi, useIssuesLive, type IssueFilters } fr
 import { IssueDetailPane } from './IssueDetailPane';
 import { PersonSelect, ScopeSelect, StatusMark, useActorLabel, useScopeLabel, useScopeOptions } from './issue-pickers';
 import { useIssuesUiStore } from './issues-ui-store';
+import { useCurrentTopic } from '../topics/topic-context-store';
 
 const errorText = (cause: any) => String(cause?.message ?? cause);
 
@@ -31,18 +31,21 @@ function useElementWidth(ref: React.RefObject<HTMLElement | null>): number {
 
 /**
  * Issues: work logged for later by you and your agents. A list you can search, filter and select many of, and the
- * picked issue beside it. Belongs to the Hub, not a drone. `fixedScope` narrows it to one scope (a Topic's page).
+ * picked issue beside it. Belongs to the Hub, not a drone. While you work in a Topic it shows that Topic's issues,
+ * until you pick another scope.
  */
-export function IssuesDock({ fixedScope = null }: { fixedScope?: IssueScope | null }) {
+export function IssuesDock() {
   const revision = useIssuesLive();
   const rootRef = React.useRef<HTMLDivElement>(null);
   const width = useElementWidth(rootRef);
   const narrow = width < 860;
   const stored = useIssuesUiStore();
-  const filters: IssueFilters = React.useMemo(() => ({
-    ...stored.filters,
-    scopes: fixedScope ? [issueScopeKey(fixedScope)] : stored.filters.scopes,
-  }), [fixedScope, stored.filters]);
+  // The current Topic narrows the window, as it does the other windows; a scope picked here wins until it changes.
+  const currentTopicId = useCurrentTopic()?.id ?? null;
+  const [topicScope, setTopicScope] = React.useState<string | null>(currentTopicId ? `topic:${currentTopicId}` : null);
+  React.useEffect(() => setTopicScope(currentTopicId ? `topic:${currentTopicId}` : null), [currentTopicId]);
+  const scopeKey = topicScope ?? stored.filters.scopes[0] ?? '';
+  const filters: IssueFilters = React.useMemo(() => ({ ...stored.filters, scopes: scopeKey ? [scopeKey] : [] }), [scopeKey, stored.filters]);
   const [issues, setIssues] = React.useState<IssueRecord[] | null>(null);
   const [total, setTotal] = React.useState(0);
   const [error, setError] = React.useState<string | null>(null);
@@ -151,7 +154,7 @@ export function IssuesDock({ fixedScope = null }: { fixedScope?: IssueScope | nu
     }
   };
   const createIssueNow = async (title: string) => {
-    const scope = fixedScope ?? (filters.scopes.length === 1 ? scopeOptions.find((option) => option.key === filters.scopes[0])?.scope : undefined);
+    const scope = (filters.scopes.length === 1 ? scopeOptions.find((option) => option.key === filters.scopes[0])?.scope : undefined);
     const issue = await issuesApi.create({ title, ...(scope ? { scope } : {}) });
     setCreating(false);
     announceIssuesChanged();
@@ -187,9 +190,14 @@ export function IssuesDock({ fixedScope = null }: { fixedScope?: IssueScope | nu
               </button>
             );
           })}
-          {fixedScope ? null : (
-            <ScopeSelect allLabel="All scopes" value={stored.filters.scopes[0] ?? ''} onChange={(key) => stored.setFilters({ scopes: key ? [key] : [] })} />
-          )}
+          <ScopeSelect
+            allLabel="All scopes"
+            value={scopeKey}
+            onChange={(key) => {
+              setTopicScope(null);
+              stored.setFilters({ scopes: key ? [key] : [] });
+            }}
+          />
           <PersonSelect title="Assigned to" anyLabel="Anyone assigned" value={stored.filters.assignee.replace(/^chat:/, '')} onChange={(value) => stored.setFilters({ assignee: value === 'user' ? 'user' : value ? `chat:${value}` : '' })} />
           <PersonSelect title="Created by" anyLabel="Anyone created" value={stored.filters.createdBy.replace(/^chat:/, '')} onChange={(value) => stored.setFilters({ createdBy: value === 'user' ? 'user' : value ? `chat:${value}` : '' })} />
         </div>
@@ -221,18 +229,16 @@ export function IssuesDock({ fixedScope = null }: { fixedScope?: IssueScope | nu
               entries={ISSUE_STATUSES.map((status) => ({ id: status, label: ISSUE_STATUS_LABELS[status] }))}
               onSelect={(status) => bulk({ status: status as IssueStatus })}
             />
-            {fixedScope ? null : (
-              <UiActionMenu
-                label="Move to scope"
-                triggerContent={<span className="px-1">Scope…</span>}
-                size="small"
-                entries={scopeOptions.map((option) => ({ id: option.key, label: option.label }))}
-                onSelect={(key) => {
-                  const scope = scopeOptions.find((option) => option.key === key)?.scope;
-                  if (scope) bulk({ scope });
-                }}
-              />
-            )}
+            <UiActionMenu
+              label="Move to scope"
+              triggerContent={<span className="px-1">Scope…</span>}
+              size="small"
+              entries={scopeOptions.map((option) => ({ id: option.key, label: option.label }))}
+              onSelect={(key) => {
+                const scope = scopeOptions.find((option) => option.key === key)?.scope;
+                if (scope) bulk({ scope });
+              }}
+            />
             <span className="inline-flex items-center gap-1">
               <PersonSelect title="Assign the selected issues" value="" anyLabel="Assign…" onChange={(value) => value && bulk({ assignee: value })} />
             </span>
@@ -277,7 +283,7 @@ export function IssuesDock({ fixedScope = null }: { fixedScope?: IssueScope | nu
               <span className={`min-w-0 flex-1 truncate text-13 ${issue.status === 'done' || issue.status === 'dropped' ? 'text-[var(--muted)]' : 'text-[var(--fg)]'}`}>{issue.title}</span>
               {narrow ? null : (
                 <>
-                  {fixedScope ? null : <span className="max-w-[9rem] shrink-0 truncate text-11 text-[var(--muted)]" title="Scope">{scopeLabel(issue.scope)}</span>}
+                  {scopeKey ? null : <span className="max-w-[9rem] shrink-0 truncate text-11 text-[var(--muted)]" title="Scope">{scopeLabel(issue.scope)}</span>}
                   <span className="max-w-[8rem] shrink-0 truncate text-11 text-[var(--muted)]" title="Assigned to">{actorLabel(issue.assignee)}</span>
                 </>
               )}

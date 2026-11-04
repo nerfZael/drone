@@ -1,4 +1,5 @@
 import React from 'react';
+import { IconLinked } from './TopicChip';
 import type { CanvasTopic } from '@drone/hub-model';
 import { UiActionMenu, UiButton } from '../../ui';
 import { addChannelMembers, removeChannelMember, updateChannelMember } from '../channels/channels-api';
@@ -8,17 +9,12 @@ import { announceTopicChanged, topicsApi, type ChannelSubscription, type TopicAc
 import { findChatById, useTopicsContext } from './TopicsContext';
 import { RuntimeBadge } from './TopicOverviewTab';
 import { ChatPicker } from './ChatPicker';
+import { TopicMenuSelect } from './TopicMenuSelect';
+import { topicMemberChatIds } from '@drone/hub-model';
 import { TopicNameInput } from './TopicsSidebarSection';
 
 const errorText = (cause: any) => String(cause?.message ?? cause);
 
-function cellClass(on: boolean) {
-  return `h-7 w-full rounded-[var(--radius-medium)] border px-1.5 text-12 outline-none ${
-    on
-      ? 'border-[var(--border-subtle)] bg-[var(--surface-soft)] text-[var(--fg-secondary)]'
-      : 'border-transparent bg-transparent text-[var(--muted-dim)] hover:border-[var(--border-subtle)]'
-  }`;
-}
 
 /**
  * Who is in the Topic and what each member can reach: a row per member, a column per channel and per workspace the
@@ -40,7 +36,15 @@ export function TopicMembersTab({ topic, detail, onError }: { topic: CanvasTopic
   const owned = detail.members.filter((member) => member.owned).sort((a, b) => a.chatName.localeCompare(b.chatName));
   const linked = detail.members.filter((member) => !member.owned).sort((a, b) => a.chatName.localeCompare(b.chatName));
   const workspaces = detail.workspaces.filter((workspace) => workspace.owned);
-  const columns = `minmax(12rem,1.5fr) ${detail.channels.map(() => 'minmax(7.5rem,1fr)').join(' ')} ${workspaces.map(() => 'minmax(8.5rem,1fr)').join(' ')} 3rem 2.5rem`;
+  // A home Topic only matters for a linked chat that is in more than one Topic.
+  const topicsByChat = new Map<string, number>();
+  for (const item of topics) {
+    if (item.trashedAt) continue;
+    for (const chatId of topicMemberChatIds(item)) topicsByChat.set(chatId, (topicsByChat.get(chatId) ?? 0) + 1);
+  }
+  const homeMatters = (member: TopicMemberView) => !member.owned && (topicsByChat.get(member.chatId) ?? 0) > 1;
+  const showHome = detail.members.some(homeMatters);
+  const columns = `minmax(12rem,1.5fr) ${detail.channels.map(() => 'minmax(8rem,1fr)').join(' ')} ${workspaces.map(() => 'minmax(8.5rem,1fr)').join(' ')} ${showHome ? '3rem ' : ''}2.5rem`;
   const others = topics.filter((item) => item.id !== topic.id && !item.trashedAt);
 
   const addedByLabel = (member: TopicMemberView) => {
@@ -69,22 +73,24 @@ export function TopicMembersTab({ topic, detail, onError }: { topic: CanvasTopic
           const inChannel = subscription !== undefined;
           return (
             <div role="cell" key={channel.id}>
-              <select
-                aria-label={`${member.chatName} in #${channel.name}`}
+              <TopicMenuSelect
+                label={`${member.chatName} in #${channel.name}`}
                 value={inChannel ? subscription : 'out'}
-                onChange={(event) => {
-                  const value = event.target.value as ChannelSubscription | 'out';
+                quiet={!inChannel}
+                className="w-full [&_button]:w-full [&_button]:justify-between"
+                options={[
+                  ...(!channel.default || !inChannel ? [{ value: 'out', label: 'Not in it' }] : []),
+                  { value: 'mentions', label: 'Mentions' },
+                  { value: 'all', label: 'Every message' },
+                  { value: 'none', label: 'In it, muted' },
+                ]}
+                onChange={(next) => {
+                  const value = next as ChannelSubscription | 'out';
                   if (value === 'out') run(removeChannelMember(channel.id, member.chatId));
                   else if (!inChannel) run(addChannelMembers(channel.id, [{ chatId: member.chatId }]).then(() => (value === 'mentions' ? undefined : updateChannelMember(channel.id, member.chatId, { subscription: value }))));
                   else run(updateChannelMember(channel.id, member.chatId, { subscription: value }));
                 }}
-                className={cellClass(inChannel)}
-              >
-                {!channel.default || !inChannel ? <option value="out">·</option> : null}
-                <option value="mentions">✓ mentions</option>
-                <option value="all">✓ all</option>
-                <option value="none">✓ muted</option>
-              </select>
+              />
             </div>
           );
         })}
@@ -94,24 +100,25 @@ export function TopicMembersTab({ topic, detail, onError }: { topic: CanvasTopic
           const effective = cell?.access ? (cell.access.write ? 'Read & write' : 'Read') : 'No access';
           return (
             <div role="cell" key={workspace.id} className="flex items-center gap-1" title={`${member.chatName} on ${workspace.name}: ${effective}${cell?.otherSource ? ' (some of it not from this topic)' : ''}`}>
-              <select
-                aria-label={`${member.chatName} on ${workspace.name}`}
+              <TopicMenuSelect
+                label={`${member.chatName} on ${workspace.name}`}
                 value={level}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  run(topicsApi.setAccess(topic.id, member.chatId, workspace.id, value === 'none' ? null : (value as TopicAccessLevel)));
-                }}
-                className={cellClass(level !== 'none')}
-              >
-                <option value="none">·</option>
-                <option value="read">Read</option>
-                <option value="write">Read & write</option>
-              </select>
+                quiet={level === 'none'}
+                className="min-w-0 flex-1 [&_button]:w-full [&_button]:justify-between"
+                options={[
+                  { value: 'none', label: 'No access' },
+                  { value: 'read', label: 'Read' },
+                  { value: 'write', label: 'Read & write' },
+                ]}
+                onChange={(value) => run(topicsApi.setAccess(topic.id, member.chatId, workspace.id, value === 'none' ? null : (value as TopicAccessLevel)))}
+              />
               {cell?.otherSource ? <span className="shrink-0 text-10 text-[var(--muted-dim)]" aria-hidden="true">+</span> : null}
             </div>
           );
         })}
+        {showHome ? (
         <div role="cell" className="flex justify-center">
+          {homeMatters(member) ? (
           <button
             type="button"
             disabled={member.owned}
@@ -123,7 +130,9 @@ export function TopicMembersTab({ topic, detail, onError }: { topic: CanvasTopic
           >
             {member.home ? '★' : '☆'}
           </button>
+          ) : null}
         </div>
+        ) : null}
         <div role="cell">
           <UiActionMenu
             label={`Member options for ${member.chatName}`}
@@ -167,19 +176,20 @@ export function TopicMembersTab({ topic, detail, onError }: { topic: CanvasTopic
         <div role="row" className="grid items-end gap-2 px-2 pb-2 text-11 text-[var(--muted)]" style={{ gridTemplateColumns: columns }}>
           <span role="columnheader">Chat</span>
           {detail.channels.map((channel) => (
-            <span role="columnheader" key={channel.id} className="truncate" title={channel.default ? `#${channel.name}: every member is in it` : `#${channel.name}`}>
-              #{channel.name}{channel.default ? ' ·' : ''}
+            <span role="columnheader" key={channel.id} className="flex min-w-0 items-baseline gap-1 pl-3" title={channel.default ? `#${channel.name}: every member is in it` : `#${channel.name}`}>
+              <span className="min-w-0 truncate">#{channel.name}</span>
+              {channel.default ? <span className="shrink-0 text-10 text-[var(--muted-dim)]">default</span> : null}
             </span>
           ))}
           {workspaces.map((workspace) => (
-            <span role="columnheader" key={workspace.id} className="truncate" title={workspace.root}>{workspace.name}</span>
+            <span role="columnheader" key={workspace.id} className="truncate pl-3" title={workspace.root}>{workspace.name}</span>
           ))}
-          <span role="columnheader" className="text-center">Home</span>
+          {showHome ? <span role="columnheader" className="text-center" title="The topic a chat in several topics starts its agents in">Home</span> : null}
           <span />
         </div>
         {owned.length ? <div className="px-2 pt-1 text-10 uppercase tracking-wide text-[var(--muted-dim)]">Belong to this topic</div> : null}
         {owned.map(row)}
-        {linked.length ? <div className="px-2 pt-3 text-10 uppercase tracking-wide text-[var(--muted-dim)]">Linked</div> : null}
+        {linked.length ? <div className="flex items-center gap-1 px-2 pt-3 text-10 uppercase tracking-wide text-[var(--muted-dim)]"><IconLinked />Linked</div> : null}
         {linked.map(row)}
       </div>
       <div className="mt-4 flex flex-wrap items-start gap-2">
