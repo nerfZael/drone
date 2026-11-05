@@ -1,3 +1,5 @@
+import { desktopFileMediaUrl } from './file-read-url';
+
 export type MarkdownPreviewLinkTarget = {
   path: string;
   line: number | null;
@@ -83,4 +85,15 @@ export function resolveMarkdownPreviewLinkTarget(baseFilePath: string, rawHref: 
     line,
     column,
   };
+}
+
+/**
+ * Where an image a Markdown file names loads from: a path relative to the file (`![](shots/1.png)`) or absolute, in
+ * the same workspace. Null for URLs (`https:`, `data:`, `workspace:`), which load as written or elsewhere.
+ */
+export function resolveMarkdownPreviewImageSrc(droneId: string, baseFilePath: string, rawSrc: string): string | null {
+  const src = String(rawSrc ?? '').trim();
+  if (!droneId || !src || /^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(src)) return null;
+  const target = resolveMarkdownPreviewLinkTarget(baseFilePath, src);
+  return target ? desktopFileMediaUrl(droneId, target.path) : null;
 }
