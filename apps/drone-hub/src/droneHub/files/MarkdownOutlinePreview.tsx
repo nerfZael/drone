@@ -10,6 +10,8 @@ type MarkdownOutlinePreviewProps = {
   text: string;
   searchRequest?: number;
   onOpenLink?: (href: string) => boolean;
+  /** Where an image the file names (`![](shot.png)`, beside it) loads from. */
+  resolveImageSrc?: (src: string) => string | null;
   expansionCommand?: MarkdownOutlineExpansionCommand | null;
   targetLine?: number | null;
   targetNavigationSeq?: number;
@@ -116,6 +118,7 @@ function OutlineSection({
   expandedIds,
   onToggle,
   onOpenLink,
+  resolveImageSrc,
   idPrefix,
   keepChildrenVisible = false,
 }: {
@@ -123,6 +126,7 @@ function OutlineSection({
   expandedIds: ReadonlySet<string>;
   onToggle: (id: string) => void;
   onOpenLink?: (href: string) => boolean;
+  resolveImageSrc?: (src: string) => string | null;
   idPrefix: string;
   keepChildrenVisible?: boolean;
 }) {
@@ -169,6 +173,7 @@ function OutlineSection({
             className="dh-markdown--agent dh-markdown--preserve-edge-margins"
             sourceLineOffset={section.contentStartLine - 1}
             onOpenLink={onOpenLink}
+            resolveImageSrc={resolveImageSrc}
             preferOpenLinkBeforeModifiedClick
           />
         ) : null}
@@ -181,6 +186,7 @@ function OutlineSection({
                 expandedIds={expandedIds}
                 onToggle={onToggle}
                 onOpenLink={onOpenLink}
+                resolveImageSrc={resolveImageSrc}
                 idPrefix={idPrefix}
               />
             ))}
@@ -194,6 +200,7 @@ function OutlineSection({
 export function MarkdownOutlinePreview({
   text,
   onOpenLink,
+  resolveImageSrc,
   expansionCommand,
   targetLine: externalTargetLine,
   targetNavigationSeq: externalNavigationSeq = 0,
@@ -338,6 +345,7 @@ export function MarkdownOutlinePreview({
           className="dh-markdown--agent dh-markdown--document"
           sourceLineOffset={outline.preambleStartLine - 1}
           onOpenLink={onOpenLink}
+          resolveImageSrc={resolveImageSrc}
           preferOpenLinkBeforeModifiedClick
         />
       </div>
@@ -351,6 +359,7 @@ export function MarkdownOutlinePreview({
               className="dh-markdown--agent"
               sourceLineOffset={outline.preambleStartLine - 1}
               onOpenLink={onOpenLink}
+              resolveImageSrc={resolveImageSrc}
               preferOpenLinkBeforeModifiedClick
             />
           </div>
@@ -363,6 +372,7 @@ export function MarkdownOutlinePreview({
               expandedIds={expandedIds}
               onToggle={toggleSection}
               onOpenLink={onOpenLink}
+              resolveImageSrc={resolveImageSrc}
               idPrefix={idPrefix}
               keepChildrenVisible={section === documentSection}
             />

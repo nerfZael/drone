@@ -14,7 +14,7 @@ import { copyText } from '../app/clipboard';
 import { SidebarContextMenu } from '../app/SidebarContextMenu';
 import { copyImageToClipboard, downloadFile } from '../media/image-actions';
 import { requestJson } from '../http';
-import { resolveMarkdownPreviewLinkTarget } from './markdown-preview-link-utils';
+import { resolveMarkdownPreviewImageSrc, resolveMarkdownPreviewLinkTarget } from './markdown-preview-link-utils';
 import { openWorkspaceLink, workspaceLinkForPath } from '../workspaces/workspace-links';
 import type { DroneFsTextChunkPayload } from '../types';
 import type { DroneOpenedFileState } from './opened-file-types';
@@ -900,6 +900,10 @@ export function OpenedDroneFilePanel({
     editorRef.current?.focus?.();
   }, [activeFilePath, fileLoading, fileTargetLine, openedFileEditorVisible]);
 
+  const resolvePreviewImageSrc = React.useCallback(
+    (src: string) => resolveMarkdownPreviewImageSrc(droneId, activeFilePath, src),
+    [activeFilePath, droneId],
+  );
   const openPreviewLink = React.useCallback(
     (href: string, fromPath?: string): boolean => {
       // A file in a workspace, this one or another: the Hub's window opens it.
@@ -1475,6 +1479,7 @@ export function OpenedDroneFilePanel({
                 searchRequest={previewSearchRequest}
                 text={fileContent ?? ''}
                 onOpenLink={openPreviewLink}
+                resolveImageSrc={resolvePreviewImageSrc}
                 expansionCommand={markdownOutlineExpansionCommand}
                 alignment={markdownPreviewAlignment}
                 targetLine={fileTargetLine}
