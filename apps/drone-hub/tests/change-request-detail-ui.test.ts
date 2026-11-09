@@ -49,8 +49,11 @@ describe('change request presentation', () => {
     expect(detail).toContain("label: 'Description'");
     expect(detail).toContain("label: 'Files changed'");
     expect(detail).toContain('<ChangeRequestOverview');
+    expect(detail).toContain('<ChangeRequestDetails');
+    expect(detail).toContain("label: 'Details'");
     expect(changes).toContain('label="Pull request sections"');
     expect(changes).toContain('<PullRequestOverview payload={activePullRequestChanges} />');
+    expect(changes).toContain('<PullRequestDetails payload={activePullRequestChanges} />');
     expect(github).toContain("body: String(pull?.body ?? '')");
   });
 

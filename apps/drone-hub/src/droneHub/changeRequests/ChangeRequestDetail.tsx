@@ -27,12 +27,12 @@ import {
   type DroneChangesReviewOverride,
 } from '../changes/DroneChangesDock';
 import { requestJson } from '../http';
-import { RequestOverview } from '../requests/RequestOverview';
+import { RequestDetails, RequestOverview } from '../requests/RequestOverview';
 import { RequestStateIcon } from '../requests/UnifiedRequestList';
 import { chatPresence } from '../app/chat-identity';
 import { requestOpenDroneChat } from '../app/open-drone-chat-request';
 import { InlineMarkdown } from '../requests/request-text';
-import { ChangeRequestAgentsSection } from './ChangeRequestAgentsSection';
+import { ChangeRequestAgentsSection, useChangeRequestAgentRuns, type ChangeRequestAgentRuns } from './ChangeRequestAgentsSection';
 import { ChangeRequestCheckoutPicker } from './ChangeRequestCheckoutPicker';
 import { useRepositoryCheckouts } from './use-repository-checkouts';
 import { ChangeRequestSourceUpdates } from './ChangeRequestSourceUpdates';
@@ -104,6 +104,8 @@ export function ChangeRequestDetail(props: React.ComponentProps<typeof ChangeReq
   );
 }
 
+type DetailTab = 'page' | 'overview' | 'conversation' | 'files' | 'details';
+
 function ChangeRequestDetailBody({
   request,
   droneId,
@@ -135,7 +137,11 @@ function ChangeRequestDetailBody({
   const [notice, setNotice] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState<string | null>(null);
   const [editing, setEditing] = React.useState(false);
-  const [detailTab, setDetailTab] = React.useState<'page' | 'overview' | 'conversation' | 'files'>('overview');
+  const [detailTab, setDetailTab] = React.useState<DetailTab>('overview');
+  const agentRuns = useChangeRequestAgentRuns(request.number, request.status);
+  const activeAgentRuns = agentRuns.runs.filter((run) => run.status !== 'ended');
+  const activeAgentCount = activeAgentRuns.length;
+  const anyAgentFailed = activeAgentRuns.some((run) => run.status === 'failed');
   // An index.html in the request's home is its page, a tab of its own; whether it or the Overview opens first is
   // picked once for every change request.
   const pageHome = React.useContext(ComposerHomeContext);
@@ -151,7 +157,7 @@ function ChangeRequestDetailBody({
     setTabPicked(true);
     if (tab === 'page') choosePageView('change-request', 'page');
     else if (tab === 'overview' && hasPage) choosePageView('change-request', 'other');
-    setDetailTab(tab as 'page' | 'overview' | 'conversation' | 'files');
+    setDetailTab(tab as DetailTab);
   }, [hasPage]);
   const [showMirror, setShowMirror] = React.useState(false);
   const [showLand, setShowLand] = React.useState(false);
@@ -599,9 +605,13 @@ function ChangeRequestDetailBody({
             <span className="min-w-0 truncate font-mono text-[var(--fg-secondary)]">{request.destination.branch}</span>
             <span className="min-w-0 truncate">{destinationPlace(request)}</span>
           </span>
-          <span className="text-[var(--muted-dim)]">·</span>
-          <span className="whitespace-nowrap" title={formatDetailTime(request.updatedAt)}>
-            updated {relativeChangeRequestTime(request.updatedAt)}
+          {/* Wraps as one piece, so a narrow pane never leaves a separator hanging at the end of a line. */}
+          <span className="flex min-w-0 items-center gap-2">
+            <ChangeRequestAuthor request={request} showChatName={showChatName} />
+            <span className="text-[var(--muted-dim)]">·</span>
+            <span className="whitespace-nowrap" title={formatDetailTime(request.updatedAt)}>
+              updated {relativeChangeRequestTime(request.updatedAt)}
+            </span>
           </span>
         </div>
       </div>
@@ -819,6 +829,14 @@ function ChangeRequestDetailBody({
               tabId: `change-request-${request.number}-files-tab`,
               panelId: `change-request-${request.number}-files-panel`,
             },
+            {
+              value: 'details',
+              label: 'Details',
+              badge: activeAgentCount > 0 ? activeAgentCount : undefined,
+              badgeTone: anyAgentFailed ? 'danger' : undefined,
+              tabId: `change-request-${request.number}-details-tab`,
+              panelId: `change-request-${request.number}-details-panel`,
+            },
           ]}
         />
         <div className="ml-auto flex h-8 shrink-0 items-center gap-1.5 pr-1.5">
@@ -826,7 +844,7 @@ function ChangeRequestDetailBody({
         </div>
       </div>
     ),
-    [changes?.counts.changed, detailTab, hasPage, pickTab, request.commentCount, request.lineStats?.files, request.number],
+    [activeAgentCount, anyAgentFailed, changes?.counts.changed, detailTab, hasPage, pickTab, request.commentCount, request.lineStats?.files, request.number],
   );
 
   // One object per file until threads or drafts change, so diffs don't re-render for nothing.
@@ -999,10 +1017,19 @@ function ChangeRequestDetailBody({
       <UiPanel flush surface="alternate" className="h-full w-full">
         {header}
         {renderTabs()}
-        <ChangeRequestOverview
+        <ChangeRequestOverview request={request} revision={selectedRevisionNumber} />
+      </UiPanel>
+    );
+  }
+
+  if (detailTab === 'details') {
+    return (
+      <UiPanel flush surface="alternate" className="h-full w-full">
+        {header}
+        {renderTabs()}
+        <ChangeRequestDetails
           request={request}
-          showChatName={showChatName}
-          revision={selectedRevisionNumber}
+          agentRuns={agentRuns}
           followBusy={busy === 'follow'}
           followDisabled={actionDisabled}
           onSetFollow={(enabled) => void setFollow(enabled)}
@@ -1054,30 +1081,66 @@ function ChangeRequestDetailBody({
 
 const DESTINATION_READ_STALE_MS = 10 * 60_000;
 
-function ChangeRequestOverview({
-  request,
-  showChatName,
-  revision,
-  followBusy,
-  followDisabled,
-  onSetFollow,
-}: {
-  request: ChangeRequestView;
-  showChatName: boolean;
-  revision: number;
-  followBusy: boolean;
-  followDisabled: boolean;
-  onSetFollow: (enabled: boolean) => void;
-}) {
-  const home = React.useContext(ComposerHomeContext);
-  const follow = request.followSource ?? { enabled: false, pausedReason: null };
+function ChangeRequestOverview({ request, revision }: { request: ChangeRequestView; revision: number }) {
+  const resolveImageSrc = React.useMemo(
+    () => changeRequestImageResolver(request.number, revision),
+    [request.number, revision],
+  );
+  return (
+    <RequestOverview
+      id={`change-request-${request.number}-overview-panel`}
+      labelledBy={`change-request-${request.number}-overview-tab`}
+      description={request.description}
+      descriptionFiles={<LinkedFiles source={{ kind: 'change-request', id: request.number }} messageId="description" text={request.description} />}
+      resolveImageSrc={resolveImageSrc}
+    />
+  );
+}
+
+/** "by Editor / StorySpark" in the header, opening the chat that made the request. */
+function ChangeRequestAuthor({ request, showChatName }: { request: ChangeRequestView; showChatName: boolean }) {
   // Read on every render: the drone summaries re-render the app, and with it this view.
   const author = chatPresence(request.chatId, request.droneId);
   const authorGoneLabel =
     author.state === 'drone-gone' ? 'drone deleted' : author.state === 'chat-gone' ? 'chat deleted' : '';
   // A deleted chat keeps its name in view, so it is clear which one is gone.
   const showAuthorChat = showChatName || author.state === 'chat-gone';
-  const createdByText = showAuthorChat ? `${request.chatName} / ${request.droneName}` : request.droneName;
+  return (
+    <span className="min-w-0 truncate">
+      by{' '}
+      {author.state === 'present' ? (
+        <button
+          type="button"
+          className="text-left text-[var(--fg-secondary)] hover:text-[var(--accent)] hover:underline"
+          title={`Open ${author.chatName}`}
+          onClick={() => requestOpenDroneChat(author.droneId, author.chatName, { keepWorkspace: true })}
+        >
+          {showAuthorChat ? author.chatName : request.droneName}
+        </button>
+      ) : (
+        <span className="text-[var(--fg-secondary)]">{showAuthorChat ? request.chatName : request.droneName}</span>
+      )}
+      {showAuthorChat ? <span className="text-[var(--muted-dim)]"> / {request.droneName}</span> : null}
+      {authorGoneLabel ? <span className="text-[var(--muted-dim)]"> ({authorGoneLabel})</span> : null}
+    </span>
+  );
+}
+
+function ChangeRequestDetails({
+  request,
+  agentRuns,
+  followBusy,
+  followDisabled,
+  onSetFollow,
+}: {
+  request: ChangeRequestView;
+  agentRuns: ChangeRequestAgentRuns;
+  followBusy: boolean;
+  followDisabled: boolean;
+  onSetFollow: (enabled: boolean) => void;
+}) {
+  const home = React.useContext(ComposerHomeContext);
+  const follow = request.followSource ?? { enabled: false, pausedReason: null };
   const sourceLabel = request.source
     ? `${request.source.branch} @ ${checkoutShortLabel(request.source.checkout, request.repoRoot, requestDroneNames(request))}`
     : 'None (revert)';
@@ -1094,40 +1157,11 @@ function ChangeRequestOverview({
         : Number.isFinite(destinationReadAt) && Date.now() - destinationReadAt > DESTINATION_READ_STALE_MS
           ? relativeChangeRequestTime(request.destinationAsOf)
           : '';
-  const resolveImageSrc = React.useMemo(
-    () => changeRequestImageResolver(request.number, revision),
-    [request.number, revision],
-  );
   return (
-    <RequestOverview
-      id={`change-request-${request.number}-overview-panel`}
-      labelledBy={`change-request-${request.number}-overview-tab`}
-      description={request.description}
-      descriptionFiles={<LinkedFiles source={{ kind: 'change-request', id: request.number }} messageId="description" text={request.description} />}
-      resolveImageSrc={resolveImageSrc}
+    <RequestDetails
+      id={`change-request-${request.number}-details-panel`}
+      labelledBy={`change-request-${request.number}-details-tab`}
       facts={[
-        {
-          label: 'Created by',
-          value: `${createdByText}${authorGoneLabel ? ` (${authorGoneLabel})` : ''}`,
-          content: (
-            <span className="min-w-0">
-              {author.state === 'present' ? (
-                <button
-                  type="button"
-                  className="text-left hover:text-[var(--accent)] hover:underline"
-                  title={`Open ${author.chatName}`}
-                  onClick={() => requestOpenDroneChat(author.droneId, author.chatName, { keepWorkspace: true })}
-                >
-                  {showAuthorChat ? author.chatName : request.droneName}
-                </button>
-              ) : (
-                <span>{showAuthorChat ? request.chatName : request.droneName}</span>
-              )}
-              {showAuthorChat ? <span className="text-[var(--muted-dim)]"> / {request.droneName}</span> : null}
-              {authorGoneLabel ? <span className="text-[var(--muted-dim)]"> ({authorGoneLabel})</span> : null}
-            </span>
-          ),
-        },
         {
           label: 'Branches',
           value: `${sourceLabel} → ${destinationLabel}${destinationReadLabel ? ` (destination read ${destinationReadLabel})` : ''}`,
@@ -1193,20 +1227,17 @@ function ChangeRequestOverview({
           content: <span>{relativeChangeRequestTime(request.updatedAt)}</span>,
         },
       ]}
-      // Keyed: its runs, errors and folds belong to one request.
-      aside={
-        <>
-          <ChangeRequestAgentsSection key={request.number} request={request} />
-          {home ? (
-            // The request's home, as the File Explorer shows it: screenshots and notes beside the change.
-            <section className="mt-4 border-t border-[var(--border-subtle)] pt-4" aria-label="Home files">
-              <h3 className="mb-2 text-caption font-[var(--weight-medium)] text-[var(--muted)]">Home</h3>
-              <HomeExplorer key={home.workspaceId} home={home} name={`#${request.number} home`} />
-            </section>
-          ) : null}
-        </>
-      }
-    />
+    >
+      {/* Keyed: its errors and folds belong to one request. */}
+      <ChangeRequestAgentsSection key={request.number} request={request} agentRuns={agentRuns} />
+      {home ? (
+        // The request's home, as the File Explorer shows it: screenshots and notes beside the change.
+        <section aria-label="Home files">
+          <h3 className="mb-2 text-caption font-[var(--weight-medium)] text-[var(--muted)]">Home</h3>
+          <HomeExplorer key={home.workspaceId} home={home} name={`#${request.number} home`} />
+        </section>
+      ) : null}
+    </RequestDetails>
   );
 }
 

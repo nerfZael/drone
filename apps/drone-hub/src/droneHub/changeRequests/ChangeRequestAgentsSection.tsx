@@ -24,54 +24,100 @@ const MAX_START_BUTTONS = 6;
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** Start the agents defined in Settings → Change requests on this request, and open the chats they started. */
-export function ChangeRequestAgentsSection({ request }: { request: ChangeRequestView }) {
-  // The agents last read show at once; they are read again as the section opens.
-  const [agents, setAgents] = React.useState<ChangeRequestAgentDefinition[] | null>(() => knownChangeRequestAgents());
-  const [runs, setRuns] = React.useState<ChangeRequestAgentRun[]>([]);
-  const [startingAgentId, setStartingAgentId] = React.useState<string | null>(null);
-  const [error, setError] = React.useState('');
-  // Kept apart from start errors: the next successful refresh clears it.
-  const [loadError, setLoadError] = React.useState('');
-  const [showEndedRuns, setShowEndedRuns] = React.useState(false);
-  const isOpen = request.status === 'open';
+export type ChangeRequestAgentRuns = ReturnType<typeof useChangeRequestAgentRuns>;
 
-  const reloadRuns = React.useCallback(async () => {
+/**
+ * A request's agent runs. Held above the tabs, so the Details tab's badge stays live while another tab is open.
+ * A slow answer or a finished start for the request just left must not land on the one now showing.
+ */
+export function useChangeRequestAgentRuns(requestNumber: number, requestStatus: ChangeRequestView['status']) {
+  const [runs, setRuns] = React.useState<ChangeRequestAgentRun[]>([]);
+  const [loadError, setLoadError] = React.useState('');
+  const shownRequest = React.useRef(requestNumber);
+  shownRequest.current = requestNumber;
+
+  const reload = React.useCallback(async () => {
     try {
-      setRuns(await listChangeRequestAgentRuns(request.number));
+      const next = await listChangeRequestAgentRuns(requestNumber);
+      if (shownRequest.current !== requestNumber) return;
+      setRuns(next);
       setLoadError('');
     } catch (cause) {
-      setLoadError(errorText(cause));
+      if (shownRequest.current === requestNumber) setLoadError(errorText(cause));
     }
-  }, [request.number]);
+  }, [requestNumber]);
+
+  const update = React.useCallback(
+    (forRequest: number, change: (current: ChangeRequestAgentRun[]) => ChangeRequestAgentRun[]) => {
+      if (shownRequest.current === forRequest) setRuns(change);
+    },
+    [],
+  );
 
   React.useEffect(() => {
-    let cancelled = false;
-    listChangeRequestAgents()
-      .then((next) => !cancelled && setAgents(next))
-      .catch((cause) => !cancelled && setLoadError(errorText(cause)));
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+    setRuns([]);
+    setLoadError('');
+  }, [requestNumber]);
   // Status changes (merged, closed) end the runs on the Hub.
   React.useEffect(() => {
-    void reloadRuns();
-  }, [reloadRuns, request.status]);
+    void reload();
+  }, [reload, requestStatus]);
 
   const anyStarting = runs.some((run) => run.status === 'starting');
   React.useEffect(() => {
     if (!anyStarting) return;
-    const timer = window.setInterval(() => void reloadRuns(), STARTING_POLL_MS);
+    const timer = window.setInterval(() => void reload(), STARTING_POLL_MS);
     return () => window.clearInterval(timer);
-  }, [anyStarting, reloadRuns]);
+  }, [anyStarting, reload]);
+
+  return { runs, loadError, reload, update };
+}
+
+/** Start the agents defined in Settings → Change requests on this request, and open the chats they started. */
+export function ChangeRequestAgentsSection({
+  request,
+  agentRuns,
+}: {
+  request: ChangeRequestView;
+  agentRuns: ChangeRequestAgentRuns;
+}) {
+  // The agents last read show at once; they are read again as the section opens.
+  const [agents, setAgents] = React.useState<ChangeRequestAgentDefinition[] | null>(() => knownChangeRequestAgents());
+  const { runs, loadError: runsLoadError, reload: reloadRuns, update: updateRuns } = agentRuns;
+  const [startingAgentId, setStartingAgentId] = React.useState<string | null>(null);
+  const [error, setError] = React.useState('');
+  // Kept apart from start errors: the next successful refresh clears it.
+  const [agentsLoadError, setAgentsLoadError] = React.useState('');
+  const loadError = agentsLoadError || runsLoadError;
+  const [showEndedRuns, setShowEndedRuns] = React.useState(false);
+  const isOpen = request.status === 'open';
+
+  React.useEffect(() => {
+    let cancelled = false;
+    listChangeRequestAgents()
+      .then((next) => {
+        if (cancelled) return;
+        setAgents(next);
+        setAgentsLoadError('');
+      })
+      .catch((cause) => !cancelled && setAgentsLoadError(errorText(cause)));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  // Coming back to the tab shows the runs as they are now.
+  React.useEffect(() => {
+    void reloadRuns();
+  }, [reloadRuns]);
+
+  const anyStarting = runs.some((run) => run.status === 'starting');
 
   const start = async (agent: ChangeRequestAgentDefinition) => {
     setStartingAgentId(agent.id);
     setError('');
     try {
       const run = await startChangeRequestAgent(request.number, agent.id);
-      setRuns((current) => [...current, run]);
+      updateRuns(request.number, (current) => [...current, run]);
     } catch (cause) {
       setError(errorText(cause));
     } finally {
@@ -116,7 +162,7 @@ export function ChangeRequestAgentsSection({ request }: { request: ChangeRequest
     setError('');
     try {
       await deleteChangeRequestAgentRun(request.number, run.id);
-      setRuns((current) => current.filter((candidate) => candidate.id !== run.id));
+      updateRuns(request.number, (current) => current.filter((candidate) => candidate.id !== run.id));
     } catch (cause) {
       setError(errorText(cause));
     }
@@ -182,11 +228,7 @@ export function ChangeRequestAgentsSection({ request }: { request: ChangeRequest
       />
     ) : null;
   return (
-    // Sits in the overview sidebar under the facts.
-    <section
-      className="mt-4 border-t border-[var(--border-subtle)] pt-4"
-      aria-labelledby={`change-request-${request.number}-agents`}
-    >
+    <section aria-labelledby={`change-request-${request.number}-agents`}>
       <div className="flex min-w-0 items-center gap-2">
         <h3 id={`change-request-${request.number}-agents`} className="mr-auto text-caption font-[var(--weight-medium)] text-[var(--muted)]">
           Agents
@@ -200,7 +242,7 @@ export function ChangeRequestAgentsSection({ request }: { request: ChangeRequest
         <p role="alert" className="mt-2 break-words text-10 text-[var(--red)]">{error || loadError}</p>
       ) : null}
       {groups.length > 0 || idleAgents.length > 0 || ended.length > 0 ? (
-        // However many agents ran, the list scrolls instead of growing the sidebar without end.
+        // However many agents ran, the list scrolls instead of pushing the rest of the tab away.
         <div className="-mx-2 mt-1.5 max-h-96 overflow-y-auto text-10">
           <ol>
             {groups.map((group) => {
