@@ -81,6 +81,24 @@ export type UsageTotals = TokenCounts & {
   unpriced: number;
 };
 
+export type AgentLimitWindow = {
+  /** The agent's own name for the window, such as `week`. */
+  id: string;
+  minutes: number | null;
+  usedPercent: number;
+  resetsAt: string | null;
+  /** Set when the window length alone wouldn't name it, such as one model's own weekly limit. */
+  label?: string;
+};
+
+export type AgentLimitSnapshot = {
+  agent: 'claude' | 'codex';
+  windows: AgentLimitWindow[];
+  observedAt: string;
+  plan?: string;
+  credits?: string;
+};
+
 export type UsageAnalytics = {
   trackingSince: string;
   totals: UsageTotals;

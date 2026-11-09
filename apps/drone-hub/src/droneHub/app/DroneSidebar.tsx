@@ -115,6 +115,7 @@ import type {
 } from './use-group-management';
 import type { DroneDeleteMode, SidebarDensityMode, SidebarGroupingMode } from './settings-types';
 import { isSidebarGroupCollapsed } from './is-sidebar-group-collapsed';
+import { AgentLimitBars } from '../usage/AgentLimitBars';
 import type { DeleteDroneChatOptions } from './sidebar-chat-delete-confirmation';
 import {
   sidebarChatLabelClass,
@@ -3629,6 +3630,8 @@ export function DroneSidebar({
             {liveDictation.error}
           </UiPanelStatusStrip>
         ) : null}
+
+        {sidebarCapabilities.repoFooter ? <AgentLimitBars /> : null}
 
         {liveDictation ||
         sidebarCapabilities.repoFooter ||
