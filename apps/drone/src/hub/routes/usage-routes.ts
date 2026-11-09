@@ -1,5 +1,6 @@
 import type { HubRouter } from '../hub-router';
 import { getUsageStore, type UsageFilter } from '../usage/UsageStore';
+import { getAgentLimitsService } from '../usage/AgentLimits';
 import { refreshUsagePrices } from '../usage/refreshUsagePrices';
 import { applyBundledPrices } from '../usage/bundledPrices';
 import { readChatMetadataFromStore } from '../transcript-store';
@@ -29,6 +30,13 @@ export function registerUsageRoutes(router: HubRouter): void {
     if (!['agent', 'provider', 'model', 'chat', 'repo', 'purpose'].includes(group)) fail(400, 'Invalid usage grouping');
     filter.groupBy = group as UsageFilter['groupBy'];
     json(200, { ok: true, ...getUsageStore().analytics(filter) });
+  });
+  // The first request waits for numbers; later ones answer at once and refresh behind it.
+  router.get('/api/usage/limits', async ({ json }) => {
+    const limits = getAgentLimitsService();
+    const refreshed = limits.refresh();
+    if (!limits.snapshot().length) await refreshed;
+    json(200, { ok: true, agents: limits.snapshot() });
   });
   // Cost and timing per chat, for the canvas's detailed cards; one request for every card.
   router.get('/api/usage/chats', ({ url, json }) => {

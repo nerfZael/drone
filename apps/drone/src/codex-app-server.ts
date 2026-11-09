@@ -77,6 +77,8 @@ export class CodexAppServerConnection {
       stdio: ['pipe', 'pipe', 'pipe'],
     });
     this.child = child;
+    // A write that races the process's death fails with EPIPE; the exit handler below reports it.
+    child.stdin.on('error', () => undefined);
     const lines = readline.createInterface({ input: child.stdout, crlfDelay: Infinity });
     lines.on('line', (line) => this.handleLine(line));
     child.stderr.on('data', (chunk) => {
