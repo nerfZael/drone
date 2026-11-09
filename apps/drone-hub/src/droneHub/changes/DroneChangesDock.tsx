@@ -38,7 +38,7 @@ import {
 import { FileTypeIcon } from '../files/FileTypeIcon';
 import { provisioningLabel, usePaneReadiness } from '../panes/usePaneReadiness';
 import { readPullRequestMergeMethod } from '../pullRequests/pull-request-preferences';
-import { RequestOverview } from '../requests/RequestOverview';
+import { RequestDetails, RequestOverview } from '../requests/RequestOverview';
 import type {
   RepoChangeEntry,
   RepoCommitDiffPayload,
@@ -174,6 +174,16 @@ function PullRequestOverview({ payload }: { payload: SuccessfulPullRequestChange
       id={`pull-request-${pullRequest.number}-overview-panel`}
       labelledBy={`pull-request-${pullRequest.number}-overview-tab`}
       description={String(pullRequest.body ?? '')}
+    />
+  );
+}
+
+function PullRequestDetails({ payload }: { payload: SuccessfulPullRequestChanges }) {
+  const pullRequest = payload.pullRequest;
+  return (
+    <RequestDetails
+      id={`pull-request-${pullRequest.number}-details-panel`}
+      labelledBy={`pull-request-${pullRequest.number}-details-tab`}
       facts={[
         {
           label: 'Branches',
@@ -656,7 +666,7 @@ const LiveDroneChangesDock = React.memo(function LiveDroneChangesDock({
   const [primaryView, setPrimaryView] = React.useState<ChangesPrimaryView>(() =>
     workspaceSnapshot?.primaryView ?? (readChangesStorage(CHANGES_PRIMARY_VIEW_STORAGE_KEY) === 'commits' ? 'commits' : 'changes'),
   );
-  const [pullRequestDetailTab, setPullRequestDetailTab] = React.useState<'overview' | 'files'>(
+  const [pullRequestDetailTab, setPullRequestDetailTab] = React.useState<'overview' | 'files' | 'details'>(
     () => fixedContextMode === 'pull-request' && !reviewOverride ? 'overview' : 'files',
   );
   const [branchChangesMode, setBranchChangesMode] = React.useState<BranchChangesMode>(() =>
@@ -3040,8 +3050,9 @@ const LiveDroneChangesDock = React.memo(function LiveDroneChangesDock({
   );
   const showsPullRequestDetailTabs =
     !reviewOverride && fixedContextMode === 'pull-request' && Boolean(pullRequestNumber);
+  // Overview and Details are about the request, so the diff's toolbar and explorer step aside for both.
   const showingPullRequestOverview =
-    showsPullRequestDetailTabs && pullRequestDetailTab === 'overview';
+    showsPullRequestDetailTabs && pullRequestDetailTab !== 'files';
   const reviewControls = reviewOverride ? (
     <>
       {activeLineChangeCounts && activeLineChangeCounts.changed > 0 ? (
@@ -3387,6 +3398,12 @@ const LiveDroneChangesDock = React.memo(function LiveDroneChangesDock({
               tabId: `pull-request-${activePullRequestNumber}-files-tab`,
               panelId: `pull-request-${activePullRequestNumber}-files-panel`,
             },
+            {
+              value: 'details',
+              label: 'Details',
+              tabId: `pull-request-${activePullRequestNumber}-details-tab`,
+              panelId: `pull-request-${activePullRequestNumber}-details-panel`,
+            },
           ]}
         />
       ) : null}
@@ -3428,7 +3445,11 @@ const LiveDroneChangesDock = React.memo(function LiveDroneChangesDock({
           }
         />
       ) : showingPullRequestOverview && activePullRequestChanges ? (
-        <PullRequestOverview payload={activePullRequestChanges} />
+        pullRequestDetailTab === 'details' ? (
+          <PullRequestDetails payload={activePullRequestChanges} />
+        ) : (
+          <PullRequestOverview payload={activePullRequestChanges} />
+        )
       ) : primaryView === 'commits' ? (
         commitListError ? (
           <UiPaneState
