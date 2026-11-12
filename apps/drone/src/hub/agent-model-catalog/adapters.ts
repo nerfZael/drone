@@ -14,10 +14,17 @@ const CODEX_CACHE_COMMAND = [
   'cat "${CODEX_HOME:-$HOME/.codex}/models_cache.json"',
 ].join('\n');
 
-const CLAUDE_EMBEDDED_MODELS_COMMAND = [
-  'set -euo pipefail',
-  'bin="$(command -v claude)"',
+// Claude Code fetches its model picker from Anthropic and keeps it in the config dir (newest file = the signed-in
+// account's); the CLI's embedded model table lags behind it, so it is only the fallback. Both are printed with the
+// CLI version, which decides the catalog models' min_claude_code_version.
+const CLAUDE_MODELS_COMMAND = [
+  'set -uo pipefail',
+  'bin="$(command -v claude)" || exit 1',
+  'printf \'@@claude-version %s\\n\' "$("$bin" --version 2>/dev/null | head -n 1)"',
+  'catalog="$(ls -t "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/cache/model-catalog/*-cc.json 2>/dev/null | head -n 1)"',
+  'if [ -n "$catalog" ]; then printf \'@@claude-catalog \'; tr -d \'\\n\' < "$catalog"; printf \'\\n\'; fi',
   `LC_ALL=C grep -aoE 'id:"claude-[^"]+",family:"(haiku|sonnet|opus|fable)",display_name:"[^"]+"' "$bin" | sort -u`,
+  'exit 0',
 ].join('\n');
 
 const ADAPTERS: Record<BuiltinAgentId, AgentModelCatalogAdapter> = {
@@ -41,10 +48,11 @@ const ADAPTERS: Record<BuiltinAgentId, AgentModelCatalogAdapter> = {
     binary: 'claude',
     // Claude Code has no model-list subcommand. Passing `models` is interpreted
     // as a prompt and starts a paid agent turn, so discovery must stay on the
-    // non-interactive metadata embedded in the installed CLI.
+    // non-interactive metadata the installed CLI keeps: its cached model
+    // catalog, else the model table embedded in the binary.
     explicitCommands: [],
     hostSupported: true,
-    modelCacheCommand: CLAUDE_EMBEDDED_MODELS_COMMAND,
+    modelCacheCommand: CLAUDE_MODELS_COMMAND,
   },
   opencode: {
     binary: 'opencode',

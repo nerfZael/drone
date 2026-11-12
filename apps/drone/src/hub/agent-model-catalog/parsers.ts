@@ -142,20 +142,65 @@ export function parseClaudeModelHelp(raw: string): AgentModelCatalogModel[] {
   return collector.models;
 }
 
+function parseVersion(text: string): number[] | null {
+  const match = String(text ?? '').match(/\d+(?:\.\d+)+/);
+  return match ? match[0].split('.').map((part) => Number(part)) : null;
+}
+
+function compareVersionParts(left: number[], right: number[]): number {
+  const length = Math.max(left.length, right.length);
+  for (let index = 0; index < length; index += 1) {
+    const difference = (left[index] ?? 0) - (right[index] ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+}
+
+/**
+ * The Claude models command's output (see adapters.ts): `@@claude-version` and `@@claude-catalog` lines followed by
+ * the CLI's embedded model table, once per CLI asked. Claude Code's picker comes from its cached model catalog, so
+ * the newest catalog wins — every model in it, main section first, that the CLI that cached it can run. With no
+ * catalog, the newest embedded model of each family.
+ */
+export function parseClaudeModels(raw: string): AgentModelCatalogModel[] {
+  let version: number[] | null = null;
+  let best: { fetchedAt: number; version: number[] | null; models: any[] } | null = null;
+  for (const line of stripAnsi(raw).split('\n')) {
+    if (line.startsWith('@@claude-version ')) {
+      version = parseVersion(line.slice('@@claude-version '.length));
+      continue;
+    }
+    if (!line.startsWith('@@claude-catalog ')) continue;
+    try {
+      const parsed = JSON.parse(line.slice('@@claude-catalog '.length));
+      const models = parsed?.catalog?.config?.models;
+      if (!Array.isArray(models) || models.length === 0) continue;
+      const fetchedAt = Number(parsed?.fetchedAt) || 0;
+      if (!best || fetchedAt > best.fetchedAt) best = { fetchedAt, version, models };
+    } catch {
+      // A half-written cache file: fall back to the embedded table.
+    }
+  }
+  if (!best) return parseClaudeEmbeddedModels(raw);
+
+  const collector = createCollector();
+  const runnable = best.models.filter((model) => {
+    const minimum = parseVersion(String(model?.min_claude_code_version ?? ''));
+    return !minimum || !best?.version || compareVersionParts(best.version, minimum) >= 0;
+  });
+  const main = runnable.filter((model) => String(model?.section ?? 'main') === 'main');
+  for (const model of [...main, ...runnable.filter((model) => !main.includes(model))]) {
+    const id = String(model?.id ?? '');
+    if (id.startsWith('claude-')) collector.add(id, model?.name);
+  }
+  return collector.models.length > 0 ? collector.models : parseClaudeEmbeddedModels(raw);
+}
+
 export function parseClaudeEmbeddedModels(raw: string): AgentModelCatalogModel[] {
   const latestByFamily = new Map<
     string,
     { id: string; label: string; version: number[] }
   >();
-  const compareVersions = (left: number[], right: number[]): number => {
-    const length = Math.max(left.length, right.length);
-    for (let index = 0; index < length; index += 1) {
-      const difference = (left[index] ?? 0) - (right[index] ?? 0);
-      if (difference !== 0) return difference;
-    }
-    return 0;
-  };
-
   for (const line of stripAnsi(raw).split('\n')) {
     const match = line.match(
       /id:"(claude-[^"]+)",family:"(haiku|sonnet|opus|fable)",display_name:"([^"]+)"/i,
@@ -167,7 +212,7 @@ export function parseClaudeEmbeddedModels(raw: string): AgentModelCatalogModel[]
       .split('.')
       .map((part) => Number(part));
     const previous = latestByFamily.get(family);
-    if (!previous || compareVersions(version, previous.version) > 0) {
+    if (!previous || compareVersionParts(version, previous.version) > 0) {
       latestByFamily.set(family, { id, label, version });
     }
   }
