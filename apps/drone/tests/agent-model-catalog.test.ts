@@ -6,6 +6,7 @@ import {
   parseAgentModelList,
   parseClaudeEmbeddedModels,
   parseClaudeModelHelp,
+  parseClaudeModels,
   parseCodexModelCache,
   parseCodexModelCacheFetchedAt,
 } from '../src/hub/agent-model-catalog/parsers';
@@ -168,6 +169,66 @@ describe('agent model catalog', () => {
       target: { runtime: 'container', containerName: 'probe' },
     });
     expect(result.models.map((model) => model.id)).toEqual(['claude-sonnet-5', 'claude-opus-5-5']);
+  });
+
+  test("Claude's cached model catalog wins over the embedded table: main section first, runnable versions only", () => {
+    const catalog = (fetchedAt: number, models: unknown[]) =>
+      `@@claude-catalog ${JSON.stringify({ version: 2, fetchedAt, catalog: { config: { id: 'cc', models } } })}`;
+    const current = catalog(2_000, [
+      { id: 'claude-opus-5-5', name: 'Opus 5.5', section: 'main', min_claude_code_version: '2.1.280' },
+      { id: 'claude-fable-5-1', name: 'Fable 5.1', section: 'overflow', min_claude_code_version: '2.1.251' },
+      { id: 'claude-fable-5-2', name: 'Fable 5.2', section: 'main', min_claude_code_version: '2.1.290' },
+      { id: 'claude-next', name: 'Next', section: 'main', min_claude_code_version: '2.1.400' },
+      { id: 'claude-haiku-5-5', name: 'Haiku 5.5', section: 'main' },
+    ]);
+    const embedded = 'id:"claude-fable-5-1",family:"fable",display_name:"Fable 5.1"';
+    const output = (version: string, ...lines: string[]) => [`@@claude-version ${version} (Claude Code)`, ...lines, embedded].join('\n');
+
+    expect(parseClaudeModels(output('2.1.319', current)).map((model) => [model.id, model.label])).toEqual([
+      ['claude-opus-5-5', 'Opus 5.5'],
+      ['claude-fable-5-2', 'Fable 5.2'],
+      ['claude-haiku-5-5', 'Haiku 5.5'],
+      ['claude-fable-5-1', 'Fable 5.1'],
+    ]);
+    // The newest catalog wins whichever CLI cached it, filtered by that CLI's version.
+    const older = catalog(1_000, [{ id: 'claude-opus-5', name: 'Opus 5', section: 'main' }]);
+    expect(parseClaudeModels([output('2.1.285', current), output('2.1.400', older)].join('\n')).map((model) => model.id))
+      .toEqual(['claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-1']);
+    // No catalog, or a half-written one: the embedded table.
+    expect(parseClaudeModels(output('2.1.319', '@@claude-catalog {"version":2,"fetch')).map((model) => model.id))
+      .toEqual(['claude-fable-5-1']);
+  });
+
+  test("Claude uses the host's cached model catalog when the catalog probe has none", async () => {
+    const host = [
+      '@@claude-version 2.1.319 (Claude Code)',
+      `@@claude-catalog ${JSON.stringify({ fetchedAt: 1, catalog: { config: { models: [
+        { id: 'claude-fable-5-2', name: 'Fable 5.2', section: 'main' },
+        { id: 'claude-fable-5-1', name: 'Fable 5.1', section: 'overflow' },
+      ] } } })}`,
+      'id:"claude-fable-5-1",family:"fable",display_name:"Fable 5.1"',
+    ].join('\n');
+    const runtime: AgentModelCatalogRuntime = {
+      async runContainer(_containerName, command) {
+        if (command.startsWith('command -v')) return { code: 0 };
+        if (command === 'claude --help') return { code: 0, stdout: '' };
+        if (command === 'claude --version') return { code: 0, stdout: '2.1.300' };
+        if (command.includes('grep -aoE')) {
+          return { code: 0, stdout: '@@claude-version 2.1.300 (Claude Code)\nid:"claude-fable-5-1",family:"fable",display_name:"Fable 5.1"' };
+        }
+        throw new Error(`Unexpected command: ${command}`);
+      },
+      async runHost(command) {
+        return command.includes('grep -aoE') ? { code: 0, stdout: host } : { code: 1 };
+      },
+      hostModelListCommand: () => null,
+      timeoutMs: () => 1_000,
+    };
+    const result = await new AgentModelCatalogService(runtime).get({
+      agentId: 'claude',
+      target: { runtime: 'container', containerName: 'probe' },
+    });
+    expect(result.models.map((model) => model.id)).toEqual(['claude-fable-5-2', 'claude-fable-5-1']);
   });
 
   test('uses an updated Codex cache even while the Drone Hub catalog is still fresh', async () => {

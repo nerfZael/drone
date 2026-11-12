@@ -3,7 +3,7 @@ import { CLAUDE_EFFORT_LEVELS, normalizeExternalModelCatalogModels } from '@dron
 import { agentModelCatalogAdapter, modelListCommands } from './adapters';
 import {
   parseAgentModelList,
-  parseClaudeEmbeddedModels,
+  parseClaudeModels,
   parseClaudeModelHelp,
   parseCodexModelCache,
   parseCodexModelCacheFetchedAt,
@@ -351,7 +351,7 @@ export class AgentModelCatalogService {
         if (result.code === 0) {
           const models =
             request.agentId === 'claude'
-              ? parseClaudeEmbeddedModels(String(result.stdout ?? ''))
+              ? parseClaudeModels(String(result.stdout ?? ''))
               : parseCodexModelCache(String(result.stdout ?? ''));
           if (models.length > 0) return { models, installationFingerprint };
         }
@@ -415,10 +415,11 @@ export class AgentModelCatalogService {
         timeoutMs,
       );
       if (request.agentId === 'claude') {
-        // One list serves host and container drones alike, and the catalog probe's Claude CLI can be older than the
-        // host's: take the newest model of each family either one knows. Claude Code passes the id to the API.
+        // One list serves host and container drones alike, and the catalog probe's Claude CLI can be older (and
+        // never signed in, so without a model catalog): take the newest catalog either one cached, else the newest
+        // embedded model of each family either one knows. Claude Code passes the id to the API.
         const host = await this.runtime.runHost(adapter.modelCacheCommand, timeoutMs).catch(() => null);
-        const models = parseClaudeEmbeddedModels(
+        const models = parseClaudeModels(
           [result.code === 0 ? result.stdout : '', host?.code === 0 ? host.stdout : ''].map((out) => String(out ?? '')).join('\n'),
         );
         if (models.length > 0) return { models, installationFingerprint };
