@@ -467,6 +467,7 @@ export class ChangeRequestLandingService {
     const candidate = await prepareChangeRequestCandidate(this.deps.runHostCommand, {
       gitRoot: store.path,
       baseSha,
+      revisionBaseSha: revision.baseSha,
       snapshotRef: revision.snapshotRef,
       timeoutMs: TIMEOUT_MS,
     });

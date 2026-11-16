@@ -249,7 +249,7 @@ type Revision = {
   doesn't change `source`, so a later refresh recaptures the original checkout and drops the review
   fixes unless they were also pushed there. The UI warns about this before refreshing.
 - **Assessment** ~~(computed when read, never stored)~~: fetch the destination's tracking ref if the
-  location is reachable (cheaply, §3.3), then run `merge-tree --write-tree --messages` against the
+  location is reachable (cheaply, §3.3), then build the candidate (§4.2) against the
   snapshot. The result shows stale, conflicted with paths, "destination as of <time>", and the
   allowed landing methods. ✏️ Results are cached in memory, keyed by `(snapshotSha,
   destination tip)`. The list view reads only this cache plus the tracking refs and never contacts a
@@ -313,8 +313,12 @@ open and the timeline shows it.
 
 ### 4.2 Candidate
 
-`merge-tree --write-tree` of the snapshot against the destination tip that is current for this
-operation gives the candidate tree. Exit 1 is a conflict (report the paths); any other non-zero exit
+`merge-tree --write-tree --merge-base=<revision base>` of the snapshot against the destination tip
+that is current for this operation gives the candidate tree. ✏️ The merge base is always the
+revision's own `baseSha` (the snapshot's parent), never one Git picks, so the candidate is exactly
+the reviewed diff. Git's own pick goes wrong when the destination dropped commits the revision was
+built on (a reset): it falls back to an older ancestor and lands those commits too, unreviewed. This
+needs Git 2.40 or newer on the Hub host. Exit 1 is a conflict (report the paths); any other non-zero exit
 is an error. Squash commit `M = commit-tree <tree> -p <tip>` with the message: the user's message,
 otherwise the CR title plus `CR #N`.
 
@@ -898,7 +902,7 @@ The plan and its decisions are in `todos/stacked-change-requests.md` (in the mai
 - **A child lands into the parent's source branch** (Merge or Commit through the Hub). The parent gets a revision with origin `{ kind: 'stacked_landing', request }`, built straight from the landing commit already in the review store. It doesn't recapture the checkout, so a dirty or switched checkout doesn't block it. Landings on origin don't refresh a parent whose source is a checkout; `sourceAhead` shows once that checkout pulls.
 - **A parent completes.** Each open child is retargeted to the parent's destination in one transaction, with a revision of origin `{ kind: 'restacked', onto }`.
   - **Base:** `merge-base(child source head, parent's landed source head)`, so the diff and commit list show only the child's own work.
-  - **Landing:** the candidate still uses Git's own merge base. That merges cleanly because the parent's changes are identical on both sides. Real conflicts show as `conflicted` like any other request.
+  - **Landing:** ✏️ like every candidate (§4.2), it merges from the revision's base, here that fork point, so it applies only the child's own work onto the parent's squash commit. Real conflicts show as `conflicted` like any other request.
   - **If the move fails,** the child keeps its target and gets `lastError`.
 - **`change_request.stack_updated`.** It is queued with each revision the stack causes, with payload `stack: { reason, otherRequest, revision }` and its own outbox key. Creators are auto-subscribed to it.
 - **Locks.** The follow-up updates run after the landing's lock is released, so a parent and a child landing at the same time can't deadlock.
