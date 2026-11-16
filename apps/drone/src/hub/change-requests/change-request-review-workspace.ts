@@ -107,6 +107,7 @@ export class ChangeRequestReviewWorkspaceService {
     const candidate = await prepareChangeRequestCandidate(this.deps.runHostCommand, {
       gitRoot: store.path,
       baseSha: destinationSha,
+      revisionBaseSha: revision.baseSha,
       snapshotRef: revision.snapshotRef,
       timeoutMs: REVIEW_TIMEOUT_MS,
     });

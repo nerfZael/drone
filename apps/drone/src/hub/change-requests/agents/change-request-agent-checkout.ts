@@ -74,6 +74,7 @@ export class ChangeRequestAgentCheckouts {
     const candidate = await prepareChangeRequestCandidate(this.deps.runHostCommand, {
       gitRoot: store.path,
       baseSha: destinationSha,
+      revisionBaseSha: revision.baseSha,
       snapshotRef: revision.snapshotRef,
       timeoutMs: AGENT_GIT_TIMEOUT_MS,
     });

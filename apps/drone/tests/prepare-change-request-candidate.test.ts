@@ -28,6 +28,7 @@ describe('prepareChangeRequestCandidate', () => {
       const candidate = await prepareChangeRequestCandidate(run, {
         gitRoot: tempRoot,
         baseSha,
+        revisionBaseSha: baseSha,
         snapshotRef: snapshotSha,
       });
 
@@ -45,6 +46,7 @@ describe('prepareChangeRequestCandidate', () => {
         prepareChangeRequestCandidate(run, {
           gitRoot: tempRoot,
           baseSha: destinationSha,
+          revisionBaseSha: baseSha,
           snapshotRef: snapshotSha,
         }),
       ).resolves.toMatchObject({ status: 'ready', baseSha: destinationSha, changed: false });
@@ -81,6 +83,7 @@ describe('prepareChangeRequestCandidate', () => {
         prepareChangeRequestCandidate(run, {
           gitRoot: tempRoot,
           baseSha: destinationSha,
+          revisionBaseSha: baseSha,
           snapshotRef: snapshotSha,
         }),
       ).resolves.toEqual({
@@ -92,9 +95,56 @@ describe('prepareChangeRequestCandidate', () => {
         prepareChangeRequestCandidate(run, {
           gitRoot: tempRoot,
           baseSha,
+          revisionBaseSha: baseSha,
           snapshotRef: 'refs/does-not-exist',
         }),
       ).rejects.toMatchObject({ code: 'git_failed' });
+    } finally {
+      await fs.rm(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  test('applies only the reviewed diff after the destination dropped the revision base', async () => {
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'drone-cr-reset-test-'));
+    try {
+      await run('git', ['init', '-b', 'main', tempRoot]);
+      await git(tempRoot, ['config', 'user.name', 'Test User']);
+      await git(tempRoot, ['config', 'user.email', 'test@example.test']);
+      await fs.writeFile(path.join(tempRoot, 'app.txt'), 'app\n');
+      await git(tempRoot, ['add', 'app.txt']);
+      await git(tempRoot, ['commit', '-m', 'base']);
+      const beforeOtherSha = await git(tempRoot, ['rev-parse', 'HEAD']);
+
+      // Another request lands on main, and this request is built on top of it.
+      await fs.writeFile(path.join(tempRoot, 'other.txt'), 'other request\n');
+      await git(tempRoot, ['add', 'other.txt']);
+      await git(tempRoot, ['commit', '-m', 'other request']);
+      const revisionBaseSha = await git(tempRoot, ['rev-parse', 'HEAD']);
+      await fs.writeFile(path.join(tempRoot, 'app.txt'), 'app, reviewed change\n');
+      await git(tempRoot, ['commit', '-am', 'reviewed change']);
+      const snapshotSha = await git(tempRoot, ['rev-parse', 'HEAD']);
+
+      // main is reset to before the other request and moves on.
+      await git(tempRoot, ['reset', '--hard', beforeOtherSha]);
+      await fs.writeFile(path.join(tempRoot, 'later.txt'), 'later\n');
+      await git(tempRoot, ['add', 'later.txt']);
+      await git(tempRoot, ['commit', '-m', 'later']);
+      const destinationSha = await git(tempRoot, ['rev-parse', 'HEAD']);
+
+      const candidate = await prepareChangeRequestCandidate(run, {
+        gitRoot: tempRoot,
+        baseSha: destinationSha,
+        revisionBaseSha,
+        snapshotRef: snapshotSha,
+      });
+      if (candidate.status !== 'ready') throw new Error('expected a ready candidate');
+      const changed = (
+        await git(tempRoot, ['diff', '--name-only', destinationSha, candidate.candidateTreeSha])
+      ).split('\n');
+      expect(changed).toEqual(['app.txt']);
+      expect(await git(tempRoot, ['show', `${candidate.candidateTreeSha}:app.txt`])).toBe(
+        'app, reviewed change',
+      );
     } finally {
       await fs.rm(tempRoot, { recursive: true, force: true });
     }

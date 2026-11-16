@@ -1542,6 +1542,7 @@ export class ChangeRequestService {
       const candidate = await prepareChangeRequestCandidate(this.deps.runHostCommand, {
         gitRoot: store.path,
         baseSha: tipSha,
+        revisionBaseSha: revision.baseSha,
         snapshotRef: revision.snapshotRef,
         timeoutMs: 30_000,
       });

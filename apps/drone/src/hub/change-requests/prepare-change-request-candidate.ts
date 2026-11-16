@@ -18,12 +18,20 @@ export type PreparedChangeRequestCandidate =
  * Computes the squash candidate as Git trees without touching an index or worktree.
  * Callers choose the base SHA so review/merge can use the destination authority
  * while checkout apply can use the checkout's exact observed HEAD.
+ *
+ * The merge always starts from the revision's own base, so the candidate is
+ * exactly the reviewed diff (revision base → snapshot) applied to `baseSha`.
+ * Letting Git pick the merge base instead brings in more than was reviewed
+ * when the destination dropped commits the revision was built on (a reset):
+ * Git falls back to an older ancestor and replays everything since it.
  */
 export async function prepareChangeRequestCandidate(
   runHostCommand: RunHostCommand,
   input: {
     gitRoot: string;
     baseSha: string;
+    /** The revision's `baseSha`: the commit its snapshot was diffed against. */
+    revisionBaseSha: string;
     snapshotRef: string;
     timeoutMs?: number;
   },
@@ -39,6 +47,7 @@ export async function prepareChangeRequestCandidate(
       '--name-only',
       '-z',
       '--messages',
+      `--merge-base=${input.revisionBaseSha}`,
       input.baseSha,
       input.snapshotRef,
     ],
@@ -55,6 +64,13 @@ export async function prepareChangeRequestCandidate(
     };
   }
   if (merged.code !== 0) {
+    if (/unknown option.*merge-base/i.test(output)) {
+      throw new ChangeRequestError(
+        'Change requests need Git 2.40 or newer on the Hub host (for `git merge-tree --merge-base`).',
+        409,
+        'git_failed',
+      );
+    }
     throw new ChangeRequestError(
       output || 'Unable to prepare the change-request candidate.',
       409,
