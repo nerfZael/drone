@@ -17,7 +17,8 @@
     "check:blip-portability": "node scripts/check-blip-portability.mjs",
     "test": "bun test tests",
     "test:audio-routing": "python3 scripts/test-audio-routing.py",
-    "test:live-playback": "python3 scripts/test-live-playback.py"
+    "test:live-playback": "python3 scripts/test-live-playback.py",
+    "test:omi-protocol": "python3 scripts/test-omi-protocol.py"
   },
   "dependencies": {
     "@blip/core": "workspace:*",

@@ -40,7 +40,7 @@ class LiveVoiceService : Service() {
     }
     if (intent?.action == TOGGLE) {
       if (intent.getStringExtra("sessionId") == sessionId) {
-        LiveVoiceSession.mediaControls?.let { it.command(if (it.isNormalRecording()) "toggle" else if (it.isPlaying()) "pause" else "play") }
+        LiveVoiceSession.mediaControls?.toggle()
       }
       return START_NOT_STICKY
     }

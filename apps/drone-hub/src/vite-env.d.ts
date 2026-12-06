@@ -40,6 +40,8 @@ interface Window {
   readonly droneHubDesktop?: {
     recoverRenderer?(): void;
     desktopRecording?(action: 'status' | 'start' | 'stop', options?: { title: string; keepAudio: boolean; liveTranscription: boolean }): Promise<import('@drone/hub-model').DesktopRecordingStatus>;
+    omiMicrophone?(action: import('./droneHub/app/omi-microphone').OmiMicrophoneAction): Promise<import('./droneHub/app/omi-microphone').OmiMicrophoneStatus>;
+    onOmiMicrophoneStatus?(callback: (status: import('./droneHub/app/omi-microphone').OmiMicrophoneStatus) => void): () => void;
     captureCompanion?(mode: 'region' | 'screen'): Promise<import('@drone/assistant-chat').CompanionImageAttachment | null>;
     setChatWindowAlwaysOnTop?(name: string, enabled: boolean): Promise<boolean>;
     clearNotifications?(): Promise<void>;

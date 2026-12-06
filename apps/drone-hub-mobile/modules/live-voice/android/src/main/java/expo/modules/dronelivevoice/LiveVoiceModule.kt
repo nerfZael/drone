@@ -103,7 +103,7 @@ class LiveVoiceModule : Module() {
       check(LiveVoiceSession.mediaControls == null) { "Live headset controls are already active" }
       LiveVoiceSession.mediaControls = LiveMediaControls(context, id, { action ->
         sendEvent("mediaControl", mapOf("id" to id, "action" to action))
-      }, onTick = { sendEvent("controlTick", mapOf("id" to id)) })
+      }, onTick = { sendEvent("controlTick", mapOf("id" to id)) }, onVoice = OmiMicrophone::signalVoice)
       LiveVoiceSession.refreshNotification?.invoke()
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("armStandbyControls") { id: String ->
@@ -113,7 +113,7 @@ class LiveVoiceModule : Module() {
       // Register paused without claiming audio focus, opening SCO, or starting capture.
       LiveVoiceSession.mediaControls = LiveMediaControls(context, id, { action ->
         sendEvent("mediaControl", mapOf("id" to id, "action" to action))
-      }, initialState = "normal-idle", onTick = { sendEvent("controlTick", mapOf("id" to id)) })
+      }, initialState = "normal-idle", onTick = { sendEvent("controlTick", mapOf("id" to id)) }, onVoice = OmiMicrophone::signalVoice)
       LiveVoiceSession.refreshNotification?.invoke()
     }.runOnQueue(Queues.MAIN)
     AsyncFunction("updateControls") { id: String, state: String ->
@@ -137,6 +137,7 @@ class LiveVoiceModule : Module() {
       check(LiveVoiceSession.id != null) { "Start the Live foreground service first" }
       check(pcm == null) { "Live audio is already running" }
       val context = appContext.reactContext ?: error("React context is unavailable")
+      OmiMicrophone.restore(context)
       val manager = context.getSystemService(AudioManager::class.java)
       val awaitHeadset = manager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
         it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
@@ -149,7 +150,11 @@ class LiveVoiceModule : Module() {
         { LiveVoiceSession.mediaControls?.pauseForHeadsetDisconnect() }, awaitHeadset,
         { LiveVoiceSession.mediaControls?.hasVoiceModeSettled() == true },
         onPlayback = { sampleId, stage, queueMs, durationMs -> sendEvent("pcmPlayback",
-          mapOf("id" to id, "sampleId" to sampleId, "stage" to stage, "queueMs" to queueMs, "durationMs" to durationMs)) })
+          mapOf("id" to id, "sampleId" to sampleId, "stage" to stage, "queueMs" to queueMs, "durationMs" to durationMs)) },
+        // The Omi replaces the phone microphone while it is chosen and connected.
+        wearable = if (!OmiMicrophone.isVoiceInput()) null else { deliver ->
+          OmiMicrophone.addConsumer { deliver(OmiResampler.resample(it, OmiProtocol.RATE, 24000)) }
+        })
       pcm = audio
       pcmId = id
       LiveVoiceSession.stopAudio = {

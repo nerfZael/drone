@@ -6,7 +6,8 @@
   "android": {
     "modules": [
       "expo.modules.dronelivevoice.LiveVoiceModule",
-      "expo.modules.dronelivevoice.CompanionAssistantModule"
+      "expo.modules.dronelivevoice.CompanionAssistantModule",
+      "expo.modules.dronelivevoice.OmiModule"
     ]
   },
   "apple": {

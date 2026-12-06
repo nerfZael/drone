@@ -1,4 +1,5 @@
 import { NotificationsSettingsTab } from './NotificationsSettingsTab';
+import { MicrophoneSettingsTab } from './MicrophoneSettingsTab';
 import { ChannelsSettingsTab } from './ChannelsSettingsTab';
 import { TopicsSettingsTab } from './TopicsSettingsTab';
 import { RecordingsSettingsTab } from './RecordingsSettingsTab';
@@ -281,6 +282,7 @@ export function SettingsView({
       );
     }
     if (activeTab === 'notifications') return <NotificationsSettingsTab />;
+    if (activeTab === 'microphone') return <MicrophoneSettingsTab />;
     if (activeTab === 'companion') return <CompanionSettingsTab settings={companion} speech={speech} />;
     if (activeTab === 'next-actions') return <NextActionsSettingsTab settings={nextActions} />;
     if (activeTab === 'asks') return <ChatAsksSettingsTab settings={chatAsks} />;

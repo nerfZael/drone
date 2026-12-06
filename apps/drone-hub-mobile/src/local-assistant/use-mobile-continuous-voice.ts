@@ -18,6 +18,7 @@ import { readGroqApiKey } from './local-assistant-settings';
 import { transcribeMobileVoiceWave } from './mobile-groq-transcription';
 import { fileMobileSpeechWave } from './mobile-speech-clips';
 import { MobileAudioStreamStartGate } from './mobile-audio-stream-start-gate';
+import { isMobileOmiVoiceInput, mobileOmi, MobileOmiPcmStream, OMI_SAMPLE_RATE } from './mobile-omi';
 import type {
   MobileMicrophoneCoordinator,
   MobileMicrophoneLease,
@@ -125,8 +126,13 @@ export function useMobileContinuousVoice({
     if (microphoneLeaseRef.current === lease) microphoneLeaseRef.current = null;
   }, []);
 
+  // The Omi wearable is heard instead of the phone microphone while it is chosen and connected.
+  // The phone stream keeps running: it owns the background recording service, and takes over
+  // if the Omi goes out of reach.
+  const omiStreamRef = React.useRef<MobileOmiPcmStream | null>(null);
   const handleBuffer = React.useCallback(
     (buffer: AudioStreamBuffer) => {
+      if (omiStreamRef.current?.streaming && isMobileOmiVoiceInput()) return;
       session.push(
         normalizePcm16Audio({
           pcm: new Int16Array(buffer.data.slice(0)),
@@ -151,6 +157,8 @@ export function useMobileContinuousVoice({
   });
 
   const stopNativeStreamNow = React.useCallback(() => {
+    omiStreamRef.current?.stop();
+    omiStreamRef.current = null;
     try {
       stream.stop();
     } catch {
@@ -160,14 +168,25 @@ export function useMobileContinuousVoice({
 
   const startNativeStream = React.useCallback(async () => {
     if (nativeStartPromiseRef.current) return nativeStartPromiseRef.current;
-    const work = stream.start();
+    const omi = mobileOmi();
+    const work = stream.start().then(async () => {
+      if (!omi || !isMobileOmiVoiceInput(omi)) return;
+      omiStreamRef.current?.stop();
+      const wearable = new MobileOmiPcmStream(omi, (pcm) => {
+        if (isMobileOmiVoiceInput(omi)) {
+          session.push(normalizePcm16Audio({ pcm, sampleRate: OMI_SAMPLE_RATE, channels: 1 }));
+        }
+      });
+      omiStreamRef.current = wearable;
+      await wearable.start().catch(() => undefined);
+    });
     nativeStartPromiseRef.current = work;
     try {
       await work;
     } finally {
       if (nativeStartPromiseRef.current === work) nativeStartPromiseRef.current = null;
     }
-  }, [stream]);
+  }, [session, stream]);
 
   const activateStream = React.useCallback(
     async (generation: number): Promise<boolean> => {

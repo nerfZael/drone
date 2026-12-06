@@ -20,7 +20,11 @@ import android.view.KeyEvent
 import expo.modules.kotlin.Promise
 
 /** Owned by the foreground service, including while the GPT-Live session is closed. */
-internal class LiveMediaControls(private val context: Context, val id: String, private val emit: (String) -> Unit, initialState: String = "connecting", private val onTick: (() -> Unit)? = null) {
+internal class LiveMediaControls(private val context: Context, val id: String, private val emit: (String) -> Unit, initialState: String = "connecting", private val onTick: (() -> Unit)? = null,
+  /** Companion voice turned on (it is listening) or off; a reconnect in between is neither. */
+  private val onVoice: (Boolean) -> Unit = {}) {
+  private enum class Voice { OFF, STARTING, ON }
+  private var voice = Voice.OFF
   private val handler = Handler(Looper.getMainLooper())
   // Handler deadlines do not depend on display frames (unlike RN's Choreographer timers).
   private val tick = object : Runnable {
@@ -175,6 +179,17 @@ internal class LiveMediaControls(private val context: Context, val id: String, p
     emit(action)
   }
 
+  /** One press starts or stops Companion voice, in Live and Normal mode alike. */
+  fun toggle() = command(if (normalRecording) "toggle" else if (playing) "pause" else "play")
+
+  private fun observeVoice(state: String) {
+    when (state) {
+      "recording", "normal-recording" -> if (voice != Voice.ON) { voice = Voice.ON; onVoice(true) }
+      "connecting" -> if (voice == Voice.OFF) voice = Voice.STARTING
+      else -> if (voice != Voice.OFF) { voice = Voice.OFF; onVoice(false) }
+    }
+  }
+
   fun update(state: String) {
     if (closed || state == "recording" && !playing) return
     val normal = state.startsWith("normal-")
@@ -187,6 +202,7 @@ internal class LiveMediaControls(private val context: Context, val id: String, p
       releaseFocus()
       publishPlaybackState()
       LiveVoiceSession.refreshNotification?.invoke()
+      observeVoice(state)
       return
     }
     playing = state != "paused"
@@ -218,6 +234,7 @@ internal class LiveMediaControls(private val context: Context, val id: String, p
     } else if (!playing) releaseFocus()
     publishPlaybackState()
     LiveVoiceSession.refreshNotification?.invoke()
+    observeVoice(state)
   }
 
   private fun publishPlaybackState() {
@@ -286,6 +303,7 @@ internal class LiveMediaControls(private val context: Context, val id: String, p
   fun close() {
     if (closed) return
     closed = true
+    observeVoice("closed")
     recordingPress = null
     handler.removeCallbacks(tick)
     if (receiverRegistered) { context.unregisterReceiver(routeReceiver); receiverRegistered = false }

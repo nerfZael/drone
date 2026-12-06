@@ -99,7 +99,7 @@ describe('Drone Hub Electron background launch', () => {
     expect(mainSource).toContain('event.preventDefault()');
     expect(mainSource).toContain("process.on('unhandledRejection'");
     expect(mainSource).toContain('isQuitting && isExpectedDesktopShutdownError(reason)');
-    expect(mainSource).toContain('desktopCleanupPromise = desktopRecordings.close().finally(() => staticUiServer?.close())');
+    expect(mainSource).toContain('desktopCleanupPromise = desktopRecordings.close().finally(() => omiMicrophone.close())\n      .finally(() => staticUiServer?.close())');
     expect(mainSource).toContain('desktopCleanupComplete = true;\n        app.quit();');
   });
 

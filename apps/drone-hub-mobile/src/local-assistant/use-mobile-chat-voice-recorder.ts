@@ -6,13 +6,11 @@ import {
   requestNotificationPermissionsAsync,
   requestRecordingPermissionsAsync,
   setAudioModeAsync,
-  useAudioRecorder,
-  useAudioRecorderState,
-  type AudioRecorder,
   type RecordingStatus,
 } from 'expo-audio';
 import { File } from 'expo-file-system';
 import { readGroqApiKey } from './local-assistant-settings';
+import { useMobileVoiceRecorder, type MobileVoiceRecorder } from './use-mobile-voice-recorder';
 import {
   ensureMobileBackgroundRecordingPermission,
   ensureMobileRecordingPermission,
@@ -106,7 +104,7 @@ export function useMobileChatVoiceRecorder({
   const startPromiseRef = React.useRef<Promise<void> | null>(null);
   const stopPromiseRef = React.useRef<Promise<string> | null>(null);
   const transcribeAbortRef = React.useRef<AbortController | null>(null);
-  const recorderRef = React.useRef<AudioRecorder | null>(null);
+  const recorderRef = React.useRef<MobileVoiceRecorder | null>(null);
   const recordingUriRef = React.useRef<string | null>(null);
   const microphoneLeaseRef = React.useRef<MobileMicrophoneLease | null>(null);
 
@@ -201,12 +199,12 @@ export function useMobileChatVoiceRecorder({
     },
     [onError, releaseMicrophone, setStatusValue],
   );
-  const recorder = useAudioRecorder(MOBILE_VOICE_RECORDING_OPTIONS, handleNativeStatus);
-  const recorderState = useAudioRecorderState(recorder, 250);
+  // The Omi wearable stands in for the phone microphone while it is chosen and connected.
+  const { recorder, durationMillis } = useMobileVoiceRecorder(MOBILE_VOICE_RECORDING_OPTIONS, handleNativeStatus);
   // The duration updates every 250 ms while recording. Actions read it through a ref so
   // they keep one identity per recording; effects keyed on them must not re-run mid-take.
   const durationMillisRef = React.useRef(0);
-  durationMillisRef.current = Math.max(0, Number(recorderState.durationMillis) || 0);
+  durationMillisRef.current = durationMillis;
 
   React.useLayoutEffect(() => {
     recorderRef.current = recorder;
@@ -536,7 +534,7 @@ export function useMobileChatVoiceRecorder({
   return {
     session,
     durationMillis:
-      session.status === 'starting' || session.status === 'idle' ? 0 : recorderState.durationMillis,
+      session.status === 'starting' || session.status === 'idle' ? 0 : durationMillis,
     startRecording,
     toggleRecordingPause,
     discardRecording,

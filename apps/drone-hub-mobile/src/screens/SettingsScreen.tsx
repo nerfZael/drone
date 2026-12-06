@@ -17,6 +17,7 @@ import { colors } from '../theme';
 import { LocalAssistantSettingsCard } from '../local-assistant/LocalAssistantSettingsCard';
 import { MobileCompanionLiveSettingsCard } from '../local-assistant/MobileCompanionLiveSettingsCard';
 import { MobileVoiceInputSettingsCard } from '../local-assistant/MobileVoiceInputSettingsCard';
+import { MobileOmiSettingsCard } from '../local-assistant/MobileOmiSettingsCard';
 import { MobileReadingSettingsCard } from './MobileReadingSettingsCard';
 import { MobileFilesSettingsCard } from './MobileFilesSettingsCard';
 
@@ -106,6 +107,7 @@ export function SettingsScreen({
           <>
             <LocalAssistantSettingsCard />
             <MobileVoiceInputSettingsCard />
+            <MobileOmiSettingsCard />
             <MobileCompanionLiveSettingsCard />
           </>
         ) : (

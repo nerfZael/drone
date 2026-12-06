@@ -72,6 +72,20 @@ contextBridge.exposeInMainWorld('droneHubDesktop', {
       throw error;
     }
   },
+  async omiMicrophone(action) {
+    try { return await ipcRenderer.invoke('drone-hub:omi-microphone', action); }
+    catch (error) {
+      if (String(error?.message || error).includes("No handler registered for 'drone-hub:omi-microphone'")) {
+        throw new Error('The Omi microphone needs the updated desktop app. Fully quit and reopen Drone Hub; reloading the UI is not enough.');
+      }
+      throw error;
+    }
+  },
+  onOmiMicrophoneStatus(callback) {
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on('drone-hub:omi-microphone-status', listener);
+    return () => ipcRenderer.removeListener('drone-hub:omi-microphone-status', listener);
+  },
   async captureCompanion(mode) {
     try {
       return await ipcRenderer.invoke('drone-hub:companion-capture', mode);

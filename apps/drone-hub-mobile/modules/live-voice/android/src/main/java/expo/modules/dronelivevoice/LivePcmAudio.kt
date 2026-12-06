@@ -27,7 +27,9 @@ internal class LivePcmAudio(private val onAudio: (String) -> Unit, private val o
   awaitHeadset: Boolean = false,
   private val isVoiceRouteReady: () -> Boolean = { true },
   private val bluetoothWarmupMs: Long = 750,
-  private val onPlayback: (Int, String, Double, Double) -> Unit = { _, _, _, _ -> }) {
+  private val onPlayback: (Int, String, Double, Double) -> Unit = { _, _, _, _ -> },
+  /** Replaces the phone microphone: delivers 24 kHz samples until the returned function is called. */
+  private val wearable: (((ShortArray) -> Unit) -> (() -> Unit))? = null) {
   @Volatile private var running = false
   @Volatile private var muted = false
   @Volatile private var playbackReady = !awaitHeadset
@@ -123,15 +125,7 @@ internal class LivePcmAudio(private val onAudio: (String) -> Unit, private val o
 
   fun start(recordingCue: Boolean = false) {
     try {
-      val rate = 48000 // Widely supported hardware rate; downsample pairs to 24 kHz.
-      val minimum = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
-      check(minimum > 0) { "This microphone does not support Live audio" }
-      val input = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate,
-        AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, 19200))
-      recorder = input
-      check(input.state == AudioRecord.STATE_INITIALIZED) { "Could not open the Live microphone" }
-      if (AcousticEchoCanceler.isAvailable()) echo = AcousticEchoCanceler.create(input.audioSessionId)?.apply { enabled = true }
-      if (NoiseSuppressor.isAvailable()) noise = NoiseSuppressor.create(input.audioSessionId)?.apply { enabled = true }
+      val input = if (wearable != null) null else openMicrophone()
       val output = AudioTrack.Builder()
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
           .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
@@ -141,9 +135,11 @@ internal class LivePcmAudio(private val onAudio: (String) -> Unit, private val o
         .setTransferMode(AudioTrack.MODE_STREAM).build()
       player = output
       check(output.state == AudioTrack.STATE_INITIALIZED) { "Could not open Live playback" }
-      input.startRecording()
-      check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Could not start the Live microphone" }
-      Log.i("DroneLiveVoice", "Microphone recording started; startup buffering available")
+      if (input != null) {
+        input.startRecording()
+        check(input.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "Could not start the Live microphone" }
+        Log.i("DroneLiveVoice", "Microphone recording started; startup buffering available")
+      } else Log.i("DroneLiveVoice", "Wearable recording started; startup buffering available")
       // AudioTrack must run to report its actual route. Keep it silent while SCO connects.
       output.setVolume(if (playbackReady) 1f else 0f)
       output.play()
@@ -151,7 +147,8 @@ internal class LivePcmAudio(private val onAudio: (String) -> Unit, private val o
       output.addOnRoutingChangedListener(routeListener, handler)
       routeListener.onRoutingChanged(output)
       if (!playbackReady) handler.postDelayed(routeTimeout, 5000)
-      captureThread = Thread({
+      if (input == null) startWearableCapture()
+      else captureThread = Thread({
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
         val samples = ShortArray(4800)
         var used = 0
@@ -228,6 +225,39 @@ internal class LivePcmAudio(private val onAudio: (String) -> Unit, private val o
       // The JS capture acknowledgement may arrive later and is deduplicated.
       if (recordingCue) playRecordingCue()
     } catch (error: Exception) { stop(); throw error }
+  }
+
+  private fun openMicrophone(): AudioRecord {
+    val rate = 48000 // Widely supported hardware rate; downsample pairs to 24 kHz.
+    val minimum = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+    check(minimum > 0) { "This microphone does not support Live audio" }
+    val input = AudioRecord(MediaRecorder.AudioSource.VOICE_COMMUNICATION, rate,
+      AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, 19200))
+    recorder = input
+    check(input.state == AudioRecord.STATE_INITIALIZED) { "Could not open the Live microphone" }
+    if (AcousticEchoCanceler.isAvailable()) echo = AcousticEchoCanceler.create(input.audioSessionId)?.apply { enabled = true }
+    if (NoiseSuppressor.isAvailable()) noise = NoiseSuppressor.create(input.audioSessionId)?.apply { enabled = true }
+    return input
+  }
+
+  private var stopWearable: (() -> Unit)? = null
+
+  /** Same 100 ms / 24 kHz chunks as the phone microphone. */
+  private fun startWearableCapture() {
+    val chunk = ByteArray(4800)
+    var used = 0
+    stopWearable = wearable?.invoke { samples ->
+      for (sample in samples) {
+        if (!running) break
+        val value = if (muted) 0 else sample.toInt()
+        chunk[used++] = value.toByte()
+        chunk[used++] = (value shr 8).toByte()
+        if (used == chunk.size) {
+          onAudio(Base64.encodeToString(chunk, Base64.NO_WRAP))
+          used = 0
+        }
+      }
+    }
   }
 
   fun whenPlaybackReady(callback: (Boolean) -> Unit) {
@@ -348,6 +378,7 @@ internal class LivePcmAudio(private val onAudio: (String) -> Unit, private val o
     handler.removeCallbacks(routeTimeout)
     handler.removeCallbacks(checkReady)
     completeReady(false)
+    stopWearable?.invoke(); stopWearable = null
     try { recorder?.stop() } catch (_: Exception) {}
     captureThread?.join(1000)
     playbackThread?.join(1000)

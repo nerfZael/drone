@@ -32,6 +32,9 @@ let recordingConnection = null;
 const desktopRecordings = require('./hub-desktop-recordings.cjs').installDesktopRecordings({
   ipcMain, getWindow: () => mainWindow, getConnection: () => recordingConnection,
 });
+const omiMicrophone = require('./hub-omi-microphone.cjs').installOmiMicrophone({
+  ipcMain, getWindow: () => mainWindow, settingsPath: path.join(app.getPath('userData'), 'omi-microphone.json'),
+});
 require('./hub-electron-notifications.cjs').registerDesktopNotifications({
   ipcMain, BrowserWindow, screen, shell, getWindow: () => mainWindow,
 });
@@ -698,6 +701,7 @@ if (!hasSingleInstanceLock) {
     if (process.platform === 'darwin' && appIconPath) app.dock?.setIcon(appIconPath);
     createWindow();
     startHub();
+    void omiMicrophone.start();
   });
 
   app.on('activate', () => {
@@ -715,7 +719,9 @@ if (!hasSingleInstanceLock) {
     installDesktopShutdownRejectionHandler();
     const staticUiServer = desktopStaticUiServer;
     desktopStaticUiServer = null;
-    desktopCleanupPromise = desktopRecordings.close().finally(() => staticUiServer?.close())
+    // A recording may be using the Omi, so it finishes first.
+    desktopCleanupPromise = desktopRecordings.close().finally(() => omiMicrophone.close())
+      .finally(() => staticUiServer?.close())
       .catch((error) => {
         process.stderr.write(`Failed to close the Drone Hub desktop proxy: ${error?.stack || error}\n`);
       })

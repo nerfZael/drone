@@ -137,6 +137,8 @@ const DRONE_HUB_ELECTRON_FILES = [
   'hub-electron-main.cjs',
   'hub-desktop-recordings.cjs',
   'hub-audio-capture.cjs',
+  'hub-omi-microphone.cjs',
+  'hub-omi-bridge.py',
   'hub-electron-chat-windows.cjs',
   'hub-electron-notifications.cjs',
   'hub-notification-preload.cjs',

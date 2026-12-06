@@ -395,5 +395,52 @@ fun main() {
   communicationListener.onCommunicationDeviceChanged(null)
   check(actions.size == count)
   playOnlyHeadsetButton()
+  wearableVoiceSignal()
+  wearableCapture()
   println("Native media controls: early SCO/BLE disconnect, paused-before-cleanup, single-press resume, delayed cue, stale JS update, duplicate/up/repeat keys and listener cleanup passed")
+}
+
+/** A wearable signals on when voice is listening and off when it ends, never for a reconnect. */
+private fun wearableVoiceSignal() {
+  val actions = mutableListOf<String>()
+  val signals = mutableListOf<Boolean>()
+  val controls = LiveMediaControls(Context(), "wearable", actions::add, initialState = "normal-idle", onVoice = signals::add)
+  controls.toggle()
+  check(actions == listOf("recording-tap") && signals.isEmpty()) // Not listening yet.
+  controls.update("normal-busy"); controls.update("connecting")
+  check(signals.isEmpty())
+  controls.update("recording")
+  check(signals == listOf(true))
+  controls.update("connecting"); controls.update("recording") // Live reconnected.
+  check(signals == listOf(true))
+  controls.toggle()
+  check(actions.last() == "pause" && signals == listOf(true, false))
+  controls.update("paused")
+  controls.toggle()
+  check(actions.last() == "play" && signals.size == 2)
+  controls.toggle() // Cancelled before it was listening: still confirmed.
+  check(actions.last() == "pause" && signals == listOf(true, false, false))
+  controls.update("normal-recording"); controls.toggle() // Normal mode: the second press sends.
+  check(actions.last() == "recording-tap")
+  controls.update("normal-busy"); controls.update("normal-idle")
+  check(signals == listOf(true, false, false, true, false))
+  controls.update("normal-recording"); controls.close(); controls.close()
+  check(signals.takeLast(2) == listOf(true, false) && signals.size == 7)
+}
+
+/** A wearable supplies capture in the same 100 ms chunks and is released with the call. */
+private fun wearableCapture() {
+  var deliver: ((ShortArray) -> Unit)? = null
+  var released = 0
+  val chunks = java.util.concurrent.atomic.AtomicInteger()
+  val audio = LivePcmAudio({ chunks.incrementAndGet() }, { error(it) }, wearable = { deliver = it; { released++ } })
+  audio.start()
+  repeat(9) { deliver!!(ShortArray(480) { 1 }) }
+  check(chunks.get() == 1)
+  deliver!!(ShortArray(480) { 1 })
+  check(chunks.get() == 2)
+  audio.stop()
+  check(released == 1)
+  deliver!!(ShortArray(4800)) // Late frames after stop are ignored.
+  check(chunks.get() == 2)
 }

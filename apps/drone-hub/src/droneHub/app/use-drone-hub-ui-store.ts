@@ -1632,6 +1632,7 @@ export const useDroneHubUiStore = create<DroneHubUiState>()(
           settingsActiveTab:
             persisted.settingsActiveTab === 'general' ||
             persisted.settingsActiveTab === 'notifications' ||
+            persisted.settingsActiveTab === 'microphone' ||
             persisted.settingsActiveTab === 'companion' ||
             persisted.settingsActiveTab === 'workspaces' ||
             persisted.settingsActiveTab === 'change-requests' ||

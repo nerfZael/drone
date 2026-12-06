@@ -41,6 +41,8 @@ if (process.env.DRONE_HEADSET_RECORDING_CHILD !== '1') {
     setAudioModeAsync: async () => {},
   }));
   mock.module('expo-file-system', () => ({ File: class { exists = true; delete() {} }, Directory: class {}, Paths: { cache: '', document: '' } }));
+  // No Omi wearable on this phone: voice input stays on the phone microphone.
+  mock.module('expo-modules-core', () => ({ requireOptionalNativeModule: () => null }));
   mock.module('../src/local-assistant/local-assistant-settings', () => ({ readGroqApiKey: async () => 'test' }));
   mock.module('../src/local-assistant/mobile-groq-transcription', () => ({
     transcribeMobileVoiceRecording: ({ signal }: { signal: AbortSignal }) => new Promise<string>((resolve, reject) => {
