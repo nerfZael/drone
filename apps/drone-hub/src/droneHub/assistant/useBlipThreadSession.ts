@@ -1,3 +1,4 @@
+import { ReconnectingEventSource } from '../../reconnecting-event-source';
 import * as React from 'react';
 import { writeNativeChatHistory } from './native-chat-cache';
 import { mergeWorkspaceTransferProgress } from '@drone/assistant-chat';
@@ -362,7 +363,7 @@ export function useBlipThreadSession({
       typeof window.EventSource === 'undefined'
     )
       return;
-    const source = new EventSource(`/api/assistant/threads/${encodeURIComponent(threadId)}/events`);
+    const source = new ReconnectingEventSource(`/api/assistant/threads/${encodeURIComponent(threadId)}/events`);
     const onEvent = (raw: MessageEvent<string>) => {
       try {
         handleStreamEvent(JSON.parse(raw.data));

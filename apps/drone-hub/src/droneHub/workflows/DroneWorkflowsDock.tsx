@@ -1,3 +1,4 @@
+import { ReconnectingEventSource } from '../../reconnecting-event-source';
 import React from 'react';
 
 import { useAppConfirmDialog } from '../../ui/AppConfirmDialog';
@@ -163,7 +164,7 @@ export function DroneWorkflowsDock({ droneId, disabled, onOpenChat }: Props) {
 
   React.useEffect(() => {
     setLiveStatus('connecting');
-    const stream = new EventSource(workflowEventUrl(droneId));
+    const stream = new ReconnectingEventSource(workflowEventUrl(droneId));
     stream.addEventListener('connected', () => setLiveStatus('connected'));
     stream.addEventListener('workflow_change', () => void refresh());
     stream.onerror = () => setLiveStatus('disconnected');

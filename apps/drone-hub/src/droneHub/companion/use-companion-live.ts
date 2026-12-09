@@ -99,14 +99,18 @@ export function useCompanionLive(controller?: CompanionClientController, reconne
     return Boolean(await settingsStore.save({ systemPrompt }));
   }, [settingsStore]);
 
+  // Keep the failure visible instead of reconnecting forever.
+  const giveUp = React.useCallback((error: string) => {
+    void stop();
+    if (mounted.current) setState((previous) => ({ ...previous, hasStarted: true, status: 'error', error }));
+  }, [stop]);
+
   const scheduleReconnect = React.useCallback((target: LiveTarget, error: string) => {
     if (!mounted.current || desiredTarget.current !== target) return;
     cancelScheduledReconnect.current?.();
     const delay = backoff.next();
     if (delay === null) {
-      // Keep failing sessions visible instead of reconnecting forever.
-      void stop();
-      setState((previous) => ({ ...previous, hasStarted: true, status: 'error', error: `Live voice stopped after repeated failures: ${error}` }));
+      giveUp(`Live voice stopped after repeated failures: ${error}`);
       return;
     }
     setState((previous) => ({
@@ -125,7 +129,7 @@ export function useCompanionLive(controller?: CompanionClientController, reconne
       if (!mounted.current || desiredTarget.current !== target || active.current) return;
       void startAttempt.current(target, true);
     }, delay);
-  }, [backoff, reconnectSchedule, stop]);
+  }, [backoff, giveUp, reconnectSchedule]);
 
   startAttempt.current = async (target, reconnecting) => {
     if (active.current || desiredTarget.current !== target || !enabledRef.current || !pageActive.current) return;
@@ -154,7 +158,7 @@ export function useCompanionLive(controller?: CompanionClientController, reconne
         session.announcement?.connected();
         update({ status: 'listening', error: '', backendModel });
       },
-      onError: (error) => {
+      onError: (error, permanent) => {
         if (active.current !== session) return;
         console.warn('[CompanionLive] Session failed', error);
         if (session.announcement) {
@@ -162,6 +166,7 @@ export function useCompanionLive(controller?: CompanionClientController, reconne
           setState((previous) => ({ ...previous, error }));
           return;
         }
+        if (permanent) { giveUp(error); return; }
         session.replies?.stop();
         session.conversation.stop();
         session.abort.abort();

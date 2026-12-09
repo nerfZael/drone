@@ -5,6 +5,7 @@ import {
 import React from 'react';
 import type { CompanionShortcutEvent } from '../companion/companion-shortcut';
 
+import { ReconnectingEventSource } from '../../reconnecting-event-source';
 import { requestJson } from '../http';
 import {
   applyGlobalShortcutSettings,
@@ -101,7 +102,7 @@ export function useGlobalShortcutClient(): React.MutableRefObject<
       if (isDroneHubShortcutActionId(actionId)) actionHandlerRef.current?.(actionId, gesture);
     };
 
-    const source = new window.EventSource(
+    const source = new ReconnectingEventSource(
       `/api/global-shortcuts/events?clientId=${encodeURIComponent(clientId)}`,
     );
     source.addEventListener('connected', onConnected);

@@ -117,6 +117,14 @@ test('mobile reconnects silently with backoff and explicit stop cancels the retr
     await act(async () => { scheduled[1].callback(); await Promise.resolve(); });
     expect(connections).toHaveLength(count);
     await act(async () => { live.reset(); });
+
+    // An error that reconnecting cannot fix is shown at once instead of retried.
+    await act(async () => { await live.start('hub', 'Hub', async () => 'reply'); });
+    const retries = scheduled.length;
+    await act(async () => { connections.at(-1)!.options.onError('Out of credits', true); await Promise.resolve(); });
+    expect(live.status).toBe('error');
+    expect(live.error).toBe('Out of credits');
+    expect(scheduled).toHaveLength(retries);
   } finally {
     connectImmediately = true; controlSchedule = undefined;
     await act(async () => { root?.unmount(); });

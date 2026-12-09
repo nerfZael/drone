@@ -211,9 +211,14 @@ export function useMobileCompanionLive(microphoneCoordinator: MobileMicrophoneCo
           session.replies?.ready();
           update({ status: 'listening', error: '', backendModel });
         },
-        onError: (error) => {
+        onError: (error, permanent) => {
           if (active.current !== session) return;
           console.warn('[CompanionLive] Session failed', error, AppState.currentState);
+          if (permanent) {
+            stop();
+            setState((value) => ({ ...value, status: 'error', error }));
+            return;
+          }
           endConnection();
           scheduleReconnect(requestedTarget);
         },

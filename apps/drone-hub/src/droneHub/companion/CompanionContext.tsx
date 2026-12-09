@@ -741,7 +741,7 @@ function useCompanionSession(slot: number, shared: SharedRecording): CompanionSe
       attachments, removeAttachment, addTextAttachment, addAttachment, reportAttachmentError,
       reportVoiceError: message => controller.reportVoiceError(message),
       sessionId: controller.getSessionId(),
-      error: proposalActionError || state.error || autoApproveSettings.error,
+      error: proposalActionError || state.error || (live.status === 'error' ? live.error : '') || autoApproveSettings.error,
       live,
       transcript: state.transcript.startsWith(LIVE_COMPANION_PROMPT_PREFIX) ? '' : state.transcript,
       status: effectiveStatus,
