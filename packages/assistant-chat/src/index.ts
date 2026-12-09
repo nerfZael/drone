@@ -37,6 +37,7 @@ export * from './token-usage.js';
 export { CompanionLiveConversation, LIVE_COMPANION_PROMPT_PREFIX, splitLiveCommentary } from './CompanionLiveConversation';
 export { companionLiveReconnectDelay, CompanionLiveReconnectBackoff, COMPANION_LIVE_HEALTHY_SESSION_MS, COMPANION_LIVE_MAX_RECONNECT_ATTEMPTS } from './companion-live-reconnect.js';
 export { waitForCompanionReply } from './waitForCompanionReply';
+export { companionLiveProviderError } from './companion-live-provider-error.js';
 export { LiveAudioBuffer, type LivePcmAudio, type LivePcmCallbacks } from './live-audio-buffer';
 
 export { connectCompanionLiveReplies } from './companion-live-replies.js';

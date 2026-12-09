@@ -1,3 +1,4 @@
+import { ReconnectingEventSource } from '../../reconnecting-event-source';
 import React from 'react';
 import type { AppState, BinaryFiles, ExcalidrawInitialDataState } from '@excalidraw/excalidraw/types';
 import {
@@ -283,7 +284,7 @@ export function useWhiteboardState(droneIdRaw: string): UseWhiteboardStateResult
 
   React.useEffect(() => {
     if (typeof window === 'undefined' || typeof EventSource === 'undefined') return;
-    const events = new EventSource('/api/whiteboards/events');
+    const events = new ReconnectingEventSource('/api/whiteboards/events');
     const handleChangeEvent = (event: MessageEvent) => {
       let payload: any = null;
       try {
@@ -341,7 +342,6 @@ export function useWhiteboardState(droneIdRaw: string): UseWhiteboardStateResult
       setNotice('Whiteboard live updates disconnected. Reconnecting...');
     };
     return () => {
-      events.removeEventListener('whiteboard_change', handleChangeEvent);
       events.close();
     };
   }, [loadDocument, refreshList]);

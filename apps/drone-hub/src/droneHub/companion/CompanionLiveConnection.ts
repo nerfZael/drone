@@ -1,4 +1,4 @@
-import { type CompanionLiveTiming, LiveAudioBuffer, type LivePcmAudio, type LivePcmCallbacks } from '@drone/assistant-chat';
+import { companionLiveProviderError, type CompanionLiveTiming, LiveAudioBuffer, type LivePcmAudio, type LivePcmCallbacks } from '@drone/assistant-chat';
 import { buildDirectApiWebSocketUrl } from '../app/direct-api-fetch';
 import { browserMicrophoneCoordinator, type BrowserMicrophoneLease } from '../chat/browser-microphone-coordinator';
 import { openBrowserLivePcmAudio } from './browser-live-pcm-audio';
@@ -9,7 +9,8 @@ type Options = {
   onEvent(event: Record<string, unknown>): void;
   onReady(model: string): void;
   onCapturing?(): void;
-  onError(error: string): void;
+  /** `permanent` means reconnecting cannot help until the user changes something. */
+  onError(error: string, permanent?: boolean): void;
   onPlaybackBlocked(blocked: boolean): void;
   onAnnouncementPlayback?(event: AnnouncementPlayback): void;
   openAudio?(callbacks: LivePcmCallbacks): Promise<LivePcmAudio>;
@@ -87,8 +88,10 @@ export class CompanionLiveConnection {
         } else if (event.type === 'live_event') {
           const payload = event.event as Record<string, unknown> | undefined;
           if (payload) this.options.timing?.providerEvent(payload);
-          if (payload?.type === 'error') this.fail('Live voice reported an error. Start again.');
-          else if (payload?.type === 'session.output_audio.delta' && typeof payload.delta === 'string') { const sampleId = this.options.timing?.audioReceived(); this.audio?.play(payload.delta, sampleId); }
+          if (payload?.type === 'error') {
+            const { message, permanent } = companionLiveProviderError(payload);
+            this.fail(message, permanent);
+          } else if (payload?.type === 'session.output_audio.delta' && typeof payload.delta === 'string') { const sampleId = this.options.timing?.audioReceived(); this.audio?.play(payload.delta, sampleId); }
           else if (payload && typeof payload === 'object') this.options.onEvent(payload);
         } else if (event.type === 'live_error') this.fail(String(event.error ?? 'Live voice failed.'));
       };
@@ -144,5 +147,5 @@ export class CompanionLiveConnection {
     if (!this.capturing) { this.capturing = true; this.options.timing?.once('capture_started'); this.options.onCapturing?.(); }
     this.buffer.append(audio);
   }
-  private fail(error: string): void { if (!this.closed) { this.options.timing?.failed(error); this.close(); this.options.onError(error); } }
+  private fail(error: string, permanent = false): void { if (!this.closed) { this.options.timing?.failed(error); this.close(); this.options.onError(error, permanent); } }
 }

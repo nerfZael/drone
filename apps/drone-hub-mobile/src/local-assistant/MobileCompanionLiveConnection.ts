@@ -1,5 +1,5 @@
 import { COMPANION_CAPABILITY, LIVE_AUDIO_TRANSPORT, type LiveAudioClientStream, type CapabilityEvent } from '@drone/device-protocol';
-import { type CompanionLiveTiming, LiveAudioBuffer, type LivePcmAudio, type LivePcmCallbacks } from '@drone/assistant-chat';
+import { companionLiveProviderError, type CompanionLiveTiming, LiveAudioBuffer, type LivePcmAudio, type LivePcmCallbacks } from '@drone/assistant-chat';
 import type { MobileMicrophoneCoordinator, MobileMicrophoneLease } from './mobile-microphone-coordinator';
 
 type Options = {
@@ -14,7 +14,8 @@ type Options = {
   onEvent(event: Record<string, unknown>): void;
   onReady(model: string): void;
   onCapturing?(): void;
-  onError(error: string): void;
+  /** `permanent` means reconnecting cannot help until the user changes something. */
+  onError(error: string, permanent?: boolean): void;
   schedule?(callback: () => void, delayMs: number): () => void;
 };
 
@@ -77,8 +78,10 @@ export class MobileCompanionLiveConnection {
         } else if (payload.type === 'live_event') {
           const liveEvent = payload.event;
           if (liveEvent) this.options.timing?.providerEvent(liveEvent);
-          if (liveEvent?.type === 'error') this.fail('Live voice reported an error. Start a new conversation.');
-          else if (liveEvent?.type === 'session.output_audio.delta') return; // Audio belongs to the binary stream.
+          if (liveEvent?.type === 'error') {
+            const { message, permanent } = companionLiveProviderError(liveEvent);
+            this.fail(message, permanent);
+          } else if (liveEvent?.type === 'session.output_audio.delta') return; // Audio belongs to the binary stream.
           else if (liveEvent && typeof liveEvent === 'object' && !Array.isArray(liveEvent)) this.options.onEvent(liveEvent);
         } else if (payload.type === 'live_error') this.fail(String(payload.error ?? 'Live voice failed.'));
         else if (payload.type === 'live_closed') this.fail('Live conversation ended. Start again to reconnect.');
@@ -169,5 +172,5 @@ export class MobileCompanionLiveConnection {
     this.markCapturing();
     this.buffer.append(audio);
   }
-  private fail(error: string): void { if (!this.closed) { this.options.timing?.failed(error); this.close(); this.options.onError(error); } }
+  private fail(error: string, permanent = false): void { if (!this.closed) { this.options.timing?.failed(error); this.close(); this.options.onError(error, permanent); } }
 }

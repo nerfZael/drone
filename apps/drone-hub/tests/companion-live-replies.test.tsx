@@ -144,6 +144,18 @@ test('desktop automatically reconnects with backoff but an explicit stop cancels
     expect(scheduled[2].cancelled).toBe(true);
     await act(async () => { scheduled[2].callback(); await Promise.resolve(); });
     expect(connections).toHaveLength(3);
+
+    // An error that reconnecting cannot fix is shown at once, and the user can start again.
+    await act(async () => { await live.start(async () => 'reply', 'Workspace'); });
+    await act(async () => { connections[3].callbacks.onError('Out of credits', true); });
+    expect(live.status).toBe('error');
+    expect(live.error).toBe('Out of credits');
+    expect(connections[3].closed).toBe(1);
+    expect(scheduled).toHaveLength(3);
+    await act(async () => { await live.start(async () => 'reply', 'Workspace'); });
+    expect(live.status).toBe('connecting');
+    expect(live.error).toBe('');
+    expect(connections).toHaveLength(5);
   } finally {
     await act(async () => { root.unmount(); });
     start.mockRestore(); close.mockRestore();

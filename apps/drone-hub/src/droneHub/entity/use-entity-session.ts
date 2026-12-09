@@ -1,3 +1,4 @@
+import { ReconnectingEventSource } from '../../reconnecting-event-source';
 import * as React from 'react';
 import type { EntityEvent, EntitySnapshot } from '@entity/core';
 import type { ChatWorkspaceAccess } from '@drone/assistant-chat';
@@ -22,7 +23,7 @@ export function useEntitySession(enabled: boolean) {
 
   React.useEffect(() => {
     if (!enabled || typeof EventSource === 'undefined') return;
-    const source = new EventSource('/api/entity/stream');
+    const source = new ReconnectingEventSource('/api/entity/stream');
     source.addEventListener('open', () => setConnected(true));
     source.addEventListener('error', () => setConnected(false));
     source.addEventListener('state', (raw) => {

@@ -121,6 +121,17 @@ test('desktop drops queued speech after a startup error and ignores late readine
   } finally { await h.cleanup(); }
 });
 
+test('desktop names an exhausted OpenAI balance and releases the microphone', async () => {
+  const h = harness();
+  try {
+    await h.connection.start(); h.socket().open();
+    h.socket().message({ type: 'live_event', event: { type: 'error', error: { type: 'invalid_request_error', code: 'credit_balance_exhausted' } } });
+    await tick();
+    expect(h.errors).toEqual([expect.stringContaining('out of credits')]);
+    expect(h.released()).toBe(1);
+  } finally { await h.cleanup(); }
+});
+
 test('desktop socket send failures report an error and still release the microphone', async () => {
   for (const phase of ['start', 'event', 'close']) {
     const h = harness();

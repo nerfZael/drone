@@ -1,3 +1,5 @@
+import { ReconnectingEventSource } from '../../reconnecting-event-source';
+
 type DesktopEventHandler = (event: MessageEvent) => void;
 type ConnectionHandler = (connected: boolean) => void;
 
@@ -22,7 +24,7 @@ export type DesktopEventName = (typeof EVENT_NAMES)[number];
 
 const handlers = new Map<DesktopEventName, Set<DesktopEventHandler>>();
 const connectionHandlers = new Set<ConnectionHandler>();
-let source: EventSource | null = null;
+let source: ReconnectingEventSource | null = null;
 let connected = false;
 
 function notifyConnected(next: boolean, force = false): void {
@@ -56,7 +58,7 @@ function ensureSource(): void {
     notifyConnected(false, true);
     return;
   }
-  source = new window.EventSource(`/api/desktop/events${window.droneHubDesktop?.showNotification ? '?notifications=1' : ''}`);
+  source = new ReconnectingEventSource(`/api/desktop/events${window.droneHubDesktop?.showNotification ? '?notifications=1' : ''}`);
   source.addEventListener('connected', () => notifyConnected(true));
   for (const eventName of EVENT_NAMES) {
     source.addEventListener(eventName, (event) => {
