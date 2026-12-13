@@ -5,7 +5,7 @@ import { expect, test } from 'bun:test';
 import { mockModuleForFile } from './support/mock-module-for-file';
 import { CompanionMirrorProvider } from '../src/droneHub/companion/CompanionMirrorContext';
 import { CompanionMirrorSettings } from '../src/droneHub/companion/CompanionMirrorSettings';
-import { CompanionMirrorOverlay } from '../src/droneHub/companion/CompanionMirrorOverlay';
+import { CompanionMirrorOverlay, clampMirrorPosition } from '../src/droneHub/companion/CompanionMirrorOverlay';
 
 await mockModuleForFile(import.meta.url, '../src/droneHub/chat/ChatMessageBody', (real) => ({ ...real, ChatMessageBody: ({ text }: { text: string }) => <div>{text}</div> }));
 
@@ -50,6 +50,7 @@ test('desktop mirrors proposals, routes clicks, synchronizes auto-approve, and k
     proposalRevision: 4, proposalExecuting: false, proposalExecution: null, proposalDefaultRepoPath: '/repo', lastExecution: null,
   };
   const button = (label: string) => [...element.querySelectorAll('button')].find((node) => node.textContent?.trim() === label)!;
+  const expand = async () => { const chip = element.querySelector('button[aria-expanded="false"]') as HTMLButtonElement | null; if (chip) await act(async () => chip.click()); };
   try {
     await act(async () => root.render(<CompanionMirrorProvider><CompanionMirrorSettings /><CompanionMirrorOverlay /></CompanionMirrorProvider>));
     expect(element.querySelector('input')!.disabled).toBe(true);
@@ -59,7 +60,9 @@ test('desktop mirrors proposals, routes clicks, synchronizes auto-approve, and k
       socket.receive({ type: 'mirror_auto_approve', enabled: false });
     });
     expect(socket.sent[0]).toEqual({ type: 'mirror_subscribe' });
-    expect(element.textContent).toContain('Live on My phone');
+    expect(element.textContent).toContain('Live on My phone · Proposal waiting');
+    expect(element.textContent).not.toContain('Review group'); // Collapsed to the chip.
+    await expand();
     expect(element.textContent).toContain('Review group');
     await act(async () => { button('Apply proposal').click(); button('Apply proposal').click(); });
     const commands = socket.sent.filter((message) => message.type === 'mirror_command');
@@ -74,10 +77,12 @@ test('desktop mirrors proposals, routes clicks, synchronizes auto-approve, and k
     await act(async () => { finishAutoApprove!(); });
     expect([...element.querySelectorAll('input')][1]!.checked).toBe(false);
     expect([...element.querySelectorAll('input')][1]!.disabled).toBe(false);
-    await act(async () => { button('Hide').click(); });
-    expect(element.textContent).toContain('Show Live on My phone');
-    expect(socket.sent).toHaveLength(2); // Hiding sends no stop or voice command.
-    await act(async () => { button('Show Live on My phone · Proposal waiting').click(); });
+    const sentBeforeHide = socket.sent.length;
+    await act(async () => { (element.querySelector('[aria-label="Hide Companion mirror"]') as HTMLButtonElement).click(); });
+    expect(socket.sent).toHaveLength(sentBeforeHide); // Hiding sends no stop or voice command.
+    // A waiting proposal keeps the chip visible even when hidden.
+    expect(element.textContent).toContain('Live on My phone · Proposal waiting');
+    await expand();
     await act(async () => { socket.receive({ type: 'mirror_state', enabled: true, sessions: [{ ...session, connected: false }] }); });
     expect(button('Apply proposal').disabled).toBe(true);
     expect(button('Discard').disabled).toBe(true);
@@ -91,11 +96,12 @@ test('desktop mirrors proposals, routes clicks, synchronizes auto-approve, and k
       history: [{ proposal: session.proposal, execution: { ok: true, operations: [] }, defaultRepoPath: '/repo' }],
       activity: [{ callId: 'read', label: 'Read workspace', status: 'completed' }] };
     await act(async () => { socket.receive({ type: 'mirror_state', enabled: true, sessions: [extended] }); });
+    await expand();
     expect(element.textContent).toContain('Display on both devices');
     expect(element.textContent).toContain('Execution history (1)');
     expect(element.textContent).toContain('Read workspace');
     for (const [label, action, targetId] of [
-      ['Mute microphone', 'mute'], ['Pause voice', 'pause'], ['End voice', 'end_voice'],
+      ['Mute microphone', 'mute'], ['Pause voice', 'pause'], ['End voice', 'end_voice'], ['Pause', 'pause'], ['End', 'end_voice'],
       ['Second proposal · draft', 'select_proposal', 'second'],
     ]) {
       await act(async () => button(label!).click());
@@ -110,6 +116,7 @@ test('desktop mirrors proposals, routes clicks, synchronizes auto-approve, and k
 
     const normal = { ...session, liveStatus: 'idle', status: 'recording', voiceControls: false, recordingPaused: true };
     await act(async () => { socket.receive({ type: 'mirror_state', enabled: true, sessions: [normal] }); });
+    await expand();
     expect(element.textContent).toContain('Companion on My phone');
     expect(element.textContent).toContain('Recording paused on phone');
     expect(element.querySelector('[aria-label="Phone voice controls"]')).toBeNull();
@@ -119,6 +126,68 @@ test('desktop mirrors proposals, routes clicks, synchronizes auto-approve, and k
 
   } finally {
     await act(async () => root.unmount()); await dom.happyDOM.close();
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete (globalThis as any)[key];
+    }
+  }
+});
+
+test('the mirror chip stays on screen, remembers where it was dragged, and stays hidden for that phone session', async () => {
+  expect(clampMirrorPosition({ left: -40, top: 900 }, 300, 40, { width: 1000, height: 800 })).toEqual({ left: 8, top: 752 });
+  expect(clampMirrorPosition({ left: 500, top: 100 }, 300, 40, { width: 1000, height: 800 })).toEqual({ left: 500, top: 100 });
+  expect(clampMirrorPosition({ left: 500, top: 100 }, 1200, 40, { width: 1000, height: 800 })).toEqual({ left: 8, top: 100 });
+
+  const dom = new Window({ url: 'http://localhost', width: 1000, height: 800 });
+  const previous = new Map<string, PropertyDescriptor | undefined>();
+  const set = (key: string, value: unknown) => {
+    previous.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
+    Object.defineProperty(globalThis, key, { configurable: true, writable: true, value });
+  };
+  let socket!: { receive(value: unknown): void; onopen?: () => void };
+  class FakeSocket {
+    static OPEN = 1; readyState = 1; sent: any[] = [];
+    onopen?: () => void; onclose?: () => void; onerror?: () => void; onmessage?: (event: { data: string }) => void;
+    constructor() { socket = this; }
+    send(value: string) { this.sent.push(JSON.parse(value)); }
+    close() { this.readyState = 3; this.onclose?.(); }
+    receive(value: unknown) { this.onmessage?.({ data: JSON.stringify(value) }); }
+  }
+  set('window', dom); set('document', dom.document); set('navigator', dom.navigator);
+  set('HTMLElement', dom.HTMLElement); set('Element', dom.Element); set('Node', dom.Node);
+  set('MutationObserver', dom.MutationObserver); set('getComputedStyle', dom.getComputedStyle.bind(dom));
+  set('WebSocket', FakeSocket); set('IS_REACT_ACT_ENVIRONMENT', true);
+  set('fetch', async () => Response.json({ enabled: false }));
+  const session = { deviceId: 'phone', deviceName: 'zfold-7', sessionId: 'one', connected: true, pending: false,
+    status: 'completed', liveStatus: 'paused', voiceControls: true, proposal: null, proposalRevision: 1 };
+  const mount = async () => {
+    const element = dom.document.createElement('div'); dom.document.body.append(element);
+    const root = createRoot(element as unknown as HTMLElement);
+    await act(async () => root.render(<CompanionMirrorProvider><CompanionMirrorOverlay /></CompanionMirrorProvider>));
+    await act(async () => { socket.onopen?.(); socket.receive({ type: 'mirror_state', enabled: true, sessions: [session] }); });
+    return { element, root };
+  };
+  try {
+    let { element, root } = await mount();
+    expect(element.textContent).toContain('Paused on zfold-7');
+    const dock = element.firstElementChild as HTMLElement;
+    const grip = element.querySelector('[aria-label="Move Companion mirror"]') as HTMLElement;
+    const pointer = (type: string, x: number, y: number) => grip.dispatchEvent(new dom.PointerEvent(type, { clientX: x, clientY: y, button: 0, bubbles: true }) as unknown as Event);
+    await act(async () => { pointer('pointerdown', 10, 10); pointer('pointermove', 210, 310); pointer('pointerup', 210, 310); });
+    expect(dock.style.top).toBe('300px');
+    expect(JSON.parse(dom.localStorage.getItem('drone.companionMirror.position')!)).toEqual({ left: 200, top: 300 });
+
+    await act(async () => { (element.querySelector('[aria-label="Hide Companion mirror"]') as HTMLButtonElement).click(); });
+    expect(element.textContent).toBe('');
+    await act(async () => root.unmount()); element.remove();
+    ({ element, root } = await mount()); // Reloaded: still hidden, and the position is kept.
+    expect(element.textContent).toBe('');
+    await act(async () => { socket.receive({ type: 'mirror_state', enabled: true, sessions: [{ ...session, sessionId: 'two' }] }); });
+    expect(element.textContent).toContain('Paused on zfold-7');
+    expect((element.firstElementChild as HTMLElement).style.top).toBe('300px');
+    expect(JSON.parse(dom.localStorage.getItem('drone.companionMirror.hidden')!)).toEqual([]); // The ended session is forgotten.
+    await act(async () => root.unmount());
+  } finally {
+    await dom.happyDOM.close();
     for (const [key, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete (globalThis as any)[key];
     }

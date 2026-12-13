@@ -17,7 +17,7 @@ class OmiModule : Module() {
   private fun statusMap(status: OmiMicrophone.Status = OmiMicrophone.status()) = mapOf(
     "address" to status.address, "name" to status.name, "useForVoice" to status.useForVoice,
     "state" to status.state, "model" to status.model, "firmware" to status.firmware,
-    "battery" to status.battery, "charging" to status.charging, "hearing" to status.hearing,
+    "battery" to status.battery, "batteryAt" to status.batteryAt?.toDouble(), "charging" to status.charging, "hearing" to status.hearing,
     "peak" to status.peak, "lastButton" to status.lastButton, "lastButtonAt" to status.lastButtonAt?.toDouble(),
     "error" to status.error,
   )

@@ -30,6 +30,7 @@ import {
 import type { RecordingHeadsetAction } from './mobile-live-controls';
 import { useMobileCompanionHeadsetShortcut } from './use-mobile-companion-headset-shortcut';
 import { useMobileCompanionLive } from './use-mobile-companion-live';
+import { mobileOmi } from './mobile-omi';
 import { useMesh } from '../mesh/MeshContext';
 import { useSharedMobileChatVoiceRecorder } from './MobileChatVoiceRecorderContext';
 import { createMobileCompanionTransport } from './mobile-companion-transport';
@@ -157,6 +158,8 @@ export function MobileCompanionProvider({ children }: { children: React.ReactNod
     recordingAction: (action) => headsetCallbacks.current.recordingAction(action),
   });
   const headsetShortcut = useMobileCompanionHeadsetShortcut(live.setHeadsetShortcut);
+  // Reaching the native Omi module reconnects a saved Omi when the app opens.
+  React.useEffect(() => { mobileOmi()?.status(); }, []);
   const liveActive = live.status === 'connecting' || live.status === 'listening';
   const liveArmed = liveActive || live.status === 'paused';
   const state = React.useSyncExternalStore(

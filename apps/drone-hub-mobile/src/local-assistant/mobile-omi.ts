@@ -12,6 +12,8 @@ export type MobileOmiStatus = {
   model: string | null;
   firmware: string | null;
   battery: number | null;
+  /** When the battery was last reported (ms); kept while the Omi is away. */
+  batteryAt: number | null;
   charging: boolean | null;
   hearing: boolean;
   peak: number;
@@ -78,7 +80,10 @@ const OMI_BUTTON_EVENTS: Record<string, string> = {
 export function mobileOmiStatusLines(status: MobileOmiStatus, now = Date.now()): string[] {
   const lines = [[OMI_STATES[status.state] ?? status.state, status.model || status.name, status.firmware && `firmware ${status.firmware}`]
     .filter(Boolean).join(' · ')];
-  if (status.state !== 'connected') return lines;
+  if (status.state !== 'connected') {
+    if (status.battery != null && status.batteryAt) lines.push(`Last seen with battery ${status.battery}% ${seenAt(status.batteryAt, now)}`);
+    return lines;
+  }
   if (status.battery != null) lines.push(`Battery ${status.battery}%${status.charging ? ', charging' : ''}`);
   lines.push(status.hearing ? 'Hearing sound' : 'Quiet. The Omi sends audio only when it hears something.');
   if (status.lastButton && status.lastButtonAt) {
@@ -86,6 +91,13 @@ export function mobileOmiStatusLines(status: MobileOmiStatus, now = Date.now()):
     lines.push(`Button: ${OMI_BUTTON_EVENTS[status.lastButton] ?? status.lastButton}, ${seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`} ago`);
   }
   return lines;
+}
+
+function seenAt(at: number, now: number): string {
+  const time = new Date(at);
+  const clock = `${String(time.getHours()).padStart(2, '0')}:${String(time.getMinutes()).padStart(2, '0')}`;
+  if (new Date(now).toDateString() === time.toDateString()) return `at ${clock}`;
+  return `on ${time.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} at ${clock}`;
 }
 
 let nextStreamId = 1;

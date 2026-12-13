@@ -60,6 +60,7 @@ mock.module('../src/mesh/MeshContext', () => ({ useMesh: () => mesh }));
 mock.module('../src/local-assistant/MobileChatVoiceRecorderContext', () => ({ useSharedMobileChatVoiceRecorder: () => voice }));
 mock.module('../src/local-assistant/use-mobile-companion-live', () => ({ useMobileCompanionLive: (_coordinator: unknown, _controller: unknown, callbacks: typeof headsetCallbacks) => { const [, refresh] = React.useReducer((value: number) => value + 1, 0); notifyLive = refresh; headsetCallbacks = callbacks; return live; } }));
 mock.module('expo-crypto', () => ({ randomUUID: () => `id-${++nextId}` }));
+mock.module('../src/local-assistant/mobile-omi', () => ({ mobileOmi: () => null }));
 // Keep the renderer on the app's React instance in this multi-version workspace.
 const rendererRequire = createRequire(import.meta.resolve('react-test-renderer'));
 mock.module(rendererRequire.resolve('react'), () => React);

@@ -26,6 +26,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
+import java.io.File
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlin.math.abs
 
@@ -48,6 +49,8 @@ internal object OmiMicrophone {
     val address: String?, val name: String?, val useForVoice: Boolean, val state: String,
     val model: String?, val firmware: String?, val battery: Int?, val charging: Boolean?,
     val hearing: Boolean, val peak: Double, val lastButton: String?, val lastButtonAt: Long?, val error: String?,
+    /** When [battery] was last reported; it stays known while the Omi is away. */
+    val batteryAt: Long?,
   )
 
   private val thread = HandlerThread("DroneOmi", Process.THREAD_PRIORITY_AUDIO).apply { start() }
@@ -69,6 +72,7 @@ internal object OmiMicrophone {
   @Volatile private var firmware: String? = null
   @Volatile private var battery: Int? = null
   @Volatile private var charging: Boolean? = null
+  @Volatile private var batteryAt: Long? = null
   @Volatile private var lastAudioAt = 0L
   @Volatile private var peak = 0.0
   @Volatile private var lastButton: String? = null
@@ -92,6 +96,8 @@ internal object OmiMicrophone {
       address = prefs.getString("address", null)
       name = prefs.getString("name", null)
       useForVoice = prefs.getBoolean("useForVoice", false)
+      battery = prefs.getInt("battery", -1).takeIf { it >= 0 }
+      batteryAt = prefs.getLong("batteryAt", 0L).takeIf { it > 0 }
       ContextCompat.registerReceiver(appContext.applicationContext, adapterReceiver,
         IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED), null, handler, ContextCompat.RECEIVER_NOT_EXPORTED)
       if (address != null) connect()
@@ -116,7 +122,7 @@ internal object OmiMicrophone {
       disconnect()
       address = deviceAddress
       name = deviceName
-      model = null; firmware = null; battery = null; charging = null
+      model = null; firmware = null; battery = null; charging = null; batteryAt = null
       save()
       connect(direct = true)
     }
@@ -125,7 +131,7 @@ internal object OmiMicrophone {
   fun forget() {
     handler.post {
       disconnect()
-      address = null; name = null; model = null; firmware = null; battery = null; charging = null
+      address = null; name = null; model = null; firmware = null; battery = null; charging = null; batteryAt = null
       state = "off"; error = null
       save()
       publish()
@@ -138,14 +144,44 @@ internal object OmiMicrophone {
 
   private fun save() {
     context?.getSharedPreferences(PREFS, Context.MODE_PRIVATE)?.edit()
-      ?.putString("address", address)?.putString("name", name)?.putBoolean("useForVoice", useForVoice)?.apply()
+      ?.putString("address", address)?.putString("name", name)?.putBoolean("useForVoice", useForVoice)
+      ?.putInt("battery", battery ?: -1)?.putLong("batteryAt", batteryAt ?: 0L)?.apply()
+  }
+
+  /**
+   * One JSON line per battery or charging change, connection change and press, in the app's
+   * external files folder (Android/data/<package>/files/omi-log.jsonl), readable over USB.
+   */
+  private fun log(kind: String, vararg fields: Pair<String, Any?>) {
+    val folder = context?.getExternalFilesDir(null) ?: return
+    try {
+      val file = File(folder, "omi-log.jsonl")
+      if (file.length() > 2_000_000) file.renameTo(File(folder, "omi-log.1.jsonl"))
+      val extra = fields.joinToString("") { (key, value) ->
+        ",\"$key\":" + if (value is String) "\"$value\"" else value.toString()
+      }
+      file.appendText("{\"at\":${System.currentTimeMillis()},\"kind\":\"$kind\"$extra}\n")
+    } catch (_: Exception) {}
+  }
+
+  private fun onBattery(value: Int?) {
+    if (value == null) return
+    val changed = value != battery
+    battery = value; batteryAt = System.currentTimeMillis()
+    if (changed) { save(); log("battery", "percent" to value, "charging" to charging) }
+  }
+
+  private fun onCharging(value: Boolean?) {
+    if (value == null || value == charging) { charging = value ?: charging; return }
+    charging = value
+    log("charging", "charging" to value, "percent" to battery)
   }
 
   /** Live voice and dictation use the Omi only while it is chosen for voice and connected. */
   fun isVoiceInput(): Boolean = useForVoice && state == "connected"
 
   fun status() = Status(address, name, useForVoice, state, model, firmware, battery, charging,
-    SystemClock.elapsedRealtime() - lastAudioAt < 1000, peak, lastButton, lastButtonAt, error)
+    SystemClock.elapsedRealtime() - lastAudioAt < 1000, peak, lastButton, lastButtonAt, error, batteryAt)
 
   private val secondPulse = Runnable { buzz(OmiProtocol.BUZZ_SHORT) }
 
@@ -346,10 +382,13 @@ internal object OmiMicrophone {
     override fun onConnectionStateChange(current: BluetoothGatt, status: Int, newState: Int) { handler.post {
       if (current !== gatt) return@post
       if (newState == BluetoothProfile.STATE_CONNECTED) {
+        log("connected")
         operations.clear(); operationRunning = false
         enqueue { it.requestMtu(OmiProtocol.REQUESTED_MTU) }
         enqueue { it.discoverServices() }
       } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+        log("disconnected", "status" to status, "percent" to battery)
+        save() // Keeps when the battery was last seen.
         operations.clear(); operationRunning = false
         resetAudio()
         state = "disconnected"
@@ -423,8 +462,8 @@ internal object OmiMicrophone {
       OmiProtocol.AUDIO_CODEC -> codec = value.firstOrNull()?.toInt()?.and(0xff) ?: -1
       OmiProtocol.MODEL -> model = String(value).trimEnd('\u0000')
       OmiProtocol.FIRMWARE -> firmware = String(value).trimEnd('\u0000')
-      OmiProtocol.BATTERY -> battery = value.firstOrNull()?.toInt()?.and(0xff)
-      OmiProtocol.CHARGING -> charging = value.firstOrNull()?.let { it.toInt() != 0 }
+      OmiProtocol.BATTERY -> onBattery(value.firstOrNull()?.toInt()?.and(0xff))
+      OmiProtocol.CHARGING -> onCharging(value.firstOrNull()?.let { it.toInt() != 0 })
     }
     done()
   }
@@ -436,12 +475,13 @@ internal object OmiMicrophone {
       OmiProtocol.BUTTON -> OmiProtocol.buttonEvent(value)?.let { event ->
         val press = presses.press(event, SystemClock.elapsedRealtime()) ?: return@let
         lastButton = press; lastButtonAt = System.currentTimeMillis()
+        log("press", "press" to press)
         // Armed controls keep the app running and allowed to record while the phone is locked.
         main.post { LiveVoiceSession.mediaControls?.toggle() }
         publish()
       }
-      OmiProtocol.BATTERY -> { battery = value.firstOrNull()?.toInt()?.and(0xff); publish() }
-      OmiProtocol.CHARGING -> { charging = value.firstOrNull()?.let { it.toInt() != 0 }; publish() }
+      OmiProtocol.BATTERY -> { onBattery(value.firstOrNull()?.toInt()?.and(0xff)); publish() }
+      OmiProtocol.CHARGING -> { onCharging(value.firstOrNull()?.let { it.toInt() != 0 }); publish() }
     }
   }
 

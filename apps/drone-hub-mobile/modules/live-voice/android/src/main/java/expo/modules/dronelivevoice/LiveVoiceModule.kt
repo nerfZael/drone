@@ -111,6 +111,8 @@ class LiveVoiceModule : Module() {
       val context = appContext.reactContext ?: error("React context is unavailable")
       check(LiveVoiceSession.mediaControls == null) { "Live headset controls are already active" }
       // Register paused without claiming audio focus, opening SCO, or starting capture.
+      // The Omi's button presses arrive only while connected; reconnect it with the shortcut.
+      OmiMicrophone.restore(context)
       LiveVoiceSession.mediaControls = LiveMediaControls(context, id, { action ->
         sendEvent("mediaControl", mapOf("id" to id, "action" to action))
       }, initialState = "normal-idle", onTick = { sendEvent("controlTick", mapOf("id" to id)) }, onVoice = OmiMicrophone::signalVoice)

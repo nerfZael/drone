@@ -10,7 +10,7 @@ const streams: string[] = [];
 const stopped: string[] = [];
 let status: any = {
   address: 'F6:79:F5:E3:27:32', name: 'Omi', useForVoice: true, state: 'connected', model: 'Omi CV 1',
-  firmware: '3.0.21', battery: 40, charging: true, hearing: true, peak: 0.3, lastButton: 'double-tap',
+  firmware: '3.0.21', battery: 40, batteryAt: null, charging: true, hearing: true, peak: 0.3, lastButton: 'double-tap',
   lastButtonAt: 1_000, error: null,
 };
 let failStart = false;
@@ -89,6 +89,9 @@ test('the Omi is the voice input only while chosen and connected; status lines f
   status = { ...status, state: 'disconnected' };
   expect(isMobileOmiVoiceInput(native as any)).toBe(false);
   expect(mobileOmiStatusLines(status)).toEqual(['Out of reach · Omi CV 1 · firmware 3.0.21']);
+  const seen = new Date(2026, 11, 13, 11, 15).getTime();
+  expect(mobileOmiStatusLines({ ...status, batteryAt: seen }, seen + 3_600_000)[1]).toBe('Last seen with battery 40% at 11:15');
+  expect(mobileOmiStatusLines({ ...status, batteryAt: seen }, seen + 2 * 86_400_000)[1]).toMatch(/^Last seen with battery 40% on .+ at 11:15$/);
   status = { ...status, state: 'connected', useForVoice: false };
   expect(isMobileOmiVoiceInput(native as any)).toBe(false);
   expect(mobileOmiStatusLines(status, 4_000)).toEqual([
